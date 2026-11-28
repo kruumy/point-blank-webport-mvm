@@ -82,6 +82,7 @@ const ICON = {
   pause: '<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
   back: '<path d="M19 5v14L9 12z" fill="currentColor"/><path d="M5 5v14"/>',
   fwd: '<path d="M5 5v14l10-7z" fill="currentColor"/><path d="M19 5v14"/>',
+  magnet: '<path d="M6 15l-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"/><path d="M5 8l4 4"/><path d="M12 15l4 4"/>',
   loop: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
 };
 const TABS = { camera: "Camera", campath: "Campath", visuals: "Visuals", render: "Render", controls: "Controls" };
@@ -331,6 +332,12 @@ export class Theater {
   // whole-path JSON snapshots: a campath is a handful of keys, so diffs would buy nothing
   private undoStack: string[] = [];
   private redoStack: string[] = [];
+  // the redo steps an edit cleared, back if the edit turns out to change nothing
+  private redoKept: string[] = [];
+  /** the campath and in / out points as the theater opened: exit warns once they differ */
+  private openState = "";
+  // an undo mid in / out drag would be overwritten by the drag's next move
+  private rangeDrag = false;
   // a timeline node drag indexes into the keys an undo would swap out
   private keyDrag = false;
   // cached: drawBar runs at 20 Hz and the graph samples the spline once per pixel
@@ -393,6 +400,7 @@ export class Theater {
   constructor(private readonly net: DemoNet, private readonly host: TheaterHost) {
     const demo = net.demo;
     this.outPt = demo.dur;
+    this.openState = this.undoState();
     this.killRecs = demo.recs.flatMap((r) => (r.k === "kill" ? [{ t: r.t, e: r.e }] : []));
     this.kills = this.killRecs.map((r) => r.t);
     this.ticks = [...new Set(demo.recs.filter((r) => r.k === "state").map((r) => r.t))];
@@ -414,12 +422,11 @@ export class Theater {
       <nav class="p rail">${Object.entries(TABS).map(([t, l]) => `<button data-tab="${t}" title="${l}">${icon(t as keyof typeof ICON, 18)}${l === "Controls" ? "Keys" : l}</button>`).join("")}</nav>
       <footer class="p dock"><div class="ctl">
         <button class="tp" data-a="back" title="Skip back (←)">${icon("back", 14)}</button><button class="tp play" data-a="play" title="Play / pause (Space)"></button>
-        <button class="tp" data-a="fwd" title="Skip forward (→)">${icon("fwd", 14)}</button><button class="tp" data-a="loop" title="Loop the in / out range (O)">${icon("loop", 15)}</button>
+        <button class="tp" data-a="fwd" title="Skip forward (→)">${icon("fwd", 14)}</button><button class="tp" data-a="loop" title="Loop the in / out range (O)">${icon("loop", 15)}</button><button class="tp" data-a="magnet" title="Snap the playhead and in / out points to nodes">${icon("magnet", 15)}</button>
         <span class="tc"></span><span class="hint">/ ${fmt(demo.dur)}</span><span class="spd"><button class="speed" data-a="speed" title="Playback speed (↑ / ↓)"></button>
           <div class="p spop" hidden><div><b class="sval"></b> <span class="hint">playback speed</span></div>
             <input type="range" name="speed" min="0" max="${SPEEDS.length - 1}" step="1" aria-label="Playback speed">
-            <div class="sticks">${[0.1, 0.5, 1, 2, 8].map((v) => `<button data-speed="${SPEEDS.indexOf(v)}" style="left:${(SPEEDS.indexOf(v) / (SPEEDS.length - 1)) * 100}%">${v}×</button>`).join("")}</div>
-            <span class="hint">Preview only: a render always runs at game time.</span></div></span>
+            <div class="sticks">${[0.1, 0.5, 1, 2, 8].map((v) => `<button data-speed="${SPEEDS.indexOf(v)}" style="left:${(SPEEDS.indexOf(v) / (SPEEDS.length - 1)) * 100}%">${v}×</button>`).join("")}</div></div></span>
         <span class="grow"></span><span class="range" title="In / out points (B / N)"></span></div>
         <div class="tracks"><div class="lanes"><span></span><span>Campath <i class="nk"></i></span><span>Kills <i>${this.kills.length}</i></span></div>
           <div class="tlwrap"><canvas class="tl"></canvas><div class="tltip"></div></div></div></footer></div>
@@ -595,28 +602,33 @@ export class Theater {
   }
 
   // ---- campath ----
+  /** what undo restores: the campath and the in / out points */
+  private undoState(): string { return JSON.stringify({ keys: this.path.keys, in: this.inPt, out: this.outPt }); }
   private snap(): void {
-    this.undoStack.push(JSON.stringify(this.path.keys));
+    this.undoStack.push(this.undoState());
     if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoKept = this.redoStack;
     this.redoStack = [];
   }
   /** after it: an edit that changed nothing (a node clicked, a handle grabbed and let go) leaves no step */
   private snapEnd(): void {
-    if (this.undoStack.at(-1) === JSON.stringify(this.path.keys)) this.undoStack.pop();
+    if (this.undoStack.at(-1) === this.undoState()) { this.undoStack.pop(); this.redoStack = this.redoKept; }
+    this.redoKept = [];
   }
   private edit(fn: () => void): void { this.snap(); fn(); this.snapEnd(); }
 
   private history(redo: boolean): void {
-    if (this.gizmo.dragging || this.keyDrag) return;
+    if (this.gizmo.dragging || this.keyDrag || this.rangeDrag) return;
     const from = redo ? this.redoStack : this.undoStack, s = from.pop();
     if (s === undefined) { this.toast(redo ? "Nothing to redo" : "Nothing to undo", 800); return; }
-    (redo ? this.undoStack : this.redoStack).push(JSON.stringify(this.path.keys));
-    const selT = this.path.keys[this.sel]?.t;
-    this.path.keys = JSON.parse(s) as CamKey[];
+    (redo ? this.undoStack : this.redoStack).push(this.undoState());
+    const selT = this.path.keys[this.sel]?.t, st = JSON.parse(s) as { keys: CamKey[]; in: number; out: number };
+    this.path.keys = st.keys; this.inPt = st.in; this.outPt = st.out;
     if (this.path.keys[this.sel]?.t !== selT) this.sel = -1; // an add, removal or retime shifted the indices
     if (this.mode === "dolly" && this.path.keys.length < 2) this.leaveDolly();
     this.toast(redo ? "Redo" : "Undo", 800);
     this.drawSide();
+    this.drawBar(); // the in / out points, while paused
   }
 
   private removeKey(i: number): void {
@@ -1120,6 +1132,7 @@ export class Theater {
     switch (a) {
       case "play": if (this.time >= this.net.demo.dur) this.seek(0); this.playing = !this.playing; break;
       case "back": this.skip(-1); break;
+      case "magnet": this.magnet = !this.magnet; this.toast(this.magnet ? "Snapping on" : "Snapping off", 1000); this.drawBar(); break;
       case "loop": this.loop = !this.loop; this.toast(this.loop ? `Loop ${fmt(this.inPt)} – ${fmt(this.outPt)}` : "Loop off", 1000); this.drawBar(); break;
       case "fwd": this.skip(1); break;
       case "pov": this.setMode("pov"); break;
@@ -1133,9 +1146,9 @@ export class Theater {
         break;
       case "add": this.addKey(); break;
       case "clear": this.edit(() => this.path.clear()); this.sel = -1; this.leaveDolly(); this.drawSide(); break;
-      case "pathRange": if (this.path.keys.length > 1) { this.inPt = this.path.start; this.outPt = this.path.end; } this.drawSide(); break;
-      case "setIn": this.inPt = Math.min(this.time, this.outPt); this.toast(`In ${fmt(this.inPt)}`); if (this.tab === "render") this.drawSide(); break;
-      case "setOut": this.outPt = Math.max(this.time, this.inPt); this.toast(`Out ${fmt(this.outPt)}`); if (this.tab === "render") this.drawSide(); break;
+      case "pathRange": if (this.path.keys.length > 1) this.edit(() => { this.inPt = this.path.start; this.outPt = this.path.end; }); this.drawSide(); break;
+      case "setIn": this.edit(() => { if (this.time > this.outPt) this.outPt = Math.min(this.net.demo.dur, this.time + this.outPt - this.inPt); this.inPt = this.time; }); this.toast(`In ${fmt(this.inPt)}`); if (this.tab === "render") this.drawSide(); break;
+      case "setOut": this.edit(() => { if (this.time < this.inPt) this.inPt = Math.max(0, this.time - (this.outPt - this.inPt)); this.outPt = this.time; }); this.toast(`Out ${fmt(this.outPt)}`); if (this.tab === "render") this.drawSide(); break;
       case "passesDefault": Object.assign(this.renderOpts, { passes: ["world"], joined: ["players", "effects", "viewmodel"] }); this.drawSide(); break;
       case "passesAll": this.renderOpts.passes = [...PASSES]; this.drawSide(); break;
       case "render": void this.renderMovie(); break;
@@ -1167,7 +1180,12 @@ export class Theater {
       case "lookSave": void this.saveLook(); break;
       case "lookDel": void this.deleteLook(); break;
       case "lookReset": this.looks.set(this.looks.base); this.lookName = ""; this.drawSide(); break;
-      case "exit": if (!this.dirty || window.confirm("Exit without saving your demo changes?")) this.host.exit(); break;
+      case "exit": {
+        // the campath and in / out points are never saved: any edit to them is lost on exit
+        const lose = [this.dirty ? "your unsaved demo changes" : "", this.undoState() !== this.openState ? "the campath and in / out points" : ""].filter(Boolean).join(" and ");
+        if (!lose || window.confirm(`Exit and lose ${lose}?`)) this.host.exit();
+        break;
+      }
     }
   }
 
@@ -1178,6 +1196,23 @@ export class Theater {
   /** the playhead at the last timeline draw */
   private barT = 0;
   private loop = false;
+  private magnet = true;
+  /** what the last drag step snapped onto, for the tooltip */
+  private snapped: string | null = null;
+
+  /** t pulled onto a campath node (or the in / out point, unless one is being dragged) within a few px; snapping off or Alt held leaves it */
+  private magnetT(t: number, w: number, e: { altKey: boolean }, ends = true): number {
+    this.snapped = null;
+    if (!this.magnet || e.altKey) return t;
+    let best = t, gap = 6;
+    const targets: [number, string][] = this.path.keys.map((k, i) => [k.t, `Node ${i + 1}`]);
+    if (ends) targets.push([this.inPt, "In point"], [this.outPt, "Out point"]);
+    for (const [s, label] of targets) {
+      const d = Math.abs(this.tlX(s, w) - this.tlX(t, w));
+      if (d < gap) { gap = d; best = s; this.snapped = label; }
+    }
+    return best;
+  }
 
   private tlX(t: number, w: number): number { return ((t - this.view.a) / (this.view.b - this.view.a)) * w; }
   private tlT(x: number, w: number): number { return this.view.a + (x / w) * (this.view.b - this.view.a); }
@@ -1215,11 +1250,12 @@ export class Theater {
       if (e.button === 2) { if (hit.key >= 0) this.removeKey(hit.key); return; }
       if (e.button !== 0) return;
       if (hit.key >= 0) { this.snap(); this.keyDrag = true; drag = hit.key; this.sel = hit.key; this.drawSide(); return; }
-      if (e.shiftKey && p.y >= TL_RULER) { const t = tAt(p.x); drag = { kind: "range", from: t, view: this.view }; this.inPt = this.outPt = t; this.drawBar(); return; }
-      if (hit.edge) { drag = { kind: hit.edge, from: p.x, view: this.view }; return; }
+      if (e.shiftKey && p.y >= TL_RULER) { const t = this.magnetT(tAt(p.x), cv.clientWidth, e, false); this.snap(); this.rangeDrag = true; drag = { kind: "range", from: t, view: this.view }; this.inPt = this.outPt = t; this.drawBar(); return; }
+      if (hit.edge) { this.snap(); this.rangeDrag = true; drag = { kind: hit.edge, from: p.x, view: this.view }; return; }
       if (hit.kills.length) { this.seek(hit.kills[0].t); this.drawBar(); return; } // a kill marker: jump to it
       drag = { kind: "seek", from: p.x, view: this.view };
-      this.seek(tAt(p.x), false);
+      this.seek(this.magnetT(tAt(p.x), cv.clientWidth, e), false);
+      this.drawTip(p);
     }, sig);
     cv.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -1233,18 +1269,21 @@ export class Theater {
       if (drag === null) return;
       const p = at(e), t = tAt(p.x);
       if (typeof drag === "number") { drag = this.sel = this.path.retime(drag, t); return; }
-      if (drag.kind === "seek") this.seek(t, false);
+      if (drag.kind === "seek") this.seek(this.magnetT(t, cv.clientWidth, e), false);
       else if (drag.kind === "pan") { const s = drag.view.b - drag.view.a; this.setView(s, drag.view.a - ((p.x - drag.from) / cv.clientWidth) * s, 0); }
-      else if (drag.kind === "in") this.inPt = Math.min(t, this.outPt);
-      else if (drag.kind === "out") this.outPt = Math.max(t, this.inPt);
-      else { this.inPt = Math.min(drag.from, t); this.outPt = Math.max(drag.from, t); }
+      else if (drag.kind === "in") this.inPt = Math.min(this.magnetT(t, cv.clientWidth, e, false), this.outPt);
+      else if (drag.kind === "out") this.outPt = Math.max(this.magnetT(t, cv.clientWidth, e, false), this.inPt);
+      else { const s = this.magnetT(t, cv.clientWidth, e, false); this.inPt = Math.min(drag.from, s); this.outPt = Math.max(drag.from, s); }
       this.drawBar();
+      if (drag.kind !== "pan") this.drawTip(p); // after the snap, so it can say what it caught
     }, sig);
     window.addEventListener("mouseup", () => {
       if (typeof drag === "number") { this.keyDrag = false; this.snapEnd(); this.drawSide(); }
       else if (drag?.kind === "seek") this.seek(this.time);
-      else if (drag && drag.kind !== "pan" && this.tab === "render") this.drawSide(); // its range line
+      else if (drag && drag.kind !== "pan") { this.rangeDrag = false; this.snapEnd(); if (this.tab === "render") this.drawSide(); } // its range line
+      if (drag !== null) this.drawTip(null); // a drag can end off the timeline, where no mouseleave hides it
       drag = null;
+      this.snapped = null;
     }, sig);
   }
 
@@ -1255,7 +1294,8 @@ export class Theater {
     const w = this.tl.clientWidth, hit = this.tlHit(p.x, p.y, w, this.tl.clientHeight), t = Math.max(0, Math.min(this.net.demo.dur, this.tlT(p.x, w)));
     const team = this.teamOf(), name = (id: string | null) => (id ? `<b style="color:${TEAM_CSS[team.get(id) ?? 2]}">${esc(this.nameOf(id))}</b>` : "<b>World</b>");
     const lines = [fmt(t)];
-    if (hit.key >= 0) { const k = this.path.keys[hit.key]; lines.push(`Node ${hit.key + 1} · ${fmt(k.t)} · ${k.fov.toFixed(0)}°`); }
+    if (this.snapped) lines.push(`<b>Snapped to ${this.snapped}</b> · hold Alt to move freely`);
+    else if (hit.key >= 0) { const k = this.path.keys[hit.key]; lines.push(`Node ${hit.key + 1} · ${fmt(k.t)} · ${k.fov.toFixed(0)}°`); }
     else if (hit.edge) lines.push(`${hit.edge === "in" ? "In" : "Out"} point · drag to move it`);
     for (const k of hit.kills.slice(0, 3)) lines.push(`${fmt(k.t)} ${name(k.e.killerId)} ▸ ${name(k.e.victimId)} · ${esc(k.e.weapon)}${k.e.headshot ? " · Headshot" : ""}`);
     tip.innerHTML = lines.join("<br>");
@@ -1273,6 +1313,7 @@ export class Theater {
     const play = q('[data-a="play"]'), ic = this.playing ? "pause" : "play";
     if (play.dataset.ic !== ic) { play.dataset.ic = ic; play.innerHTML = icon(ic, 16); }
     q('[data-a="loop"]').classList.toggle("on", this.loop);
+    q('[data-a="magnet"]').classList.toggle("on", this.magnet);
     q(".tc").textContent = fmt(this.time);
     const speed = `${SPEEDS[this.speedIdx]}×`, pop = q(".spop"), slider = q('[name="speed"]') as HTMLInputElement;
     q(".speed").textContent = q(".sval").textContent = speed;
@@ -1295,11 +1336,15 @@ export class Theater {
     this.drawRuler(g, w);
     g.fillStyle = "rgba(255,255,255,.025)"; g.fillRect(0, mid, w, h - mid);
     g.fillStyle = "#2b3036"; g.fillRect(0, mid, w, 1);
-    // outside the in / out range dimmed: the whole demo in range shows plain
-    g.fillStyle = "rgba(0,0,0,.4)"; g.fillRect(0, R, X(this.inPt), h - R); g.fillRect(X(this.outPt), R, w - X(this.outPt), h - R);
-    for (const [t, d] of [[this.inPt, 1], [this.outPt, -1]] as const) { // bracket handles
-      const x = Math.round(X(t)) + 0.5;
-      g.strokeStyle = "#f0a830"; g.lineWidth = 2; g.beginPath(); g.moveTo(x + 4 * d, R + 1); g.lineTo(x, R + 1); g.lineTo(x, h - 1); g.lineTo(x + 4 * d, h - 1); g.stroke();
+    // outside the in / out range dimmed, inside lifted: the whole demo in range shows lifted
+    const ix = Math.round(X(this.inPt)), ox = Math.round(X(this.outPt));
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, R, ix, h - R); g.fillRect(ox, R, w - ox, h - R);
+    g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(ix, R, ox - ix, h - R);
+    g.fillStyle = "rgba(240,168,48,.45)"; g.fillRect(ix, R, ox - ix, 1); g.fillRect(ix, h - 1, ox - ix, 1);
+    for (const [x, d] of [[ix, -1], [ox, 1]] as const) { // a trim handle just outside each edge, so the box holds the whole range, with a grip in its middle
+      const hx = d < 0 ? Math.max(0, x - 5) : Math.min(w - 5, x), cy = (R + h) / 2; // no room outside at the view's edge: inside
+      g.fillStyle = "#f0a830"; g.beginPath(); g.roundRect(hx, R + 1, 5, h - R - 2, d < 0 ? [3, 0, 0, 3] : [0, 3, 3, 0]); g.fill();
+      g.fillStyle = "rgba(0,0,0,.45)"; for (const o of [-4, 0, 4]) g.fillRect(hx + 1, cy + o - 0.5, 3, 1);
     }
     // the recorded ticks, once they are far enough apart to see
     const tick = this.ticks[1] - this.ticks[0];
