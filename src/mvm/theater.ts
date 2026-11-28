@@ -246,6 +246,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .lanes i{font-style:normal;color:#5d646d}
 #mvm .tlwrap{position:relative;min-width:0}
 #mvm canvas.tl{width:100%;height:84px;cursor:pointer;display:block;border-radius:3px;background:#121417}
+#mvm .tlhov{position:absolute;left:0;top:${TL_RULER}px;bottom:0;width:1px;display:none;will-change:transform;background:rgba(255,255,255,.35);pointer-events:none}
 #mvm .tltip{position:absolute;bottom:calc(100% + 4px);display:none;padding:4px 8px;background:var(--bg1);border:1px solid var(--ln);border-radius:4px;white-space:nowrap;pointer-events:none;font-size:11.5px}
 #mvm .row{display:flex;gap:6px;align-items:center}#mvm .row>label{flex:0 0 74px;color:var(--mu)}
 #mvm .hd{font-weight:600;margin-top:6px;padding-top:9px;border-top:1px solid var(--ln)}
@@ -343,6 +344,9 @@ export class Theater {
   private keyDrag = false;
   // cached: drawBar runs at 20 Hz and the graph samples the spline once per pixel
   private speedSig = "";
+  /** what the timeline canvas last drew, and the tooltip's width for its text */
+  private barSig = "";
+  private tipW = 0;
   private speedPts: number[] = [];
   private speedMax = 0;
   private inPt = 0;
@@ -430,7 +434,7 @@ export class Theater {
             <div class="sticks">${[0.1, 0.5, 1, 2, 8].map((v) => `<button data-speed="${SPEEDS.indexOf(v)}" style="left:${(SPEEDS.indexOf(v) / (SPEEDS.length - 1)) * 100}%">${v}×</button>`).join("")}</div></div></span>
         <span class="grow"></span><span class="range" title="In / out points (B / N)"></span></div>
         <div class="tracks"><div class="lanes"><span></span><span>Campath <i class="nk"></i></span><span>Kills <i>${this.kills.length}</i></span></div>
-          <div class="tlwrap"><canvas class="tl"></canvas><div class="tltip"></div></div></div></footer></div>
+          <div class="tlwrap"><canvas class="tl"></canvas><div class="tlhov"></div><div class="tltip"></div></div></div></footer></div>
       <div class="frame"><i></i><i></i><i></i><i></i></div>
       <div class="p edit" style="display:none"></div>
       <div class="p prog"><div class="ptext"></div><div class="pbar"><i></i></div></div>`;
@@ -1193,7 +1197,6 @@ export class Theater {
   // ---- timeline ----
   /** the shown span of the demo (s): the wheel zooms around the cursor, the middle button or Shift + wheel pans */
   private view = { a: 0, b: 0 };
-  private hoverX: number | null = null;
   /** the playhead at the last timeline draw */
   private barT = 0;
   private loop = false;
@@ -1264,8 +1267,8 @@ export class Theater {
       if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.setView(s, this.view.a + ((e.shiftKey ? e.deltaY : e.deltaX) / (w - 2 * TL_PAD)) * s, 0); return; }
       this.setView(s * Math.exp(e.deltaY * 0.0015), this.tlT(p.x, w), (p.x - TL_PAD) / (w - 2 * TL_PAD));
     }, { passive: false, ...sig });
-    cv.addEventListener("mousemove", (e) => { this.hoverX = at(e).x; this.drawTip(at(e)); }, sig);
-    cv.addEventListener("mouseleave", () => { this.hoverX = null; this.drawTip(null); }, sig);
+    cv.addEventListener("mousemove", (e) => this.drawTip(at(e)), sig);
+    cv.addEventListener("mouseleave", () => this.drawTip(null), sig);
     window.addEventListener("mousemove", (e) => {
       if (drag === null) return;
       const p = at(e), t = tAt(p.x);
@@ -1278,30 +1281,36 @@ export class Theater {
       this.drawBar();
       if (drag.kind !== "pan") this.drawTip(p); // after the snap, so it can say what it caught
     }, sig);
-    window.addEventListener("mouseup", () => {
+    window.addEventListener("mouseup", (e) => {
       if (typeof drag === "number") { this.keyDrag = false; this.snapEnd(); this.drawSide(); }
       else if (drag?.kind === "seek") this.seek(this.time);
       else if (drag && drag.kind !== "pan") { this.rangeDrag = false; this.snapEnd(); if (this.tab === "render") this.drawSide(); } // its range line
-      if (drag !== null) this.drawTip(null); // a drag can end off the timeline, where no mouseleave hides it
+      const ended = drag !== null, p = at(e);
       drag = null;
       this.snapped = null;
+      // a drag can end off the timeline, where no mouseleave hides the tip
+      if (ended) this.drawTip(p.x >= 0 && p.x <= cv.clientWidth && p.y >= 0 && p.y <= cv.clientHeight ? p : null);
     }, sig);
   }
 
   /** the tooltip over the timeline: the time under the cursor and what is there */
   private drawTip(p: { x: number; y: number } | null): void {
-    const tip = this.root.querySelector<HTMLElement>(".tltip")!;
-    if (!p) { tip.style.display = "none"; return; }
-    const w = this.tl.clientWidth, hit = this.tlHit(p.x, p.y, w, this.tl.clientHeight), t = Math.max(0, Math.min(this.net.demo.dur, this.tlT(p.x, w)));
+    const tip = this.root.querySelector<HTMLElement>(".tltip")!, hov = this.root.querySelector<HTMLElement>(".tlhov")!;
+    if (!p) { tip.style.display = hov.style.display = "none"; return; }
+    const w = this.tl.clientWidth, left = this.tl.offsetLeft, hit = this.tlHit(p.x, p.y, w, this.tl.clientHeight), t = Math.max(0, Math.min(this.net.demo.dur, this.tlT(p.x, w)));
     const team = this.teamOf(), name = (id: string | null) => (id ? `<b style="color:${TEAM_CSS[team.get(id) ?? 2]}">${esc(this.nameOf(id))}</b>` : "<b>World</b>");
     const lines = [fmt(t)];
     if (this.snapped) lines.push(`<b>Snapped to ${this.snapped}</b> · hold Alt to move freely`);
     else if (hit.key >= 0) { const k = this.path.keys[hit.key]; lines.push(`Node ${hit.key + 1} · ${fmt(k.t)} · ${k.fov.toFixed(0)}°`); }
     else if (hit.edge) lines.push(`${hit.edge === "in" ? "In" : "Out"} point · drag to move it`);
     for (const k of hit.kills.slice(0, 3)) lines.push(`${fmt(k.t)} ${name(k.e.killerId)} ▸ ${name(k.e.victimId)} · ${esc(k.e.weapon)}${k.e.headshot ? " · Headshot" : ""}`);
-    tip.innerHTML = lines.join("<br>");
+    const html = lines.join("<br>");
     tip.style.display = "block";
-    tip.style.left = `${Math.max(0, Math.min(w - tip.offsetWidth, p.x - tip.offsetWidth / 2)) + this.tl.offsetLeft}px`;
+    // rebuilt and measured only when its text changes: each rebuild forces a layout
+    if (tip.dataset.v !== html) { tip.dataset.v = html; tip.innerHTML = html; this.tipW = tip.offsetWidth; }
+    tip.style.left = `${Math.max(0, Math.min(w - this.tipW, p.x - this.tipW / 2)) + left}px`;
+    // a div, not a canvas line: following the cursor would cost a full timeline redraw per mouse move
+    hov.style.display = "block"; hov.style.transform = `translateX(${Math.max(0, Math.min(w - 1, Math.round(p.x)))}px)`;
   }
 
   /** each actor's team (0 red, 1 blue) */
@@ -1315,14 +1324,16 @@ export class Theater {
     if (play.dataset.ic !== ic) { play.dataset.ic = ic; play.innerHTML = icon(ic, 16); }
     q('[data-a="loop"]').classList.toggle("on", this.loop);
     q('[data-a="magnet"]').classList.toggle("on", this.magnet);
-    q(".tc").textContent = fmt(this.time);
+    // written only on a change: the frame loop calls this every 50 ms, and each write invalidates the footer's layout
+    const txt = (s: string, v: string) => { const el = q(s); if (el.textContent !== v) el.textContent = v; };
+    txt(".tc", fmt(this.time));
     const speed = `${SPEEDS[this.speedIdx]}×`, pop = q(".spop"), slider = q('[name="speed"]') as HTMLInputElement;
-    q(".speed").textContent = q(".sval").textContent = speed;
+    txt(".speed", speed); txt(".sval", speed);
     q(".speed").classList.toggle("on", !pop.hidden);
     if (+slider.value !== this.speedIdx) slider.value = String(this.speedIdx);
     const range = `<span>In <b>${fmt(this.inPt)}</b></span><span>Out <b>${fmt(this.outPt)}</b></span>`, rEl = q(".range");
     if (rEl.dataset.v !== range) { rEl.dataset.v = range; rEl.innerHTML = range; }
-    q(".nk").textContent = String(this.path.keys.length);
+    txt(".nk", String(this.path.keys.length));
     this.drawSlate();
     const cv = this.tl, w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1, dur = this.net.demo.dur;
     // the playhead playing across the right edge of a zoomed view: its next page (a view panned elsewhere stays)
@@ -1330,6 +1341,11 @@ export class Theater {
     this.barT = this.time;
     if (crossed) { this.setView(span, this.time, 0.05); return; }
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    // repainted only when what it shows changes (a resize changes w / h / dpr, so the cleared canvas is always redrawn)
+    const team = this.teamOf(), me = this.host.game.observedId;
+    const bar = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${this.inPt}|${this.outPt}|${this.sel}|${me}|${[...team.values()].join()}|${JSON.stringify(this.path.keys)}`;
+    if (bar === this.barSig) return;
+    this.barSig = bar;
     // the campath lane over the kills lane
     const g = cv.getContext("2d")!, X = (t: number) => this.tlX(t, w), R = TL_RULER, mid = R + (h - R) / 2;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1360,7 +1376,6 @@ export class Theater {
       for (let i = lowerBound(this.ticks, this.view.a); i < this.ticks.length && this.ticks[i] <= this.view.b; i++) g.fillRect(Math.round(X(this.ticks[i])), mid - 2, 1, 4);
     }
     // kills: the killer's team colour, taller for the watched player's, a dot for a headshot, a mark over his deaths
-    const team = this.teamOf(), me = this.host.game.observedId;
     for (const k of this.killRecs) {
       if (k.t < this.view.a - 1 || k.t > this.view.b + 1) continue;
       const x = X(k.t), mine = !!me && k.e.killerId === me, tall = mine ? TL_MARK + 4 : TL_MARK;
@@ -1380,7 +1395,6 @@ export class Theater {
       g.fillStyle = i === this.sel ? "#fff" : "#5aa0ff";
       g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x + 5, y); g.lineTo(x, y + 6); g.lineTo(x - 5, y); g.fill();
     });
-    if (this.hoverX !== null) { g.fillStyle = "rgba(255,255,255,.35)"; g.fillRect(Math.round(this.hoverX), R, 1, h - R); }
     const px = X(this.time);
     g.fillStyle = "#f0a830"; g.fillRect(px - 1, 0, 2, h);
     g.beginPath(); g.moveTo(px - 5, 0); g.lineTo(px + 5, 0); g.lineTo(px, 6); g.fill(); // the playhead's head, in the ruler
