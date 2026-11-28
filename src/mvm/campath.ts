@@ -34,6 +34,10 @@ export class Campath {
 
   /** moves key `i` to time `t`, keeping the list sorted; returns its new index */
   retime(i: number, t: number): number {
+    const hit = (t: number) => this.keys.find((o, j) => j !== i && Math.abs(o.t - t) <= 1e-3);
+    const o = hit(t);
+    if (o) t = o.t + (this.keys[i].t < o.t ? -2e-3 : 2e-3); // add() would replace the key it lands on: stop just short of it
+    if (hit(t)) return i;
     const [k] = this.keys.splice(i, 1);
     return this.add({ ...k, t });
   }

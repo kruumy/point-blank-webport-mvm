@@ -38,6 +38,7 @@ const SPEEDS = [0.05, 0.1, 0.2, 0.25, 0.5, 0.75, 1, 1.5, 2, 4, 8];
 const SKIP = 5; // s per arrow press
 // the timeline: ruler height, kill marker height, px between ruler labels (px); the closest zoom (s)
 const TL_RULER = 18, TL_MARK = 12, TL_LABEL = 64, MIN_VIEW = 0.5;
+const TL_PAD = 6; // the time axis inset from both edges: the in / out trim handles sit outside the range, even at the demo's ends
 const RULER_STEPS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
 /** red, blue, no team (the world) */
 const TEAM_CSS = ["#e0503f", "#4a8ef0", "#9a9a9a"];
@@ -1214,8 +1215,8 @@ export class Theater {
     return best;
   }
 
-  private tlX(t: number, w: number): number { return ((t - this.view.a) / (this.view.b - this.view.a)) * w; }
-  private tlT(x: number, w: number): number { return this.view.a + (x / w) * (this.view.b - this.view.a); }
+  private tlX(t: number, w: number): number { return TL_PAD + ((t - this.view.a) / (this.view.b - this.view.a)) * (w - 2 * TL_PAD); }
+  private tlT(x: number, w: number): number { return this.view.a + ((x - TL_PAD) / (w - 2 * TL_PAD)) * (this.view.b - this.view.a); }
 
   /** a span `s` long with time `at` kept `k` of the way across, inside the demo */
   private setView(s: number, at: number, k: number): void {
@@ -1260,8 +1261,8 @@ export class Theater {
     cv.addEventListener("wheel", (e) => {
       e.preventDefault();
       const p = at(e), w = cv.clientWidth, s = this.view.b - this.view.a;
-      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.setView(s, this.view.a + ((e.shiftKey ? e.deltaY : e.deltaX) / w) * s, 0); return; }
-      this.setView(s * Math.exp(e.deltaY * 0.0015), this.tlT(p.x, w), p.x / w);
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.setView(s, this.view.a + ((e.shiftKey ? e.deltaY : e.deltaX) / (w - 2 * TL_PAD)) * s, 0); return; }
+      this.setView(s * Math.exp(e.deltaY * 0.0015), this.tlT(p.x, w), (p.x - TL_PAD) / (w - 2 * TL_PAD));
     }, { passive: false, ...sig });
     cv.addEventListener("mousemove", (e) => { this.hoverX = at(e).x; this.drawTip(at(e)); }, sig);
     cv.addEventListener("mouseleave", () => { this.hoverX = null; this.drawTip(null); }, sig);
@@ -1270,7 +1271,7 @@ export class Theater {
       const p = at(e), t = tAt(p.x);
       if (typeof drag === "number") { drag = this.sel = this.path.retime(drag, t); return; }
       if (drag.kind === "seek") this.seek(this.magnetT(t, cv.clientWidth, e), false);
-      else if (drag.kind === "pan") { const s = drag.view.b - drag.view.a; this.setView(s, drag.view.a - ((p.x - drag.from) / cv.clientWidth) * s, 0); }
+      else if (drag.kind === "pan") { const s = drag.view.b - drag.view.a; this.setView(s, drag.view.a - ((p.x - drag.from) / (cv.clientWidth - 2 * TL_PAD)) * s, 0); }
       else if (drag.kind === "in") this.inPt = Math.min(this.magnetT(t, cv.clientWidth, e, false), this.outPt);
       else if (drag.kind === "out") this.outPt = Math.max(this.magnetT(t, cv.clientWidth, e, false), this.inPt);
       else { const s = this.magnetT(t, cv.clientWidth, e, false); this.inPt = Math.min(drag.from, s); this.outPt = Math.max(drag.from, s); }
@@ -1341,10 +1342,16 @@ export class Theater {
     g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, R, ix, h - R); g.fillRect(ox, R, w - ox, h - R);
     g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(ix, R, ox - ix, h - R);
     g.fillStyle = "rgba(240,168,48,.45)"; g.fillRect(ix, R, ox - ix, 1); g.fillRect(ix, h - 1, ox - ix, 1);
+    const cy = (R + h) / 2;
     for (const [x, d] of [[ix, -1], [ox, 1]] as const) { // a trim handle just outside each edge, so the box holds the whole range, with a grip in its middle
-      const hx = d < 0 ? Math.max(0, x - 5) : Math.min(w - 5, x), cy = (R + h) / 2; // no room outside at the view's edge: inside
+      const hx = d < 0 ? x - 5 : x;
       g.fillStyle = "#f0a830"; g.beginPath(); g.roundRect(hx, R + 1, 5, h - R - 2, d < 0 ? [3, 0, 0, 3] : [0, 3, 3, 0]); g.fill();
       g.fillStyle = "rgba(0,0,0,.45)"; for (const o of [-4, 0, 4]) g.fillRect(hx + 1, cy + o - 0.5, 3, 1);
+      if (x >= 0 && x <= w) continue;
+      // the point and its handle are past the canvas: an arrow at that edge points to it
+      const left = x < 0, ex = left ? 0 : w, s = left ? 1 : -1;
+      g.fillStyle = "rgba(0,0,0,.55)"; g.beginPath(); g.roundRect(left ? 0 : w - 12, cy - 9, 12, 18, left ? [0, 4, 4, 0] : [4, 0, 0, 4]); g.fill();
+      g.fillStyle = "#f0a830"; g.beginPath(); g.moveTo(ex + s * 3, cy); g.lineTo(ex + s * 9, cy - 5); g.lineTo(ex + s * 9, cy + 5); g.fill();
     }
     // the recorded ticks, once they are far enough apart to see
     const tick = this.ticks[1] - this.ticks[0];
@@ -1381,14 +1388,14 @@ export class Theater {
 
   /** labelled time marks at least TL_LABEL px apart; the strip under them = where the zoomed view sits in the demo */
   private drawRuler(g: CanvasRenderingContext2D, w: number): void {
-    const { a, b } = this.view, pps = w / (b - a), dur = this.net.demo.dur;
+    const { a, b } = this.view, aw = w - 2 * TL_PAD, pps = aw / (b - a), dur = this.net.demo.dur;
     const step = RULER_STEPS.find((s) => s * pps >= TL_LABEL) ?? RULER_STEPS[RULER_STEPS.length - 1];
     const minor = step / (step * pps >= 5 * 8 ? 5 : 2);
     g.fillStyle = "#14171a"; g.fillRect(0, 0, w, TL_RULER);
-    if (b - a < dur) { g.fillStyle = "rgba(240,168,48,.5)"; g.fillRect((a / dur) * w, TL_RULER - 2, Math.max(2, ((b - a) / dur) * w), 2); }
+    if (b - a < dur) { g.fillStyle = "rgba(240,168,48,.5)"; g.fillRect(TL_PAD + (a / dur) * aw, TL_RULER - 2, Math.max(2, ((b - a) / dur) * aw), 2); }
     g.font = "10px Bahnschrift,Segoe UI,sans-serif"; g.textBaseline = "top";
     for (let i = Math.ceil(a / minor - 1e-9); i * minor <= b + 1e-9; i++) {
-      const t = i * minor, x = Math.round((t - a) * pps) + 0.5, major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
+      const t = i * minor, x = Math.round(TL_PAD + (t - a) * pps) + 0.5, major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
       g.fillStyle = "#4a5058"; g.fillRect(x, major ? 2 : TL_RULER - 6, 1, major ? TL_RULER - 4 : 3);
       if (major) { g.fillStyle = "#8a929c"; g.fillText(rulerLabel(t, step), x + 4, 4); }
     }
