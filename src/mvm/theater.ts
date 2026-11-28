@@ -1682,12 +1682,19 @@ export class Theater {
 
   /** an arrow skip: SKIP s, stopping at the first death, dolly node or in / out point on the way */
   private skip(dir: 1 | -1): void {
-    const t = this.time, eps = 0.05; // past the stop it sits on
-    let to = t + dir * SKIP;
+    const t = this.time;
+    // seek lands exactly on a stop, so a tiny eps steps off it; playing back, a stop passed in the last half second (real time) is
+    // the one just landed on, and would catch every press
+    const eps = this.playing && dir < 0 ? 0.5 * SPEEDS[this.speedIdx] : 1e-6;
+    this.seek(this.nearestStop(dir, t, t + dir * SKIP, eps));
+  }
+
+  /** the first kill, node or in / out point after `t` in `dir`, before `to`; else `to` */
+  private nearestStop(dir: 1 | -1, t: number, to: number, eps: number): number {
     for (const s of [...this.kills, ...this.path.keys.map((k) => k.t), this.inPt, this.outPt]) {
       if (dir > 0 ? s > t + eps && s < to : s < t - eps && s > to) to = s;
     }
-    this.seek(to);
+    return to;
   }
 
   /** held steps are rough (an exact seek costs ~75 ms); endHold lands the last one exactly, as a timeline drag */
@@ -1699,6 +1706,7 @@ export class Theater {
       if (dir > 0 && x > t + eps) { to = x; break; }
       if (dir < 0) { if (x < t - eps) to = x; else break; }
     }
+    to = this.nearestStop(dir, t, to, eps); // a kill, node or in / out point between two ticks is a step of its own
     if (to === t) return;
     if (exact) this.seek(to);
     else if (to > t && to - t <= WARM) this.replay(to); // playing on keeps the arms' clips running while held
