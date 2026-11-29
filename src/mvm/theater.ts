@@ -250,7 +250,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .tlwrap{position:relative;min-width:0}
 #mvm canvas.tl{width:100%;height:84px;cursor:pointer;display:block;border-radius:3px;background:#121417}
 #mvm .tlhov{position:absolute;left:0;top:${TL_RULER}px;bottom:0;width:1px;display:none;will-change:transform;background:rgba(255,255,255,.35);pointer-events:none}
-#mvm .tltip{position:absolute;bottom:calc(100% + 4px);display:none;padding:4px 8px;background:var(--bg1);border:1px solid var(--ln);border-radius:4px;white-space:nowrap;pointer-events:none;font-size:11.5px}
+#mvm .tltip{position:absolute;left:0;bottom:calc(100% + 4px);display:none;will-change:transform;padding:4px 8px;background:var(--bg1);border:1px solid var(--ln);border-radius:4px;white-space:nowrap;pointer-events:none;font-size:11.5px}
 #mvm .row{display:flex;gap:6px;align-items:center}#mvm .row>label{flex:0 0 74px;color:var(--mu)}
 #mvm .hd{font-weight:600;margin-top:6px;padding-top:9px;border-top:1px solid var(--ln)}
 #mvm .list{display:flex;flex-direction:column;gap:1px}
@@ -350,6 +350,10 @@ export class Theater {
   /** what the timeline canvas last drew, and the tooltip's width for its text */
   private barSig = "";
   private tipW = 0;
+  /** the cursor x the tooltip follows, with the timeline's width and left, for the resize observer to re-place it */
+  private tipAt: { x: number; w: number; left: number } | null = null;
+  /** the timeline canvas's size, from a resize observer: drawBar reading it after its text writes forced a layout every 50 ms */
+  private tlSize: { w: number; h: number } | null = null;
   /** a timeline drag's target, sought once in the next frame; the footer elements drawBar writes, found once */
   private pendingSeek: number | null = null;
   private readonly barEls = new Map<string, HTMLElement>();
@@ -1286,6 +1290,16 @@ export class Theater {
       if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.setView(s, this.view.a + ((e.shiftKey ? e.deltaY : e.deltaX) / (w - 2 * TL_PAD)) * s, 0); return; }
       this.setView(s * Math.exp(e.deltaY * 0.0015), this.tlT(p.x, w), (p.x - TL_PAD) / (w - 2 * TL_PAD));
     }, { passive: false, ...sig });
+    const tip = this.root.querySelector<HTMLElement>(".tltip")!;
+    const ro = new ResizeObserver((es) => {
+      for (const e of es) {
+        if (e.target === tip) { this.tipW = e.borderBoxSize[0].inlineSize; this.placeTip(tip); }
+        else this.tlSize = { w: cv.clientWidth, h: cv.clientHeight };
+      }
+    });
+    ro.observe(tip);
+    ro.observe(cv);
+    this.ac.signal.addEventListener("abort", () => ro.disconnect());
     let hover: MouseEvent | null = null, moved: MouseEvent | null = null;
     cv.addEventListener("mousemove", (e) => { hover = e; }, sig);
     cv.addEventListener("mouseleave", () => { hover = null; this.drawTip(null); }, sig);
@@ -1335,11 +1349,18 @@ export class Theater {
     for (const k of hit.kills.slice(0, 3)) lines.push(`${fmt(k.t)} ${name(k.e.killerId)} ▸ ${name(k.e.victimId)} · ${esc(k.e.weapon)}${k.e.headshot ? " · Headshot" : ""}`);
     const html = lines.join("<br>");
     tip.style.display = "block";
-    // rebuilt and measured only when its text changes: each rebuild forces a layout
-    if (tip.dataset.v !== html) { tip.dataset.v = html; tip.innerHTML = html; this.tipW = tip.offsetWidth; }
-    tip.style.left = `${Math.max(0, Math.min(w - this.tipW, p.x - this.tipW / 2)) + left}px`;
+    // its width comes from the resize observer: reading it here would force a layout of the page every frame the text changes
+    if (tip.dataset.v !== html) { tip.dataset.v = html; tip.innerHTML = html; }
+    this.tipAt = { x: p.x, w, left };
+    this.placeTip(tip);
     // a div, not a canvas line: following the cursor would cost a full timeline redraw per mouse move
     hov.style.display = "block"; hov.style.transform = `translateX(${Math.max(0, Math.min(w - 1, Math.round(p.x)))}px)`;
+  }
+
+  /** a transform on its own layer, not left: a left write relayouts the page every frame the cursor moves */
+  private placeTip(tip: HTMLElement): void {
+    const a = this.tipAt, tw = this.tipW;
+    if (a) tip.style.transform = `translateX(${Math.round(Math.max(0, Math.min(a.w - tw, a.x - tw / 2)) + a.left)}px)`;
   }
 
   /** each actor's team (0 red, 1 blue) */
@@ -1364,7 +1385,7 @@ export class Theater {
     if (rEl.dataset.v !== range) { rEl.dataset.v = range; rEl.innerHTML = range; }
     txt(".nk", String(this.path.keys.length));
     this.drawSlate();
-    const cv = this.tl, w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1, dur = this.net.demo.dur;
+    const cv = this.tl, size = this.tlSize ??= { w: cv.clientWidth, h: cv.clientHeight }, w = size.w, h = size.h, dpr = window.devicePixelRatio || 1, dur = this.net.demo.dur;
     // the playhead playing across the right edge of a zoomed view: its next page (a view panned elsewhere stays)
     const span = this.view.b - this.view.a, crossed = this.playing && span < dur && this.barT <= this.view.b && this.time > this.view.b;
     this.barT = this.time;

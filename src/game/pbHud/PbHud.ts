@@ -204,9 +204,11 @@ export class PbHud {
   private flash: HTMLDivElement;
   private scale = 1;
   private dw = 1024;
-  /** the root's size, read once a frame in fit(): a read after this frame's DOM writes would force a layout */
+  /** the root's size, from a ResizeObserver: a read in fit() after the frame's DOM writes forced a layout every frame */
   private W = 1024;
   private H = 768;
+  private sized = false;
+  private readonly ro = new ResizeObserver(() => this.readSize());
   ready = false;
   crosshairColor: RGBA = CROSSHAIR.color;
   crosshairType: CrosshairType = "Crosshair_Cross";
@@ -220,6 +222,7 @@ export class PbHud {
     }
     this.root = document.createElement("div");
     this.root.id = "pbhud";
+    this.ro.observe(this.root);
     this.box = document.createElement("div");
     this.box.className = "pbhud-box";
     this.fx = document.createElement("canvas");
@@ -475,7 +478,8 @@ export class PbHud {
 
   /** Window size -> design box + anchors. Called every frame (cheap when unchanged). */
   private fit(): boolean {
-    const W = (this.W = this.root.clientWidth || window.innerWidth), H = (this.H = this.root.clientHeight || window.innerHeight);
+    if (!this.sized) this.readSize();
+    const W = this.W, H = this.H;
     const dpr = Math.min(2, window.devicePixelRatio || 1, 7680 / W); // the theater lays the HUD out up to 7680 px wide: 2x that is ~1 GB of canvases
     if (this.fx.width !== Math.round(W * dpr) || this.fx.height !== Math.round(H * dpr)) {
       this.fx.width = this.bloodCv.width = Math.round(W * dpr);
@@ -489,6 +493,12 @@ export class PbHud {
     this.box.style.transform = `scale(${s})`;
     this.layout();
     return true;
+  }
+
+  private readSize(): void {
+    this.sized = true;
+    this.W = this.root.clientWidth || window.innerWidth;
+    this.H = this.root.clientHeight || window.innerHeight;
   }
 
   private layout(): void {
@@ -902,7 +912,7 @@ export class PbHud {
     return out;
   }
 
-  dispose(): void { this.root.remove(); this.unsubAnnounceVolume?.(); }
+  dispose(): void { this.ro.disconnect(); this.root.remove(); this.unsubAnnounceVolume?.(); }
 }
 
 /** style.cssText is re-parsed on every write: written only when it changes */
