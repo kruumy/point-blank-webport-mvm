@@ -531,6 +531,7 @@ export class CharVisual {
     }
   }
   reloadOpen(lead: number): void {
+    this.changeAt = this.boltAt = -1;
     // [INFERIDO] the weapon's LoadMag_Ready only with the arms' (DualShotGun/Cerberus has none)
     if (this.anim?.reloadOpen(lead)) for (const a of [this.weaponAnim, this.weaponAnimL]) a?.play("reloadReady", lead);
   }

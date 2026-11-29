@@ -10,8 +10,8 @@
 //   CChainKills::_UpdateStars 0x7bc940  the per-frame animation below (dt in seconds; the scale is sx = W / 1024, sy = H / 768)
 //   CChainKills::_SetKillStarUV 0x7bd960 star cell of Hud.i3i: x = 199 + 52 * (kind & 3), y = 337 + 56 * (kind >> 2)
 // One star goes through 6 states (+0x680[i]):
-//   0 birth     the star appears huge (520 sx x 560 sy) and transparent at the top-left corner (W/2 - 26, H/2 - 140); the crest
-//               starts 80 sx x 80 sy in the Cross exe (2017: 56) at (x - 17, y - 17), alpha 255
+//   0 birth     the star appears huge (520 sx x 560 sy) and transparent, centred on the 52 x 56 rect at (W/2 - 26, H/2 - 140);
+//               the crest starts 56 sx x 56 sy centred on the 80 x 80 rect at (x - 17, y - 17), alpha 255
 //   1 stamp     size shrinks 4160 / 4480 px/s down to 52 sx x 56 sy, alpha grows 500/s up to 200; the crest shows once the star's
 //               alpha is > 80, grows 240 px/s up to 80 sx x 80 sy and fades 300/s. Done when the size and alpha are final
 //   2 fly       size shrinks 260 / 280 px/s to 6 x 7, alpha falls 1100/s, the crest fades 700/s and keeps growing; the star moves
@@ -43,6 +43,14 @@ export interface CrestView { x: number; y: number; w: number; h: number; alpha: 
 export interface StarsFrame { stars: StarView[]; crest: CrestView | null }
 
 interface Sprite { x: number; y: number; w: number; h: number; a: number }
+
+/** i3Sprite2D::SetSize keeps the centre SetRect set (x + w/2, y + h/2); x, y stay the top-left corner here */
+function resize(s: Sprite, w: number, h: number): void {
+  s.x += (s.w - w) / 2;
+  s.y += (s.h - h) / 2;
+  s.w = w;
+  s.h = h;
+}
 
 export class KillStars {
   private ring: { kind: number; count: number }[] = Array.from({ length: RING }, () => ({ kind: 0, count: 1 }));
@@ -98,27 +106,19 @@ export class KillStars {
 
       if (this.state[i] === 0) {
         this.state[i] = 1;
-        s.x = W * 0.5 - 26;
-        s.y = H * 0.5 - 140;
-        s.w = 520 * sx;
-        s.h = 560 * sy;
-        s.a = 0;
-        crest.x = s.x - 17;
-        crest.y = s.y - 17;
-        crest.w = 80 * sx; // Cross: the crest is drawn 80 x 80
-        crest.h = 80 * sy;
-        crest.a = 255;
+        Object.assign(s, { x: W * 0.5 - 26, y: H * 0.5 - 140, w: STAR_W, h: STAR_H, a: 0 });
+        Object.assign(crest, { x: s.x - 17, y: s.y - 17, w: 80, h: 80, a: 255 });
+        resize(s, 520 * sx, 560 * sy);
+        resize(crest, 56 * sx, 56 * sy);
       }
       if (this.state[i] === 1) {
-        s.w = Math.max(s.w - dt * 4160, STAR_W * sx);
-        s.h = Math.max(s.h - dt * 4480, STAR_H * sy);
+        resize(s, Math.max(s.w - dt * 4160, STAR_W * sx), Math.max(s.h - dt * 4480, STAR_H * sy));
         s.a = Math.min(s.a + ftoi(dt * 500), 200);
         if (s.a > 80) this.crestOn = true;
         if (s.w === STAR_W * sx && s.h === STAR_H * sy && s.a === 200) this.state[i] = 2;
         if (this.crestOn) {
           crest.a = Math.max(crest.a - ftoi(dt * 300), 0);
-          crest.w = Math.min(crest.w + dt * 240, 80 * sx);
-          crest.h = Math.min(crest.h + dt * 240, 80 * sy);
+          resize(crest, Math.min(crest.w + dt * 240, 80 * sx), Math.min(crest.h + dt * 240, 80 * sy));
         }
       }
       if (this.state[i] === 2) {
@@ -131,8 +131,7 @@ export class KillStars {
         const stepX = Math.abs(tx - s.x) / 10, stepY = Math.abs(ty - s.y) / 10;
         if (tx > s.x) s.x += stepX; else if (s.x > tx) s.x -= stepX;
         if (ty > s.y) s.y += stepY; else if (s.y > ty) s.y -= stepY;
-        crest.w = Math.min(crest.w + dt * 240, 80 * sx);
-        crest.h = Math.min(crest.h + dt * 240, 80 * sy);
+        resize(crest, Math.min(crest.w + dt * 240, 80 * sx), Math.min(crest.h + dt * 240, 80 * sy));
       }
       if (this.state[i] === 3) {
         s.w = Math.min(s.w + dt * 988, 104);

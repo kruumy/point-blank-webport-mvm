@@ -253,6 +253,9 @@ export class Game implements BotHost {
   respawnMenu: RespawnMenu | null = null;
   private appliedLoadout: RespawnLoadout | null = null;
   private lastFire = new Map<string, number>();
+  /** our last shot and how many sends that went out carried it as torsoAction "fire" */
+  private shotSent = -999;
+  private shotSends = 0;
   /** our hits by bullet / blast id (WeaponHitEvent.shot): Piercing Shot / Mass Kill (killmarks.ts ShotKills) */
   private shotKills = new ShotKills();
   private propBlastSeq = 0;
@@ -2165,14 +2168,17 @@ export class Game implements BotHost {
     // real client priority (net/battle.ts torsoAction): fire/reload/change are transient one-shots, zoom is the
     // sustained ADS stance; recentlyFired matches the minimap's own "recently fired" window (updateHud) so a shot
     // between two sendState ticks (every 50 ms) still lands in at least one packet.
-    const recentlyFired = this.time - (this.lastFire.get(this.me.id) ?? -999) < 0.15;
+    // [RECRIADO] a reload right after the shot cuts the bolt at once (as the shooter sees it): it wins once two sends
+    // carried the shot, so one datagram lost on the unreliable state channel still leaves the shot
+    const shot = this.lastFire.get(this.me.id) ?? -999, reload = ws.reloading || ws.flipping;
+    const recentlyFired = this.time - shot < 0.15 && !(reload && this.shotSent === shot && this.shotSends >= 2);
     const torsoAction: PlayerState["torsoAction"] = this.bomb?.action === "plant"
       ? "plant"
       : this.bomb?.action === "defuse"
       ? "defuse"
       : recentlyFired
       ? "fire"
-      : ws.reloading || ws.flipping // the others see the DualMag flip as a reload [INFERIDO: its 3PV AI has no flip state]
+      : reload // the others see the DualMag flip as a reload [INFERIDO: its 3PV AI has no flip state]
         ? "reload"
         : this.time < this.changeUntil
           ? "change"
@@ -2210,7 +2216,10 @@ export class Game implements BotHost {
       chara: this.localChara,
       t: performance.now(),
     };
-    this.net.sendState(st);
+    if (this.net.sendState(st) !== false && torsoAction === "fire") {
+      if (this.shotSent !== shot) { this.shotSent = shot; this.shotSends = 0; }
+      this.shotSends++;
+    }
     this.recState(st);
   }
 

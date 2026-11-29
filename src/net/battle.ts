@@ -622,7 +622,7 @@ export class PbBattleNet implements NetAdapter {
     this.link.respawn = n & 0xff;
   }
 
-  sendState(s: PlayerState): void {
+  sendState(s: PlayerState): boolean {
     const now = Date.now();
     // Instant respawn (coupon) flips alive back before any dead packet went out, so the killer never sees the death
     // mark (no kill report, no headshot banner). Keep sending the corpse state for DEATH_HOLD_MS after the death.
@@ -631,7 +631,7 @@ export class PbBattleNet implements NetAdapter {
     this.lastState = s;
     const events = this.pendingHits.length || this.pendingDrops.length || this.pendingPickups.length || this.pendingRadio.length
       || this.pendingPropBreaks.length || this.pendingObjectiveHits.length || this.pendingThrows.length || this.pendingDropped.size;
-    if (now - this.lastSend < this.sendIntervalMs && !events) return;
+    if (now - this.lastSend < this.sendIntervalMs && !events) return false;
     this.lastSend = now;
     if (s.alive && !this.wasAlive) this.onLocalRespawn();
     this.wasAlive = s.alive;
@@ -691,6 +691,7 @@ export class PbBattleNet implements NetAdapter {
       a.hits = [...(a.hits ?? []), ...objs];
     }
     this.link.send(a);
+    return true;
   }
 
   sendPropBreak(index: number): void {

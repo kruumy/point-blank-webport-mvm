@@ -150,7 +150,8 @@ export interface RadioEvent {
 export interface NetAdapter {
   readonly mode: "local" | "net";
   readonly localId: string;
-  sendState(s: PlayerState): void;
+  /** false when the state was throttled and did not go out */
+  sendState(s: PlayerState): boolean | void;
   sendHit(e: HitEvent): void;
   sendKill(e: KillEvent): void;
   onRemoteState(cb: (s: PlayerState) => void): () => void;

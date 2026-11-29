@@ -12,13 +12,12 @@ assert.deepEqual(starCell(0), { x: 199, y: 337, w: 52, h: 56 });
 assert.deepEqual(starCell(3), { x: 355, y: 337, w: 52, h: 56 });
 assert.deepEqual(starCell(4), { x: 199, y: 393, w: 52, h: 56 });
 
-// birth: huge, transparent, at the top-left corner (W/2 - 26, H/2 - 140), no crest yet
+// birth: huge, transparent, centred on (W/2, H/2 - 112) (the 52 x 56 rect at W/2 - 26, H/2 - 140), no crest yet
 let k = new KillStars();
 k.add(1);
 let f = k.update(DT, W, H);
 assert.equal(f.stars.length, 1);
-assert.equal(f.stars[0].x, 512 - 26);
-assert.equal(f.stars[0].y, 384 - 140);
+assert.ok(Math.abs(f.stars[0].x + f.stars[0].w / 2 - 512) < 1e-6 && Math.abs(f.stars[0].y + f.stars[0].h / 2 - (384 - 112)) < 1e-6, "centred");
 assert.ok(f.stars[0].w > 400 && f.stars[0].alpha < 20, "starts big and faint");
 assert.equal(f.crest, null, "the crest waits for alpha > 80");
 
@@ -26,6 +25,7 @@ assert.equal(f.crest, null, "the crest waits for alpha > 80");
 f = run(k, 0.25);
 assert.ok(f.crest && f.crest.alpha > 0, "crest visible at 0.25 s");
 assert.ok(f.stars[0].w < 60 && f.stars[0].alpha > 80, "star almost stamped at 0.25 s");
+assert.ok(Math.abs(f.crest.x + f.crest.w / 2 - (512 - 3)) < 1e-6 && Math.abs(f.crest.y + f.crest.h / 2 - (384 - 117)) < 1e-6, "the crest grows about its centre");
 f = run(k, 0.25);
 assert.ok(f.stars[0].alpha <= 200 || f.stars[0].y > 384 - 140, "star left the stamp state by 0.5 s");
 

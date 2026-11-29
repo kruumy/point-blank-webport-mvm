@@ -106,6 +106,8 @@ export class Bot implements Actor {
   /** aiming down sights (upper Zoom stance, MoveNormal_Zoom) */
   private zoom = false;
   private firingT = 0;
+  /** host.now() of the last shot */
+  private shotAt = -999;
   private vel = new THREE.Vector3();
   private grounded = false;
   /** NOT ORIGINAL: 30 Hz KCC accumulator (phase spread per bot so the cost is flat) + the last two physics feet for the visual */
@@ -291,11 +293,13 @@ export class Bot implements Actor {
     this.feet(_c);
     const speed = Math.hypot(this.vel.x, this.vel.z);
     const moving = this.alive && speed > 0.15;
-    const torsoAction: PlayerState["torsoAction"] = this.alive && this.holding && this.holdKind ? this.holdKind : this.firingT > 0 ? "fire" : this.reloadLeft > 0 ? "reload" : this.zoom ? "zoom" : "idle";
+    // [RECRIADO] as the player's (game.ts sendState): a reload right after the shot wins once ~2 records carried the shot
+    const fire = this.firingT > 0 && !(this.reloadLeft > 0 && this.host.now() - this.shotAt >= 0.08);
+    const torsoAction: PlayerState["torsoAction"] = this.alive && this.holding && this.holdKind ? this.holdKind : fire ? "fire" : this.reloadLeft > 0 ? "reload" : this.zoom ? "zoom" : "idle";
     return {
       id: this.id, name: this.name, team: this.team, pos: [_c.x, _c.y, _c.z], vel: [this.vel.x, this.vel.y, this.vel.z], yaw: this.yawV, pitch: this.pitchV,
       crouch: this.crouch, alive: this.alive, hp: this.alive ? this.hp : 0, weapon: this.weapon.name, weaponSlot: 0, // no weaponId: the net layer looks the item id up by name (battle.ts WEAPON_IDS)
-      firing: this.firingT > 0, torsoAction, moving, running: moving && speed > 3.5, airborne: this.alive && !this.grounded,
+      firing: fire, torsoAction, moving, running: moving && speed > 3.5, airborne: this.alive && !this.grounded,
       zoomType: this.zoom ? 2 : 0, bot: true, helmetOff: this.helmetLost, t: performance.now(),
     };
   }
@@ -562,6 +566,7 @@ export class Bot implements Actor {
     this.invulnUntil = Math.min(this.invulnUntil, this.host.now()); // firing drops spawn protection (same rule as the player)
     this.fireCd = this.weapon.fireDelay;
     this.firingT = Math.max(this.fireCd, 0.15);
+    this.shotAt = this.host.now();
     this.ammo--;
     if (this.ammo <= 0) this.startReload();
 
