@@ -762,7 +762,7 @@ export class Theater {
   }
 
   // ---- render ----
-  private renderOpts = { w: 1920, h: 1080, fps: 250, codec: "prores422lt", name: "", passes: ["world"] as PassName[], joined: ["players", "effects", "viewmodel"] as PassName[], depthRange: 50, hudScale: 100 };
+  private renderOpts = { w: 1920, h: 1080, fps: 500, codec: "prores422lt", name: "", passes: ["world"] as PassName[], joined: ["players", "effects", "viewmodel"] as PassName[], depthRange: 50, hudScale: 100 };
 
   /** [RECRIADO] the game's stage at the output's shape in the viewport slot (the window with the UI hidden): the preview is the render's frame */
   private layout(): void {
