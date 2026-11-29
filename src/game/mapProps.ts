@@ -170,6 +170,8 @@ export interface LoadedMapProps {
   update(dt: number): void;
   /** every prop back to its intact state (round start) */
   reset(): void;
+  /** [RECRIADO] theater seek: the broken props not in `keep` intact again, nothing else reset */
+  restore(keep: ReadonlySet<number>): void;
   /**
    * Map-collision triangles (world space) of a GLASS_* / TH_* shape. A connected piece whose vertices all lie inside the boxes
    * (+PANE_MARGIN) of breakable props (a rail across two windows) belongs to every prop it touches; otherwise the triangles whose 3
@@ -502,6 +504,19 @@ export async function loadMapProps(
     pr.colliders = buildColliders(st.collision, pr.matrix, brokenSnaps.get(pr.def.id) ?? [], pr.name, null);
   };
 
+  const unbreak = (pr: MapProp) => {
+    const o = brokenObj.get(pr);
+    if (o) { group.remove(o); brokenObj.delete(pr); }
+    dropColliders(pr);
+    pr.broken = false;
+    pr.life = (pr.net && pr.net.life >= 0 ? pr.net.life : null) ?? pr.def.life ?? null;
+    if (pr.object3d) pr.object3d.visible = true;
+    const ctx = defCtx.get(pr.def.id);
+    if (pr.instanced && ctx) pr.instanced.meshes.forEach((im, k) => { im.setMatrixAt(pr.instanced!.index, tmp.multiplyMatrices(pr.matrix, ctx.meshes[k].matrixWorld)); im.instanceMatrix.needsUpdate = true; });
+    pr.colliders = buildColliders(pr.def.collision, pr.matrix, ctx?.meshes ?? [], pr.name, null);
+    for (const c of pr.colliders) byHandle.set(c.handle, pr);
+  };
+
   const hurt = (pr: MapProp, dmg: number, remote = false): PropHit | null => {
     if (pr.broken || pr.life === null) return null;
     pr.life -= dmg;
@@ -600,17 +615,12 @@ export async function loadMapProps(
       for (const a of ambient) if (a.cycle) a.t = clock + a.s.t; // the repeating generators restart with the round [INFERIDO]
       for (const pr of props) {
         if (!pr.broken) { if (pr.objective) pr.life = pr.net?.life ?? pr.life; continue; } // a damaged objective's bar starts over
-        const o = brokenObj.get(pr);
-        if (o) { group.remove(o); brokenObj.delete(pr); }
-        dropColliders(pr);
-        pr.broken = false;
-        pr.life = (pr.net && pr.net.life >= 0 ? pr.net.life : null) ?? pr.def.life ?? null;
-        if (pr.object3d) pr.object3d.visible = true;
-        const ctx = defCtx.get(pr.def.id);
-        if (pr.instanced && ctx) pr.instanced.meshes.forEach((im, k) => { im.setMatrixAt(pr.instanced!.index, tmp.multiplyMatrices(pr.matrix, ctx.meshes[k].matrixWorld)); im.instanceMatrix.needsUpdate = true; });
-        pr.colliders = buildColliders(pr.def.collision, pr.matrix, ctx?.meshes ?? [], pr.name, null);
-        for (const c of pr.colliders) byHandle.set(c.handle, pr);
+        unbreak(pr);
       }
+      buildPanes();
+    },
+    restore(keep) {
+      for (const pr of props) if (pr.broken && !keep.has(pr.index)) unbreak(pr);
       buildPanes();
     },
   };

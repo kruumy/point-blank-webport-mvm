@@ -120,7 +120,8 @@ export class PbConnection {
         try {
           this.info = parseConnectAck(r);
           this.seed = this.info.sessionSeed;
-          this.keepAlive = setInterval(() => this.send(Op.BASE_KEEP_ALIVE_REQ), 30000);
+          // a socket closing between ticks: send() would throw inside the timer before onclose stops it
+          this.keepAlive = setInterval(() => { if (this.ws?.readyState === WebSocket.OPEN) this.send(Op.BASE_KEEP_ALIVE_REQ); }, 30000);
           resolve(this.info);
         } catch (e) {
           reject(e);

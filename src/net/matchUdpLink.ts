@@ -15,6 +15,9 @@ export interface MatchSession extends RoomKey {
   signalTicket?: string;
 }
 
+// pings (every 3 s) sent with nothing heard back; counted, not timed: a throttled background tab sends fewer
+const LINK_MISSES = 3;
+
 export class MatchLink {
   readonly session: MatchSession;
   readonly serverUrl: string;
@@ -32,6 +35,8 @@ export class MatchLink {
   private ws: MatchTransport | null = null;
   private t0 = Date.now();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  /** pings sent since the last datagram in: the host answers every ping, so a long silence is a dead host */
+  private unanswered = 0;
 
   constructor(session: MatchSession, serverUrl = defaultServerUrl()) {
     this.session = session;
@@ -63,13 +68,25 @@ export class MatchLink {
         this.onClose?.(reason);
       };
       ws.onmessage = (data) => {
+        this.unanswered = 0;
         if (data.length < 2) return;
         const op = data[0];
         if (op === MatchOp.CONNECT && !this.connected) {
           this.connected = true;
           clearTimeout(timer);
           if (retry) clearInterval(retry);
-          this.pingTimer = setInterval(() => this.raw(buildPing(this.session.slot, this.session.accountId, this.session, this.time()), false), 3000);
+          this.unanswered = 0;
+          this.pingTimer = setInterval(() => {
+            // a host that died without closing the link (crashed worker, frozen tab) only shows as silence: fail over
+            if (this.unanswered++ > LINK_MISSES) {
+              const closed = ws.onclose;
+              ws.onclose = null;
+              try { ws.close(); } catch { /* already gone */ }
+              closed?.("timeout");
+              return;
+            }
+            this.raw(buildPing(this.session.slot, this.session.accountId, this.session, this.time()), false);
+          }, 3000);
           resolve();
           return;
         }

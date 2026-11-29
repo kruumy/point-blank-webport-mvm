@@ -4,7 +4,7 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:chil
 import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { gunzip } from "node:zlib";
+import { constants as zconst, gunzip } from "node:zlib";
 import { basename, join, resolve } from "node:path";
 import type { DemoInfo } from "../src/mvm/demo.ts";
 
@@ -15,6 +15,9 @@ const STORES: Record<string, string> = { demos: ".pbdemo", looks: ".json" };
 const MAPS = resolve("public/assets/maps");
 // names come from the page: one plain file name, never a path
 const SAFE = /^[\w][\w.-]{0,150}$/;
+// Windows device names: "nul.pbdemo" passes SAFE but opens the device, not a file
+const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
+const safe = (n: string) => SAFE.test(n) && !RESERVED.test(n);
 
 // IWXMVM's video codecs (CaptureManager.cpp): the ProRes profiles at q 1
 const prores = (profile: number, pix: string) => ({ ext: "mov", args: ["-c:v", "prores", "-profile:v", String(profile), "-q:v", "1", "-pix_fmt", pix] });
@@ -47,7 +50,8 @@ const gunzipAsync = promisify(gunzip);
 async function demoInfo(file: string): Promise<DemoInfo> {
   const st = statSync(file), hit = infoCache.get(file);
   if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.info;
-  const lines = (await gunzipAsync(await readFile(file))).toString("utf8").split("\n").filter(Boolean);
+  // a demo cut short (crash mid-write) still lists: what decodes is read, a torn line is skipped
+  const lines = (await gunzipAsync(await readFile(file), { finishFlush: zconst.Z_SYNC_FLUSH })).toString("utf8").split("\n").filter(Boolean);
   const head = JSON.parse(lines[0]) as { map: string; mode: string; date: string; pov: string };
   const players = new Map<string, DemoInfo["players"][number]>();
   for (let i = 1; i < lines.length; i++) {
@@ -56,13 +60,18 @@ async function demoInfo(file: string): Promise<DemoInfo> {
     // only a new actor's line is parsed: a match is hundreds of thousands of state lines
     const id = /"id":"((?:[^"\\]|\\.)*)"/.exec(l)?.[1];
     if (id === undefined || players.has(JSON.parse(`"${id}"`))) continue;
-    const s = (JSON.parse(l) as { s: { id: string; name: string; team: number } }).s;
-    players.set(s.id, { id: s.id, name: s.name, team: s.team });
+    const s = parseLine<{ s: { id: string; name: string; team: number } }>(l)?.s;
+    if (s) players.set(s.id, { id: s.id, name: s.name, team: s.team });
   }
-  const dur = lines.length > 1 ? (JSON.parse(lines[lines.length - 1]) as { t: number }).t : 0;
+  let dur = 0;
+  for (let i = lines.length - 1; i > 0 && !dur; i--) dur = parseLine<{ t: number }>(lines[i])?.t ?? 0;
   const info = { map: head.map, mode: head.mode, date: head.date, pov: head.pov, dur, players: [...players.values()] };
   infoCache.set(file, { mtime: st.mtimeMs, size: st.size, info });
   return info;
+}
+
+function parseLine<T>(l: string): T | null {
+  try { return JSON.parse(l) as T; } catch { return null; }
 }
 
 function body(req: IncomingMessage): Promise<Buffer> {
@@ -101,7 +110,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       }).sort((a, b) => b.mtime - a.mtime);
       return send(res, 200, list);
     }
-    if (!SAFE.test(name) || !name.endsWith(ext)) return send(res, 400, { error: "bad name" });
+    if (!safe(name) || !name.endsWith(ext)) return send(res, 400, { error: "bad name" });
     const file = join(dir, name);
     if (m === "GET") {
       if (!existsSync(file)) return send(res, 404);
@@ -113,7 +122,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return;
     }
     if (m === "PUT") {
-      writeFileSync(file, await body(req));
+      // a crash or full disk mid-write must not leave the old demo cut short: the new one replaces it whole
+      const tmp = `${file}.tmp`;
+      writeFileSync(tmp, await body(req));
+      renameSync(tmp, file);
       return send(res, 200, { name });
     }
     if (m === "DELETE") {
@@ -124,7 +136,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     }
     if (m === "POST") { // rename: ?to=<new name>.pbdemo, never onto another demo
       const to = url.searchParams.get("to") ?? "";
-      if (!SAFE.test(to) || !to.endsWith(ext)) return send(res, 400, { error: "bad name" });
+      if (!safe(to) || !to.endsWith(ext)) return send(res, 400, { error: "bad name" });
       if (!existsSync(file)) return send(res, 404);
       if (existsSync(join(dir, to))) return send(res, 409, { error: "a demo with that name already exists" });
       renameSync(file, join(dir, to));
@@ -143,7 +155,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const codec = CODECS[o.codec];
       const ok = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
       const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && (p.input === "rgba" || p.input === "gray16le") && typeof p.alpha === "boolean";
-      if (!codec || !ok(o.w, 16, 7680) || !ok(o.h, 16, 4320) || o.w % 2 || o.h % 2 || !ok(o.fps, 1, 1000) || !SAFE.test(o.name)
+      if (!codec || !ok(o.w, 16, 7680) || !ok(o.h, 16, 4320) || o.w % 2 || o.h % 2 || !ok(o.fps, 1, 1000) || !safe(o.name)
         || !Array.isArray(o.passes) || !ok(o.passes.length, 1, 8) || !o.passes.every(passOk) || new Set(o.passes.map((p) => p.name)).size !== o.passes.length) return send(res, 400, { error: "bad render settings" });
       if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
       mkdirSync(DIRS.movies, { recursive: true });
@@ -178,6 +190,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       if (!Number.isInteger(n) || n < job.next || job.pending.has(n) || job.pending.size > 64) return send(res, 400, { error: "bad frame index" });
       keepAlive(id, job);
       const data = await body(req);
+      // ended or aborted while this frame uploaded: nothing would ever answer it
+      if (!jobs.has(id)) return send(res, 410, { error: "render ended" });
       if (job.proc.exitCode !== null) return send(res, 500, { error: job.log });
       await new Promise<void>((written) => { job.pending.set(n, { data, written }); void drainFrames(job); });
       return job.proc.exitCode === null ? send(res, 200) : send(res, 500, { error: job.log });

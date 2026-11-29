@@ -170,6 +170,8 @@ interface Live {
   rP: number;
   colorT: number;
   frame: number;
+  /** the atlas frame its quad's UVs show */
+  uvFrame?: number;
   /** distance moved in the last update */
   step: number;
   /** position before the last update (velocity strip reference, i3Particle::Drive 0x1017512b) */
@@ -181,7 +183,7 @@ interface Layer { p: FxParticle; mat: THREE.MeshBasicMaterial; live: Live[]; emi
 
 const _up = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
-const _q = new THREE.Quaternion(), _cq = new THREE.Quaternion(), _m = new THREE.Matrix4();
+const _m = new THREE.Matrix4();
 const _q2 = new THREE.Vector3(), _q3 = new THREE.Vector3(), _z = new THREE.Vector3(), _tail = new THREE.Vector3();
 /** unit quad, corners 0 (-x,+y) 1 (+x,+y) 2 (+x,-y) 3 (-x,-y) */
 const QUAD = new Float32Array([-0.5, 0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, -0.5, -0.5, 0]);
@@ -404,7 +406,7 @@ class FxInstance {
       frame: p.seq && (p.seq.atSpawn || !p.seq.frameTime) ? (p.seq.random ? Math.floor(Math.random() * nFrames) : 0) : 0,
     };
     l.scale = (on(p.scale) || p.scale.init ? (p.scale.func === "none" ? p.scale.init : evalCh(p.scale, 0, (p.scaleStyle & 2) !== 0, rS)) : 0) * rS;
-    mesh.onBeforeRender = (_r, _s, cam) => this.place(L, l, cam);
+    mesh.onBeforeRender = (renderer, _s, cam) => this.place(L, l, cam, renderer);
     this.group.add(mesh);
     L.live.push(l);
     L.emitted++;
@@ -525,12 +527,20 @@ class FxInstance {
    * (+-0.5): its matrix is built here because three computes modelView right after onBeforeRender, whereas vertex
    * edits made here would only reach the GPU one frame late.
    */
-  private place(L: Layer, l: Live, cam: THREE.Camera) {
+  private place(L: Layer, l: Live, cam: THREE.Camera, renderer?: THREE.WebGLRenderer) {
     if (l.placed) return;
     const p = L.p, s = l.scale * this.scaleMul;
-    this.group.updateWorldMatrix(true, false);
-    const gw = this.group.matrixWorld;
-    const camPos = _c.setFromMatrixPosition(cam.matrixWorld).applyMatrix4(_m.copy(gw).invert());
+    // the group and camera terms once per render call, not once per particle
+    const frame = renderer ? renderer.info.render.frame : -1;
+    if (frame < 0 || frame !== this.viewFrame || cam !== this.viewCam) {
+      this.viewFrame = frame;
+      this.viewCam = cam;
+      this.group.updateWorldMatrix(true, false);
+      this.viewCamPos.setFromMatrixPosition(cam.matrixWorld).applyMatrix4(_m.copy(this.group.matrixWorld).invert());
+      this.group.getWorldQuaternion(this.viewGroupQInv).invert();
+      cam.getWorldQuaternion(this.viewCamQ);
+    }
+    const gw = this.group.matrixWorld, camPos = this.viewCamPos;
     if (p.type === "billboard" || p.type === "stretch") {
       // i3SceneDx Drive draw switch 0x1017546c: BILLBOARD (4) = spawn (+0x44, set at emit 0x10173306) -> pos, no factor
       // (0x101757b7); only the velocity strip (0x60000002, 0x10175969) scales (pos - ref) by the billboard factor. Width = scale.
@@ -545,10 +555,9 @@ class FxInstance {
     }
     let r: THREE.Vector3, u: THREE.Vector3;
     if (p.faceCamera && p.type !== "decal") {
-      this.group.getWorldQuaternion(_q).invert();
-      const cq = cam.getWorldQuaternion(_cq);
-      r = _a.set(1, 0, 0).applyQuaternion(cq).applyQuaternion(_q);
-      u = _b.set(0, 1, 0).applyQuaternion(cq).applyQuaternion(_q);
+      const cq = this.viewCamQ, gq = this.viewGroupQInv;
+      r = _a.set(1, 0, 0).applyQuaternion(cq).applyQuaternion(gq);
+      u = _b.set(0, 1, 0).applyQuaternion(cq).applyQuaternion(gq);
     } else {
       // plane perpendicular to the effect's +Y (surface normal / barrel axis)
       r = _a.set(1, 0, 0);
@@ -579,10 +588,17 @@ class FxInstance {
     }
   }
 
+  private viewFrame = -1;
+  private viewCam: THREE.Camera | null = null;
+  private readonly viewCamPos = new THREE.Vector3();
+  private readonly viewGroupQInv = new THREE.Quaternion();
+  private readonly viewCamQ = new THREE.Quaternion();
+
   /** atlas frame of a particle (row-major from the top-left) */
   private frameUV(L: Layer, l: Live) {
     const sq = L.p.seq, img = l.mat.map?.image as { width?: number; height?: number } | undefined;
-    if (!sq || !img?.width || !img.height) return;
+    if (!sq || !img?.width || !img.height || l.uvFrame === l.frame) return; // an unchanged frame: no UV upload
+    l.uvFrame = l.frame;
     const fw = sq.fw, fh = sq.fh;
     const cols = Math.max(1, Math.floor(img.width / fw)), fr = sq.start + l.frame;
     const u0 = ((fr % cols) * fw) / img.width, v0 = (Math.floor(fr / cols) * fh) / img.height;
@@ -955,6 +971,8 @@ export class WeaponEffects {
 
   private evict(o: FxInstance): void {
     o.dispose();
+    o.dead = true; // the pools then tell a live effect by this flag alone
+
     const i = this.fx.indexOf(o);
     if (i >= 0) this.fx.splice(i, 1);
     const d = this.decals.indexOf(o);
@@ -1003,6 +1021,9 @@ export class WeaponEffects {
    * CTracerBulletManager 0x5ac710 (0x7690d7) turns every tracer off. A persistent effect its owner still wants back
    * (laser dot, planted C4 light) is played again by that owner.
    */
+  /** no effect live (theater seek pre-roll: nothing to step) */
+  get idle(): boolean { return !this.fx.length && !this.timed.length && !this.strips.length; }
+
   reset(): void {
     for (const f of this.fx) { f.dispose(); f.dead = true; }
     this.fx = [];
@@ -1061,7 +1082,7 @@ export class WeaponEffects {
     if (inst.persistent || name.startsWith("Bmk_")) {
       // Default.i3FxList Count = pool size (oldest evicted)
       const cap = this.data?.fxList[name]?.count ?? 32;
-      const pool = (this.pools.get(name) ?? []).filter((f) => !f.dead && this.fx.includes(f));
+      const pool = (this.pools.get(name) ?? []).filter((f) => !f.dead);
       pool.push(inst);
       while (pool.length > cap) { const o = pool.shift()!; this.evict(o); }
       this.pools.set(name, pool);
@@ -1092,7 +1113,7 @@ export class WeaponEffects {
     if (kind) {
       const mine = kind === this.fireFx && this.firstPerson;
       if (mine) this.localFireFx.add(inst);
-      for (let i = kind.length - 1; i >= 0; i--) if (kind[i].dead || !this.fx.includes(kind[i])) { this.localFireFx.delete(kind[i]); kind.splice(i, 1); }
+      for (let i = kind.length - 1; i >= 0; i--) if (kind[i].dead) { this.localFireFx.delete(kind[i]); kind.splice(i, 1); }
       kind.push(inst);
       while (kind.length > MAX_HITFIR_FX) {
         const k = kind.findIndex((f) => !this.localFireFx.has(f));

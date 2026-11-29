@@ -29,12 +29,14 @@ export interface RtcHostOptions {
   log?: (line: string) => void;
 }
 
+const JOIN_TIMEOUT_MS = 20_000; // the guest gives up after the same time (guest.ts)
+
 export class RtcHost {
   private readonly guests = new Map<string, Guest>();
   /** single use: a sid is never answered twice, whatever the signaling lets through */
   private readonly used = new Set<string>();
   private readonly host: LocalHost;
-  private readonly sig: HostSignaling;
+  private sig: HostSignaling;
   private readonly ice: RTCConfiguration;
   private readonly PC: typeof RTCPeerConnection;
   private readonly allowSlot: (slot: number) => boolean;
@@ -48,6 +50,16 @@ export class RtcHost {
     this.PC = opts.RTCPeerConnection ?? globalThis.RTCPeerConnection;
     this.allowSlot = opts.allowSlot ?? (() => true);
     this.log = opts.log ?? ((l) => console.log(`[p2p] ${l}`));
+    this.bind(sig);
+  }
+
+  /** a new /signal socket after the old one closed (server restart, the 60 min WebSocket cap): guests can join again */
+  setSignaling(sig: HostSignaling): void {
+    this.sig = sig;
+    this.bind(sig);
+  }
+
+  private bind(sig: HostSignaling): void {
     sig.onOffer = (o) => { this.offer(o).catch((e: unknown) => { this.log(`offer from slot ${o.slot} failed: ${(e as Error).message}`); this.drop(o.sid, "bad offer"); }); };
     sig.onCandidate = (sid, c) => {
       const g = this.guests.get(sid);
@@ -74,6 +86,8 @@ export class RtcHost {
     const pc = new this.PC(this.ice);
     const g: Guest = { sid: o.sid, slot: o.slot, pc, state: null, rel: null, peer: null, remoteSet: false, pending: [] };
     this.guests.set(o.sid, g);
+    // a link stuck short of both channels ("disconnected" never fails) would hold a guest seat forever
+    setTimeout(() => { if (this.guests.get(o.sid) === g && !g.peer) this.drop(o.sid, "not joined within 20 s"); }, JOIN_TIMEOUT_MS);
     pc.onicecandidate = (e) => { if (e.candidate) this.sig.candidate(o.sid, e.candidate.toJSON()); };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed" || pc.connectionState === "closed") this.drop(o.sid, `connection ${pc.connectionState}`);

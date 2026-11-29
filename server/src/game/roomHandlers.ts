@@ -1420,6 +1420,8 @@ export function handleChangeRoomInfo(c: GameClient, rd: PacketReader): void {
 }
 
 const lastChangeSlot = new Map<bigint, number>();
+/** the player's session closed: its per-player throttle entries go (one per account that ever played otherwise) */
+export function forgetPlayer(p: Account): void { lastChangeSlot.delete(p.playerId); }
 
 /** PROTOCOL_ROOM_CHANGE_SLOT_REQ (3604): close/open a slot or kick its player. Always answers 3605. */
 export function handleChangeSlot(c: GameClient, rd: PacketReader): void {

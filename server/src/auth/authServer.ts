@@ -34,6 +34,11 @@ interface AuthState {
 const sessions = new Map<number, AuthState>();
 const lastConnectByIp = new Map<string, number>();
 const lastLoginByIp = new Map<string, number>();
+// one entry per address that ever connected: entries older than any throttle window go
+setInterval(() => {
+  const old = Date.now() - Math.max(60_000, config.throttleSeconds * 1000);
+  for (const m of [lastConnectByIp, lastLoginByIp]) for (const [ip, t] of m) if (t < old) m.delete(ip);
+}, 60_000).unref();
 
 let servers: ServerEntry[] = [];
 let channels: ChannelEntry[] = [];

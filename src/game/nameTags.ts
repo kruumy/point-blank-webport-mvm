@@ -49,8 +49,9 @@ export class NameTags {
   constructor() {
     this.root.style.cssText = "position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4";
     (document.getElementById("app") ?? document.body).appendChild(this.root);
-    new ResizeObserver(([e]) => { this.w = e.contentRect.width; this.h = e.contentRect.height; }).observe(this.root);
+    this.sizer.observe(this.root);
   }
+  private readonly sizer = new ResizeObserver(([e]) => { this.w = e.contentRect.width; this.h = e.contentRect.height; });
 
   /** pickEnemy: the enemy under the crosshair within weapon reach (world-occluded), or null. gm: a GM observing (both teams). */
   update(dt: number, camera: THREE.PerspectiveCamera, me: Actor, actors: Iterable<Actor>, show: boolean, pickEnemy: () => Actor | null, gm: GmNicks | null = null): void {
@@ -113,6 +114,7 @@ export class NameTags {
   }
 
   dispose(): void {
+    this.sizer.disconnect();
     this.root.remove();
   }
 }

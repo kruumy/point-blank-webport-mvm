@@ -43,9 +43,10 @@ function collect(o: THREE.Object3D): void {
 }
 
 /** Renders the shadow map for this frame from `view` (before the frame's own render); off = the shaders skip it. */
-export function renderPbShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view: THREE.Camera): void {
+// true when it drew: its render already updated the world matrices the frame's own render needs (withMatricesDone)
+export function renderPbShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view: THREE.Camera): boolean {
   const size = SHADOW_SIZES[getSettings().shadowQuality] ?? 0;
-  if (!size || !pbLighting()?.light || U.pbLightDir.value.y <= 0) { U.pbShadowOn.value = 0; return; }
+  if (!size || !pbLighting()?.light || U.pbLightDir.value.y <= 0) { U.pbShadowOn.value = 0; return false; }
   if (rt?.width !== size) {
     rt?.dispose();
     rt = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
@@ -100,6 +101,14 @@ export function renderPbShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view
   U.pbShadowMatrix.value.multiplyMatrices(bias, cam.projectionMatrix).multiply(cam.matrixWorldInverse);
   U.pbShadowFactor.value.set(size, 1 / size, DEPTH / SOFT_M, 1 + (BIAS_TEXELS * texel) / SOFT_M);
   U.pbShadowOn.value = 1;
+  return true;
+}
+
+/** runs `draw` without three's per-render world-matrix pass when `done`: the shadow render already made one this frame */
+export function withMatricesDone(scene: THREE.Scene, done: boolean, draw: () => void): void {
+  if (!done) { draw(); return; }
+  scene.matrixWorldAutoUpdate = false;
+  try { draw(); } finally { scene.matrixWorldAutoUpdate = true; }
 }
 
 /** the match is over: the lobby's PB shaders must not read a stale map */

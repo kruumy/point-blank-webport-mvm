@@ -71,15 +71,17 @@ export function createCharaAck(result: number, field5: number, ch: CharacterMode
 }
 
 /** AllUtils.CreateCharacter (Game): 3334 (TryCreateItem) then the player_characters row and 6146(0, 3). */
-export async function createCharacterGame(c: GameClient, p: Account, item: ItemsModel): Promise<void> {
+/** false: the item row was not written (nothing else done) */
+export async function createCharacterGame(c: GameClient, p: Account, item: ItemsModel): Promise<boolean> {
   const model = item.clone();
-  await pu.tryCreateItem(model, p);
+  if (!(await pu.tryCreateItem(model, p))) return false;
   c.session.send(gp.inventoryGetInfoAck(0, p, [model]));
   const own = p.inventory.getItem(item.id);
   const ch: CharacterModel = { objectId: own ? own.objectId : item.objectId, id: item.id, name: item.name, slot: pu.nextCharaSlot(p), createDate: nowNum("yyMMddHHmm"), playTime: 0 };
   p.character.characters.push(ch);
   if (await dao.createPlayerCharacter(ch, p.playerId)) c.session.send(createCharaAck(0, 3, ch, p));
   else c.session.send(createCharaAck(0x80000000, 255, null, null));
+  return true;
 }
 
 /** ShopManager.GetGoods(cart) + TryApplyCartPrice. */

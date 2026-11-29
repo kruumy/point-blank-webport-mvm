@@ -29,7 +29,8 @@ export interface DemoHeader {
   /** [RECRIADO] theater edits: by actor id, recorded weapon (item id, or name where none was recorded) -> the item id shown instead */
   weapons?: Record<string, Record<string, number>>;
 }
-export interface Demo extends DemoHeader { name: string; dur: number; recs: DemoRecord[] }
+/** lost: lines a damaged file had that could not be read; cut: the file ended early (neither saved back) */
+export interface Demo extends DemoHeader { name: string; dur: number; recs: DemoRecord[]; lost?: number; cut?: boolean }
 
 export const DEMO_API = "/__mvm";
 
@@ -41,6 +42,8 @@ export class DemoRecorder {
   private readonly cs = new CompressionStream("gzip");
   private readonly writer = this.cs.writable.getWriter();
   private readonly out = new Response(this.cs.readable).blob();
+  /** the stream's first error: save() reports it instead of an unhandled rejection mid-match */
+  private failed: unknown = null;
   private readonly enc = new TextEncoder();
   private buf = "";
   private t0 = -1;
@@ -74,7 +77,7 @@ export class DemoRecorder {
 
   private flush(): void {
     if (!this.buf) return;
-    void this.writer.write(this.enc.encode(this.buf));
+    this.writer.write(this.enc.encode(this.buf)).catch((e: unknown) => { this.failed ??= e; });
     this.buf = "";
   }
 
@@ -85,11 +88,13 @@ export class DemoRecorder {
     this.flush();
     await this.writer.close();
     const blob = await this.out;
+    if (this.failed) throw this.failed;
     if (this.last < 5 || this.count < 20) return null;
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
     const name = `${stamp}_${this.head.map}.pbdemo`;
-    const r = await fetch(`${DEMO_API}/demos/${encodeURIComponent(name)}`, { method: "PUT", body: blob });
-    if (!r.ok) throw new Error(`demo save ${r.status}`);
+    const r = await fetch(`${DEMO_API}/demos/${encodeURIComponent(name)}`, { method: "PUT", body: blob }).catch(() => null);
+    // the dev server refused or is gone: the match goes to the browser's downloads instead of being lost
+    if (!r?.ok) { offerDownload(blob, name); throw new Error(`demo save ${r?.status ?? "failed"}: offered as a download`); }
     console.info(`[mvm] demo saved: ${name} (${this.count} records, ${this.last.toFixed(0)} s, ${(blob.size / 1e6).toFixed(1)} MB)`);
     return name;
   }
@@ -124,7 +129,7 @@ export async function deleteDemo(name: string): Promise<boolean> {
 
 /** writes the demo back over its file: the header with its edits, then the records */
 export async function saveDemo(d: Demo): Promise<void> {
-  const { name: _n, dur: _d, recs, ...head } = d;
+  const { name: _n, dur: _d, recs, lost: _l, cut: _c, ...head } = d;
   // deathPick is derived on load (demoNet.ts), not recorded
   const line = (o: object) => JSON.stringify(o, (k, v) => (k === "deathPick" ? undefined : v)) + "\n";
   const parts = [line(head)];
@@ -137,13 +142,26 @@ export async function saveDemo(d: Demo): Promise<void> {
 export async function loadDemo(name: string): Promise<Demo> {
   const r = await fetch(`${DEMO_API}/demos/${encodeURIComponent(name)}`);
   if (!r.ok || !r.body) throw new Error(`demo load ${r.status}`);
-  const text = await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text();
+  // a file cut short keeps what decoded before the cut; a torn or bad line is skipped and counted
+  const reader = r.body.pipeThrough(new DecompressionStream("gzip")).pipeThrough(new TextDecoderStream()).getReader();
+  let text = "", cut = false;
+  try { for (let c = await reader.read(); !c.done; c = await reader.read()) text += c.value; } catch { cut = true; }
   const lines = text.split("\n").filter(Boolean);
   if (!lines.length) throw new Error("empty demo");
   const head = JSON.parse(lines[0]) as DemoHeader;
   if (head.v !== 1) throw new Error(`demo version ${head.v}`);
-  const recs = lines.slice(1).map((l) => JSON.parse(l) as DemoRecord);
+  const recs: DemoRecord[] = [];
+  let lost = 0;
+  for (const l of lines.slice(1)) { try { recs.push(JSON.parse(l) as DemoRecord); } catch { lost++; } }
   // demos recorded before PlayerState.silencer became ext
   for (const r of recs) if (r.k === "state" && "silencer" in r.s) r.s.ext = (r.s as { silencer?: boolean }).silencer;
-  return { ...head, name, dur: recs.length ? recs[recs.length - 1].t : 0, recs };
+  return { ...head, name, dur: recs.length ? recs[recs.length - 1].t : 0, recs, ...(lost ? { lost } : {}), ...(cut ? { cut } : {}) };
+}
+
+function offerDownload(blob: Blob, name: string): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }

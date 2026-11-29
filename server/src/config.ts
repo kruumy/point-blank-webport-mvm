@@ -94,6 +94,8 @@ export const config = {
   /** PB_DB_SSL=1: TLS to Postgres (Supabase, public Cloud SQL); PB_DB_SSL_STRICT=1 also verifies the certificate chain. */
   dbSsl: env("PB_DB_SSL", "") === "1",
   dbSslStrict: env("PB_DB_SSL_STRICT", "") === "1",
+  /** PB_DB_STATEMENT_TIMEOUT_MS: longest query before Postgres cancels it (a job that needs more: SET LOCAL statement_timeout) */
+  dbStatementTimeoutMs: Number(env("PB_DB_STATEMENT_TIMEOUT_MS", "10000")),
   db: {
     host: env("PB_DB_HOST", iniGet("Database", "Host", "127.0.0.1").replace(/^localhost$/, "127.0.0.1")),
     port: Number(env("PB_DB_PORT", iniGet("Database", "Port", "5433"))),

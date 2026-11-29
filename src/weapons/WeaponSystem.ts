@@ -2261,6 +2261,7 @@ export class WeaponSystem {
       if (fire) this.effects.play(fire, pos, new THREE.Vector3(0, 1, 0));
       const pb = def.pb?.grenade;
       const f: FlashBurst = { pos: pos.clone(), effTime: pb?.effectiveTime ?? 10, range: radius, slope: p.explosionSlope ?? 0.8 };
+      if (this.prerolling) return;
       this.flashLocal(f);
       emitFlashbang(f); // bots (and any other observer) run the same test for themselves
       return;
@@ -2272,7 +2273,7 @@ export class WeaponSystem {
     this.audio.explode(def, pos, kind);
     const camPos = this.ctx.camera.getWorldPosition(new THREE.Vector3());
     const cd = camPos.distanceTo(pos);
-    this.cameraShake(PB_CAMERA_SHAKE.explosion(cd, radius)); // exe-2017 0x60ecc0
+    if (!this.prerolling) this.cameraShake(PB_CAMERA_SHAKE.explosion(cd, radius)); // exe-2017 0x60ecc0
     // every client breaks its own map objects; the C5 does 60 and the glass lives 70-100 (never broke), so its blast counts x C5_PROP_DAMAGE_MULT on props
     if (kind === "grenade" || kind === "c5" || kind === "mine") this.ctx.blastProps?.(pos, radius, kind === "c5" ? p.damage * C5_PROP_DAMAGE_MULT : p.damage, g.local, def.name);
     if (!g.local) return;
@@ -2537,6 +2538,24 @@ export class WeaponSystem {
     this.planted = [];
     smokeField.clear();
     this.effects.reset();
+  }
+
+  /** [RECRIADO] theater seek: no flash or shake carried over from the time left (the replay brings its own back) */
+  clearScreenFx(): void {
+    localFlash.clear();
+    this.tinnitus.update(localFlash);
+    this.pbShake = null;
+  }
+
+  /** [RECRIADO] theater seek pre-roll: the camera was not there then, so a blast blinds and shakes nobody */
+  private prerolling = false;
+  prerollStep(dt: number): void {
+    this.prerolling = true;
+    try { this.grenades.update(dt); this.effects.update(dt); } finally { this.prerolling = false; }
+  }
+  /** nothing a step would change: only C5s / claymores lying in wait (no fuse running), and no effect if `effects` */
+  prerollIdle(effects: boolean): boolean {
+    return (!effects || this.effects.idle) && this.grenades.live.every((g) => g.fuse === Infinity && (g.resting || g.stuck));
   }
 
   dispose(): void {

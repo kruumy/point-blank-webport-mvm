@@ -204,6 +204,9 @@ export class PbHud {
   private flash: HTMLDivElement;
   private scale = 1;
   private dw = 1024;
+  /** the root's size, read once a frame in fit(): a read after this frame's DOM writes would force a layout */
+  private W = 1024;
+  private H = 768;
   ready = false;
   crosshairColor: RGBA = CROSSHAIR.color;
   crosshairType: CrosshairType = "Crosshair_Cross";
@@ -238,7 +241,6 @@ export class PbHud {
     this.kLayer.className = "pbhud-ks";
     this.kcrest = document.createElement("div");
     this.kcrest.className = "pbhud-kcrest";
-    this.kcrest.style.backgroundImage = `url(${CROSS_HUD}/hud/kill_mark_HistoryBG.png)`;
     this.kLayer.appendChild(this.kcrest);
     for (let i = 0; i < MAX_STARS; i++) {
       const el = document.createElement("div");
@@ -414,10 +416,10 @@ export class PbHud {
 
   private tickKillBanner(dt: number): void {
     const f = this.chainBanners.update(dt, this.dw * this.scale, 768 * this.scale), cb = this.chainBanner;
-    if (!f) cb.style.display = "none";
+    if (!f) setCss(cb, "display:none");
     else {
       const k = f.w / 512;
-      cb.style.cssText = `display:block;left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px;opacity:${f.alpha / 255};background-image:url(${CROSS_HUD}/hud/${killSheetFile(f.sheet)});background-size:${1024 * k}px ${1024 * k}px;background-position:${-f.cellX * k}px ${-f.cellY * k}px`;
+      setCss(cb, `display:block;left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px;opacity:${f.alpha / 255};background-image:url(${CROSS_HUD}/hud/${killSheetFile(f.sheet)});background-size:${1024 * k}px ${1024 * k}px;background-position:${-f.cellX * k}px ${-f.cellY * k}px`);
     }
     if (this.killBannerT < 0) return;
     this.killBannerT += dt;
@@ -450,14 +452,14 @@ export class PbHud {
     const f = this.kstars.update(dt, this.dw * this.scale, 768 * this.scale);
     const hud = `url(${CROSS_HUD}/hud/Hud.png)`;
     const cr = this.kcrest;
-    if (f.crest) cr.style.cssText = `display:block;left:${f.crest.x}px;top:${f.crest.y}px;width:${f.crest.w}px;height:${f.crest.h}px;opacity:${f.crest.alpha / 255}`;
-    else cr.style.display = "none";
+    // the image too: a cssText write drops the one set at construction
+    setCss(cr, f.crest ? `display:block;left:${f.crest.x}px;top:${f.crest.y}px;width:${f.crest.w}px;height:${f.crest.h}px;opacity:${f.crest.alpha / 255};background-image:url(${CROSS_HUD}/hud/kill_mark_HistoryBG.png)` : "display:none");
     for (let i = 0; i < MAX_STARS; i++) {
       const el = this.kspr[i], tx = this.ktxt[i], v = f.stars[i];
-      if (!v) { el.style.display = "none"; tx.style.display = "none"; continue; }
+      if (!v) { setCss(el, "display:none"); setCss(tx, "display:none"); continue; }
       const c = starCell(v.kind), kx = v.w / c.w, ky = v.h / c.h;
-      el.style.cssText = `display:block;left:${v.x}px;top:${v.y}px;width:${v.w}px;height:${v.h}px;opacity:${v.alpha / 255};background-image:${hud};background-size:${1024 * kx}px ${512 * ky}px;background-position:${-c.x * kx}px ${-c.y * ky}px`;
-      if (v.count > 1) { tx.textContent = String(v.count); tx.style.cssText = `display:flex;left:${v.x}px;top:${v.y}px`; } else tx.style.display = "none";
+      setCss(el, `display:block;left:${v.x}px;top:${v.y}px;width:${v.w}px;height:${v.h}px;opacity:${v.alpha / 255};background-image:${hud};background-size:${1024 * kx}px ${512 * ky}px;background-position:${-c.x * kx}px ${-c.y * ky}px`);
+      if (v.count > 1) { if (tx.textContent !== String(v.count)) tx.textContent = String(v.count); setCss(tx, `display:flex;left:${v.x}px;top:${v.y}px`); } else setCss(tx, "display:none");
     }
   }
 
@@ -473,7 +475,7 @@ export class PbHud {
 
   /** Window size -> design box + anchors. Called every frame (cheap when unchanged). */
   private fit(): boolean {
-    const W = this.root.clientWidth || window.innerWidth, H = this.root.clientHeight || window.innerHeight;
+    const W = (this.W = this.root.clientWidth || window.innerWidth), H = (this.H = this.root.clientHeight || window.innerHeight);
     const dpr = Math.min(2, window.devicePixelRatio || 1, 7680 / W); // the theater lays the HUD out up to 7680 px wide: 2x that is ~1 GB of canvases
     if (this.fx.width !== Math.round(W * dpr) || this.fx.height !== Math.round(H * dpr)) {
       this.fx.width = this.bloodCv.width = Math.round(W * dpr);
@@ -533,7 +535,7 @@ export class PbHud {
     const y0 = stageY0(d.stageType ?? 0);
     if (this.bannerY0 !== y0) { this.bannerY0 = y0; this.banner.style.top = `${130 + y0}px`; }
     if (this.ready) {
-      const W = this.root.clientWidth || window.innerWidth, H = this.root.clientHeight || window.innerHeight;
+      const { W, H } = this;
       const live = !d.final && d.phase !== "ended";
       // Cross exe panels (window px). Kill cam, round result and minimap have no decoded Cross position yet: not drawn.
       this.chara.render(d, W, H, live && !d.dead && !d.showBoard && !d.observing);
@@ -630,7 +632,7 @@ export class PbHud {
     this.blood += dt; // seconds since the trigger (Cross 0x746c80: alpha = cos(t / 2) for pi s)
     const tex = this.bloodTex, g = this.bloodG;
     if (!tex) { this.blood = -1; return; }
-    const dpr = this.bloodCv.width / Math.max(1, this.root.clientWidth || window.innerWidth);
+    const dpr = this.bloodCv.width / Math.max(1, this.W);
     const W = this.bloodCv.width / dpr, H = this.bloodCv.height / dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.bloodCv.width, this.bloodCv.height);
@@ -648,8 +650,14 @@ export class PbHud {
     g.globalAlpha = 1;
   }
 
+  private fxKey = "";
   private drawFx(dt: number, spreadDeg: number | null): void {
-    const g = this.g, dpr = this.fx.width / Math.max(1, this.root.clientWidth || window.innerWidth);
+    const g = this.g, dpr = this.fx.width / Math.max(1, this.W);
+    // nothing fading or moving on it: a crosshair as last drawn needs no clear and redraw
+    const idle = !this.arcs.length && !this.grenades.length && this.hitT < 0;
+    const key = idle ? `${spreadDeg}|${this.crosshairType}|${this.crosshairColor.join()}|${this.xhLen}|${this.fx.width}|${this.fx.height}` : "";
+    if (idle && key === this.fxKey) return;
+    this.fxKey = key;
     const W = this.fx.width / dpr, H = this.fx.height / dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.fx.width, this.fx.height);
@@ -895,4 +903,9 @@ export class PbHud {
   }
 
   dispose(): void { this.root.remove(); this.unsubAnnounceVolume?.(); }
+}
+
+/** style.cssText is re-parsed on every write: written only when it changes */
+function setCss(el: HTMLElement, css: string): void {
+  if (el.dataset.css !== css) { el.dataset.css = css; el.style.cssText = css; }
 }

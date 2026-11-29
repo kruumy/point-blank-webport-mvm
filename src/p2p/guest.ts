@@ -68,7 +68,7 @@ export class RtcGuestTransport implements MatchTransport {
         t.pc.setRemoteDescription({ type: "answer", sdp }).then(() => {
           remoteSet = true;
           for (const c of pending.splice(0)) t.pc.addIceCandidate(c).catch(() => {});
-        }).catch((e: unknown) => reject(e));
+        }).catch((e: unknown) => { clearTimeout(timer); t.fail("bad answer"); reject(e); });
       };
       sig.onCandidate = (s, c) => {
         if (s !== sid) return;
@@ -85,7 +85,7 @@ export class RtcGuestTransport implements MatchTransport {
       t.pc.createOffer()
         .then((o) => t.pc.setLocalDescription(o))
         .then(() => sig.offer(sid, t.pc.localDescription!.sdp))
-        .catch((e: unknown) => { clearTimeout(timer); reject(e); });
+        .catch((e: unknown) => { clearTimeout(timer); t.fail("offer failed"); reject(e); });
     });
   }
 

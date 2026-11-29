@@ -19,6 +19,8 @@ export const pool = new pg.Pool({
   ...(config.dbUrl ? { connectionString: dbUrl() } : config.db),
   ...(config.dbSsl ? { ssl: { rejectUnauthorized: config.dbSslStrict } } : {}),
   max: 8, keepAlive: true, keepAliveInitialDelayMillis: 10000,
+  // a stalled database must fail queries, not hang them: each session handles its packets in order behind one query
+  connectionTimeoutMillis: 5000, statement_timeout: config.dbStatementTimeoutMs, query_timeout: config.dbStatementTimeoutMs + 5000,
 });
 pool.on("error", (e) => console.warn(`[db] idle client error (ignored, the pool reconnects): ${e.message}`));
 

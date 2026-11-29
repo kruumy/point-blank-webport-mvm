@@ -7,6 +7,9 @@ import { Bucket } from "./guard.ts";
 
 const toBuffer = (d: RawData): Buffer => (Buffer.isBuffer(d) ? d : Array.isArray(d) ? Buffer.concat(d) : Buffer.from(d as ArrayBuffer));
 
+// far above a lobby burst (inventory, shop) on a slow link: only a reader that stopped gets there
+const MAX_BUFFERED = 8 << 20;
+
 export class WsSocket extends Duplex {
   readonly remoteAddress: string;
   /** the first {t:"enter", ticket} text frame: the Game's USER_ENTER reads it (signalTicket.ts readEnterTicket) */
@@ -25,6 +28,15 @@ export class WsSocket extends Duplex {
     });
     ws.on("close", () => this.destroy());
     ws.on("error", () => this.destroy());
+    // a client whose network died sends no close: after two unanswered pings its session (and battle slot) is freed
+    let missed = 0;
+    ws.on("pong", () => { missed = 0; });
+    const beat = setInterval(() => {
+      if (++missed > 2) { ws.terminate(); return; }
+      try { ws.ping(); } catch { /* closing */ }
+    }, 30_000);
+    beat.unref?.(); // the live sockets keep the server up: this timer alone must not (tests build sockets they never close)
+    ws.on("close", () => clearInterval(beat));
   }
 
   private onText(data: RawData): void {
@@ -53,6 +65,8 @@ export class WsSocket extends Duplex {
 
   _write(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null) => void): void {
     if (this.ws.readyState !== this.ws.OPEN) { cb(); return; }
+    // a reader that stopped reading (frozen tab) would queue every room broadcast in memory: drop it (1013, not the flood's 1008)
+    if (this.ws.bufferedAmount > MAX_BUFFERED) { this.closeWith(1013, "slow reader"); this.destroy(); cb(); return; }
     this.ws.send(chunk, { binary: true }, (err) => cb(err ?? null));
   }
 

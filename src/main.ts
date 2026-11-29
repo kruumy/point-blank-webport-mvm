@@ -18,7 +18,7 @@ import { brightnessFactor, getSettings, onSettings, pixelRatioFor, setSettingsOv
 import { preloadMatch, type MatchSet } from "./game/matchPreload";
 import { warmScene } from "./render/warmup";
 import { renderWithViewmodel } from "./render/onTop";
-import { disposePbShadows, renderPbShadows } from "./render/pbShadow";
+import { disposePbShadows, renderPbShadows, withMatricesDone } from "./render/pbShadow";
 import { TEST_EQUIPPED } from "./game/testLoadout";
 import { BOT_WEAPON } from "./game/weaponAdapter";
 import { DemoRecorder } from "./mvm/demo";
@@ -367,8 +367,7 @@ export async function startGame(opts: StartGameOptions = {}): Promise<GameHandle
     const t1 = performance.now();
     world.step();
     const t2 = performance.now();
-    renderPbShadows(renderer, scene, camera);
-    renderWithViewmodel(renderer, scene, camera);
+    withMatricesDone(scene, renderPbShadows(renderer, scene, camera), () => renderWithViewmodel(renderer, scene, camera));
     const t3 = performance.now();
     lastCpu = t3 - t0;
     perfTick(t1 - t0, t2 - t1, t3 - t2);

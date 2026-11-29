@@ -29,13 +29,19 @@ export class DemoNet implements NetAdapter {
   constructor(demo: Demo) {
     this.demo = demo;
     const dead = new Map<string, Death>(); // actor -> the death in progress
-    for (const r of demo.recs) {
-      if (r.k === "leave") this.leaves.set(r.id, [...(this.leaves.get(r.id) ?? []), r.t]);
-      if (r.k !== "state") continue;
+    const push = <T>(m: Map<string, T[]>, id: string, v: T) => { const l = m.get(id); if (l) l.push(v); else m.set(id, [v]); };
+    demo.recs.forEach((r, i) => {
+      this.recT.push(r.t);
+      if (r.k === "leave") { push(this.leaves, r.id, r.t); push(this.leaveAt, r.id, i); }
+      else if (r.k === "equip") { push(this.equipAt, r.id, i); }
+      else if (r.k === "throw") this.throws.push(r);
+      else if (r.k === "prop") this.props.push(r);
+      if (r.k !== "state") return;
       let tr = this.tracks.get(r.s.id);
       if (!tr) this.tracks.set(r.s.id, tr = { t: [], s: [] });
       tr.t.push(r.t);
       tr.s.push(r.s);
+      push(this.stateAt, r.s.id, i);
       // one pick per death, from where it starts: a replay or a seek into it shows the same clip
       if (r.s.alive) dead.delete(r.s.id);
       else {
@@ -48,7 +54,7 @@ export class DemoNet implements NetAdapter {
         d.end = r.t;
         d.carriers.push(r.s);
       }
-    }
+    });
     // the kill is recorded a tick before the victim's first dead state and kills it first on playback: it carries the same pick
     for (const r of demo.recs) {
       if (r.k !== "kill") continue;
@@ -213,27 +219,71 @@ export class DemoNet implements NetAdapter {
 
   /** [RECRIADO] theater seek: that actor's states since it last joined before `t` (a rejoin is a new body, its stride from 0) */
   trackOf(id: string, t: number): { t: number[]; s: PlayerState[] } | undefined {
-    const tr = this.tracks.get(id), left = Math.max(-Infinity, ...(this.leaves.get(id) ?? []).filter((x) => x <= t));
-    const from = tr?.t.findIndex((x) => x > left) ?? -1;
-    return from < 0 ? undefined : from === 0 ? tr : { t: tr!.t.slice(from), s: tr!.s.slice(from) };
+    const tr = this.tracks.get(id);
+    if (!tr) return undefined;
+    const lv = this.leaves.get(id) ?? [], k = firstAfter(lv, t);
+    // one view per join: every remote asks on each seek and replay step
+    let views = this.segments.get(id);
+    if (!views) this.segments.set(id, views = []);
+    if (!(k in views)) {
+      const from = k ? firstAfter(tr.t, lv[k - 1]) : 0;
+      views[k] = from >= tr.t.length ? undefined : from === 0 ? tr : { t: tr.t.slice(from), s: tr.s.slice(from) };
+    }
+    return views[k];
   }
+  /** leave times / record indices of leaves, equips and states, by actor id (all in record order) */
   private readonly leaves = new Map<string, number[]>();
+  private readonly leaveAt = new Map<string, number[]>();
+  private readonly equipAt = new Map<string, number[]>();
+  private readonly stateAt = new Map<string, number[]>();
+  private readonly recT: number[] = [];
+  private readonly throws: { t: number; e: ThrowEvent }[] = [];
+  private readonly props: { t: number; i: number }[] = [];
+
+  /** [RECRIADO] theater seek: the props broken by `t`, in record order */
+  brokenBy(t: number): number[] {
+    const out: number[] = [];
+    for (const p of this.props) { if (p.t > t) break; out.push(p.i); }
+    return out;
+  }
+
+  /** [RECRIADO] theater seek: from the first throw that still shows at `t` (unexploded, or a cloud from the last `linger` s) */
+  throwsLive(t: number, linger: number): { t: number; e: ThrowEvent }[] {
+    let end = 0, from = t;
+    // idx recycles every 16 throws: an older throw on the same key that never went off stays open
+    const open = new Map<string, number[]>();
+    for (; end < this.throws.length && this.throws[end].t <= t; end++) {
+      const { e, t: at } = this.throws[end], key = `${e.actorId}:${e.idx}`;
+      if (e.state === "throw") { const l = open.get(key); if (l) l.push(at); else open.set(key, [at]); }
+      else if (e.state === "explode") {
+        const thrown = open.get(key)?.pop();
+        if (at >= t - linger) from = Math.min(from, thrown ?? at);
+      }
+    }
+    for (const l of open.values()) for (const at of l) from = Math.min(from, at);
+    let start = end;
+    while (start > 0 && this.throws[start - 1].t >= from) start--;
+    return this.throws.slice(start, end);
+  }
+  private readonly segments = new Map<string, ({ t: number[]; s: PlayerState[] } | undefined)[]>();
 
   /** jumps to `t` without the events in between: plays each actor's last state (the caller snaps the bodies to it) */
   seek(t: number): PlayerState[] {
-    const recs = this.demo.recs, last = new Map<string, PlayerState>(), equip = new Map<string, HeadEquip>();
-    let i = 0;
-    for (; i < recs.length && recs[i].t <= t; i++) {
-      const r = recs[i];
-      if (r.k === "state") last.set(r.s.id, r.s);
-      else if (r.k === "leave") last.delete(r.id);
-      else if (r.k === "equip") equip.set(r.id, r.eq);
-    }
+    const recs = this.demo.recs, i = firstAfter(this.recT, t), noted = new Set<string>();
     this.cursor = i;
-    for (const [id, eq] of equip) this.noteEquip(id, eq);
+    // by record index, not time: a leave and a state on the same tick keep their recorded order
+    const lastBefore = (list: number[] | undefined) => (list ? list[firstAfter(list, i - 1) - 1] ?? -1 : -1);
+    for (const [id, at] of this.equipAt) {
+      const j = lastBefore(at);
+      if (j >= 0) { this.noteEquip(id, (recs[j] as { eq: HeadEquip }).eq); noted.add(id); }
+    }
     // an actor with a hat edit and no equip record before `t` (older demos have none)
-    for (const id of Object.keys(this.demo.hats ?? {})) if (!equip.has(id)) this.noteEquip(id, {});
-    const states = [...last.values()].map((s) => this.withChara(s));
+    for (const id of Object.keys(this.demo.hats ?? {})) if (!noted.has(id)) this.noteEquip(id, {});
+    const states: PlayerState[] = [];
+    for (const [id, at] of this.stateAt) {
+      const j = lastBefore(at);
+      if (j >= 0 && lastBefore(this.leaveAt.get(id)) < j) states.push(this.withChara((recs[j] as { s: PlayerState }).s));
+    }
     for (const s of states) for (const f of this.state) f(s);
     return states;
   }
@@ -267,6 +317,13 @@ export class DemoNet implements NetAdapter {
 function sub<T>(list: Cb<T>[], cb: Cb<T>): () => void {
   list.push(cb);
   return () => { const i = list.indexOf(cb); if (i >= 0) list.splice(i, 1); };
+}
+
+/** the first index whose value is > v (list ascending) */
+function firstAfter(list: readonly number[], v: number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] <= v) lo = m + 1; else hi = m; }
+  return lo;
 }
 
 /** string -> [0, 1) (FNV-1a) */

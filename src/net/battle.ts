@@ -376,12 +376,15 @@ export class PbBattleNet implements NetAdapter {
       bridge: { reportKill: (v, w, hs, kp, vp) => this.reportKillOnce(v, w, hs, kp, vp) },
       ...this.p2pOpts,
     });
+    // left while the match was opening: its Worker and links would otherwise keep running with nobody to stop them
+    if (this.disposed) { this.p2p.stop(); this.p2p = null; return; }
     const t = this.p2p.transport;
     this.link.transport = () => t;
     this.hostSlot = this.room?.leaderSlot ?? -1;
     const prevClose = this.link.onClose;
     this.link.onClose = (why) => { prevClose?.(why); this.onLinkClosed(why); };
     await this.link.open();
+    if (this.disposed) return;
     this.wasBotHost = this.isBotHost; // the game reads isBotHost when it starts; only a later change is announced
     this.ticker = setInterval(() => this.tick(), 1000 / 60);
   }

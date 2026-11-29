@@ -103,6 +103,12 @@ export interface WeaponHudState {
   laserOn?: boolean;
   /** weapon family (SR = sniper: no 2D crosshair even unscoped) */
   family?: string;
+  /** the PB weapon system's extras (hud.ts WeaponState) */
+  id?: number;
+  scoped?: boolean;
+  dual?: "alt" | "both" | null;
+  dualLeft?: boolean;
+  slots?: { slot: number; id: number; ammo?: number }[];
 }
 
 export interface WeaponSystem {
@@ -408,6 +414,8 @@ export class PbWeaponsBridge implements WeaponSystem {
       spreadDeg: h.scoped ? 0 : h.spreadDeg,
       zoomFov: h.scoped ? h.fov : null, // scoped: hide crosshair; FOV itself is driven by src/weapons
       laserOn: !!h.laserOn,
+      // Hud.weapon reads these: the per-weapon crosshair, the grenade-in-hand box, the dual hands
+      id: h.id, slots: h.slots, dual: h.dual, dualLeft: h.dualLeft, scoped: h.scoped,
     };
   }
 

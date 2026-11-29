@@ -443,19 +443,29 @@ async function buyCart(c: GameClient, p: Account, cart: Cart): Promise<void> {
   const hasSeason = res.goods.some(pg.isSeasonShopGood);
   const seasonType = await pg.commitSeasonGoods(p, res.goods, res.gold, res.cash);
   if (hasSeason && seasonType === 0) return fail(0x80001019);
+  const failed = new Set<number>();
   for (const g of res.goods) {
     if (pg.isSeasonShopGood(g) || Math.trunc(g.item.id / 100000) === 36) continue; // season: CommitSeasonGoods; class 36: applied above
     const model = g.item.clone();
     if (Math.trunc(g.item.id / 100000) === 6 && !p.character.getCharacter(g.item.id)) {
-      await ph.createCharacterGame(c, p, g.item);
-    } else {
-      await pu.tryCreateItem(model, p);
+      if (!(await ph.createCharacterGame(c, p, g.item))) failed.add(g.id);
+    } else if (await pu.tryCreateItem(model, p)) {
       c.session.send(gp.inventoryGetInfoAck(0, p, [model]));
-    }
+    } else failed.add(g.id);
   }
-  c.session.send(gp.goodsBuyAck(1, res.goods, p));
+  // an item row that was not written is not paid for: its price goes back, the rest of the cart stands
+  if (failed.size && !(await refundGoods(p, cart, failed, "PROTOCOL_AUTH_SHOP_GOODS_BUY_REQ"))) return fail(0x80001019);
+  c.session.send(gp.goodsBuyAck(1, res.goods.filter((g) => !failed.has(g.id)), p));
   pg.finalizeSeasonShopPurchase(p, seasonType);
   log(`buy ${res.goods.map((g) => g.id).join(",")} by ${p.nickname}: -${res.gold} gold -${res.cash} cash`);
+}
+
+/** pays back the goods of `cart` in `failed`; false when nothing of the cart was delivered (the caller answers a failure) */
+async function refundGoods(p: Account, cart: Cart, failed: Set<number>, what: string): Promise<boolean> {
+  const back = ph.getGoods(cart.filter((x) => failed.has(x.goodId)));
+  if (back && !(await dao.addMoney(p, back.gold, back.cash))) log(`${what}; refund failed for player ${p.playerId}, goods ${[...failed].join(",")} not delivered`);
+  else log(`${what}; goods ${[...failed].join(",")} not delivered for player ${p.playerId}: refunded`);
+  return cart.some((x) => !failed.has(x.goodId));
 }
 
 /**
@@ -483,13 +493,11 @@ async function handleGoodsGift(c: GameClient, r: PacketReader): Promise<void> {
   if (short()) return fail(0x80001018);
   // conditional debit in the database, as the buy does
   if (!(await dao.addMoney(p, -res.gold, -res.cash))) return fail(short() ? 0x80001018 : 0x80001019);
-  let sent = true;
-  for (const g of res.goods) sent = sent && (await sh.createNote(to, { senderId: BigInt(g.id), senderName: p.nickname, type: 2, text, clanId: 0, clanNote: 0, days: 15 }));
-  if (!sent) {
-    if (!(await dao.addMoney(p, res.gold, res.cash))) log(`PROTOCOL_AUTH_SHOP_GOODS_GIFT_REQ; refund failed for player ${p.playerId}, gift note not written`);
-    return fail(0x80000000);
-  }
-  c.session.send(gp.goodsGiftAck(res.goods, p));
+  // each good is its own note: only the ones not written are refunded (a note already sent stays the receiver's)
+  const failed = new Set<number>();
+  for (const g of res.goods) if (!(await sh.createNote(to, { senderId: BigInt(g.id), senderName: p.nickname, type: 2, text, clanId: 0, clanNote: 0, days: 15 }))) failed.add(g.id);
+  if (failed.size && !(await refundGoods(p, cart, failed, "PROTOCOL_AUTH_SHOP_GOODS_GIFT_REQ"))) return fail(0x80000000);
+  c.session.send(gp.goodsGiftAck(res.goods.filter((g) => !failed.has(g.id)), p));
   c.session.send(pointCashAck(0, p));
   log(`gift ${res.goods.map((g) => g.id).join(",")} from ${p.nickname} to ${to.nickname}: -${res.gold} gold -${res.cash} cash`);
 }
@@ -508,9 +516,18 @@ async function handleAuthGift(c: GameClient, r: PacketReader): Promise<void> {
   if (!row) return c.session.send(gp.giftAuthAck(0x80000000));
   const good = getGood(Number(BigInt.asUintN(32, BigInt(row.sender_id))));
   if (!good) return;
-  if (!(await db.pool.query(`DELETE FROM player_messages WHERE object_id=$1 AND owner_id=$2 AND type=2`, [id, String(p.playerId)])).rowCount) return c.session.send(gp.giftAuthAck(0x80000000));
-  if (Math.trunc(good.item.id / 100000) === 6 && !p.character.getCharacter(good.item.id)) await ph.createCharacterGame(c, p, good.item);
-  else { const model = good.item.clone(); await pu.tryCreateItem(model, p); c.session.send(gp.inventoryGetInfoAck(0, p, [model])); }
+  const taken = (await db.pool.query(`DELETE FROM player_messages WHERE object_id=$1 AND owner_id=$2 AND type=2 RETURNING object_id, owner_id, sender_id, sender_name, clan_id, clan_note, text, type, state, expire_date`, [id, String(p.playerId)])).rows[0];
+  if (!taken) return c.session.send(gp.giftAuthAck(0x80000000));
+  let ok: boolean;
+  if (Math.trunc(good.item.id / 100000) === 6 && !p.character.getCharacter(good.item.id)) ok = await ph.createCharacterGame(c, p, good.item);
+  else { const model = good.item.clone(); ok = await pu.tryCreateItem(model, p); if (ok) c.session.send(gp.inventoryGetInfoAck(0, p, [model])); }
+  if (!ok) {
+    // the item was not written: the gift goes back in the box under its own id, which the client still lists
+    await db.pool.query(`INSERT INTO player_messages(object_id, owner_id, sender_id, sender_name, clan_id, clan_note, text, type, state, expire_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [taken.object_id, taken.owner_id, taken.sender_id, taken.sender_name, taken.clan_id, taken.clan_note, taken.text, taken.type, taken.state, taken.expire_date])
+      .catch((e: Error) => log(`PROTOCOL_AUTH_SHOP_AUTH_GIFT_REQ; gift ${id} of player ${p.playerId} lost: ${e.message}`));
+    return c.session.send(gp.giftAuthAck(0x80000000));
+  }
   c.session.send(gp.giftAuthAck(1, [p.inventory.getItem(good.item.id) ?? good.item]));
 }
 
@@ -669,17 +686,22 @@ async function onClose(c: GameClient, destroy: boolean): Promise<void> {
   const p = c.player;
   c.player = null;
   if (!p) return;
-  if (destroy) {
-    if (p.isOnline) { await dao.update1("accounts", "online", false, "player_id", p.playerId); p.isOnline = false; log(`Account User: ${p.username}, Player UID: ${p.playerId}, Is Disconnected`); }
-    const r = rh.roomOf(p);
-    if (r) rh.removePlayer(r, p, false, 0);
-    await cw.dropTeamOf(p);
-    c.channelOf(p)?.removePlayer(p);
-    if (p.status.reset()) await dao.update1("accounts", "status", 0xffffffff, "player_id", p.playerId);
+  try {
+    if (destroy) {
+      // each step on its own: one that throws must not leave the player seated, in the channel or online for the rest
+      const step = async (what: string, fn: () => unknown) => { try { await fn(); } catch (e) { log(`close ${p.playerId}: ${what} failed: ${(e as Error).message}`); } };
+      await step("offline", async () => { if (p.isOnline) { await dao.update1("accounts", "online", false, "player_id", p.playerId); p.isOnline = false; log(`Account User: ${p.username}, Player UID: ${p.playerId}, Is Disconnected`); } });
+      await step("room", () => { const r = rh.roomOf(p); if (r) rh.removePlayer(r, p, false, 0); });
+      await step("clan team", () => cw.dropTeamOf(p));
+      await step("channel", () => c.channelOf(p)?.removePlayer(p));
+      await step("status", async () => { if (p.status.reset()) await dao.update1("accounts", "status", 0xffffffff, "player_id", p.playerId); });
+      await step("slot throttle", () => rh.forgetPlayer(p));
+      if (onlineAccounts.get(p.playerId) === p) onlineAccounts.delete(p.playerId);
+      await step("friends", () => sh.syncPlayerToFriends(p, false));
+    }
+  } finally {
     if (onlineAccounts.get(p.playerId) === p) onlineAccounts.delete(p.playerId);
-    await sh.syncPlayerToFriends(p, false);
   }
-  if (onlineAccounts.get(p.playerId) === p) onlineAccounts.delete(p.playerId);
 }
 
 /** AccountManager.GetAccount lookups (memory first, then DB with searchFlag 31). */

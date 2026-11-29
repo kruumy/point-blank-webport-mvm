@@ -88,11 +88,13 @@ export class LocalHost {
   static start(worker: WorkerLike, init: LocalHostInit, timeoutMs = 10000): Promise<LocalHost> {
     return new Promise((resolve, reject) => {
       const host = new LocalHost(worker);
-      const t = setTimeout(() => reject(new Error("p2p host: the match worker did not start")), timeoutMs);
+      // a worker that never started is not left running: the failover loop retries every second
+      const t = setTimeout(() => { worker.terminate(); reject(new Error("p2p host: the match worker did not start")); }, timeoutMs);
+      let ready = false;
       worker.onmessage = (e) => {
         const m = e.data;
         switch (m.t) {
-          case "ready": clearTimeout(t); host.restored = m.restored ?? null; resolve(host); break;
+          case "ready": clearTimeout(t); ready = true; host.restored = m.restored ?? null; resolve(host); break;
           case "snapshot": for (const w of host.snapshotWaiters.splice(0)) w(m.snapshot); break;
           case "dgram": host.peers.get(m.id)?.onmessage?.(m.data, m.rel); break;
           case "close": { const p = host.peers.get(m.id); host.peers.delete(m.id); p?.closed(m.code, m.reason); break; }
@@ -102,7 +104,14 @@ export class LocalHost {
           case "error": console.warn(`[p2p host] worker: ${m.message}`); break;
         }
       };
-      worker.onerror = (e) => { clearTimeout(t); reject(new Error(`p2p host: worker error ${e.message}`)); };
+      worker.onerror = (e) => {
+        clearTimeout(t);
+        if (!ready) { worker.terminate(); reject(new Error(`p2p host: worker error ${e.message}`)); return; }
+        // the core crashed mid-match: closing every peer starts the guests' failover instead of a silent freeze
+        console.warn(`[p2p host] worker crashed: ${e.message}`);
+        for (const [id, p] of host.peers) { host.peers.delete(id); p.closed(1011, "host crashed"); }
+        worker.terminate(); // a worker survives its uncaught error: a broken core must not keep running
+      };
       worker.postMessage({ t: "start", ...init });
     });
   }

@@ -905,10 +905,19 @@ export class Viewmodel {
 
   /** the last shot, and the weapon it was fired with (token): a mount after it resumes its clips */
   lastShot: { left: boolean | "both"; t: number; tok: number } | null = null;
+  /** the last bolt / pump cycle (LoadBullet), s long: resumed with the shot */
+  private lastBolt: { t: number; dur: number; tok: number } | null = null;
   /** [RECRIADO] a shot fired while this weapon loaded (a seek's replayed quick swap) lost its clips to the mount */
   private resumeShot(part: "arms" | "gun"): void {
     const s = this.lastShot, age = s ? this.t - s.t : 0;
     if (!s || s.tok !== this.token || age > 3) return;
+    // bolt / pump: LoadBullet follows the 1-frame Fire at once, so a shot that old is mid-cycle
+    const b = this.lastBolt, boltAge = b ? this.t - b.t : 0;
+    if (b && b.tok === this.token && b.t >= s.t && boltAge < b.dur) {
+      if (part === "arms") { if (this.rigActive && this.rig!.loadBullet(b.dur)) this.rig!.ageShot(boltAge); }
+      else this.wAnim?.play("loadBullet", b.dur, boltAge);
+      return;
+    }
     if (part === "arms") {
       if (this.rigActive && this.family !== "KNIFE" && this.family !== "GRENADE") { this.rig!.fire(this.semi, this.burst, s.left); this.rig!.ageShot(age); }
       return;
@@ -1022,6 +1031,7 @@ export class Viewmodel {
   loadBullet(): void {
     const t = (this.lastDef?.params.loadBulletTime ?? 0) / this.reloadScale;
     if (t <= 0) return;
+    this.lastBolt = { t: this.t, dur: t, tok: this.token };
     if (this.rigActive) this.rig!.loadBullet(t);
     this.wAnim?.play("loadBullet", t);
   }

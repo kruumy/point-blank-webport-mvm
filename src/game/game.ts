@@ -923,9 +923,11 @@ export class Game implements BotHost {
     return this.match.cfg.respawnDelay * Math.max(0, 1 - cut);
   }
 
+  private stepRay?: InstanceType<typeof RAPIER.Ray>;
   /** I3_TERRAIN_TYPE under a point (ray down 1.8 m), for the footstep / jump / land sound; CONCRETE = unknown (terrainSound.ts) */
   private surfaceUnder(feet: THREE.Vector3): number {
-    const ray = new this.R.Ray({ x: feet.x, y: feet.y + 0.2, z: feet.z }, { x: 0, y: -1, z: 0 });
+    const ray = (this.stepRay ??= new this.R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }));
+    ray.origin.x = feet.x; ray.origin.y = feet.y + 0.2; ray.origin.z = feet.z;
     const hit = this.world.castRay(ray, 1.8, true, undefined, WORLD_ONLY_QUERY);
     return soundTerrainOf(hit?.collider.handle);
   }
@@ -2253,18 +2255,19 @@ export class Game implements BotHost {
       const grounded = this.player.isGrounded();
       if (this.charSfx) {
         const feet = this.me.feet(this._stepFeet);
-        const surf = this.surfaceUnder(feet);
+        // the ray only when a sound plays: not every frame
+        const surf = () => this.surfaceUnder(feet);
         const v = this.player.velocity, hs = Math.hypot(v.x, v.z);
         const crouch = this.player.isCrouching();
-        if (this.wasGrounded && !grounded) this.charSfx.jump(feet, surf, true);
-        else if (!this.wasGrounded && grounded) { this.charSfx.land(feet, surf, true); this.stepDist = 0; }
+        if (this.wasGrounded && !grounded) this.charSfx.jump(feet, surf(), true);
+        else if (!this.wasGrounded && grounded) { this.charSfx.land(feet, surf(), true); this.stepDist = 0; }
         else if (grounded && hs > 0.3 && !this.player.isSilent()) {
           this.stepDist += hs * dt;
           // PB step cadence: ~4.5 steps/s at run (6.5 m/s) -> ~1.4 m per step; crouch is quieter and slower
           const stride = crouch ? 1.8 : 1.4;
           if (this.stepDist >= stride) {
             this.stepDist = 0; this.stepLeft = !this.stepLeft;
-            this.charSfx.step(feet, surf, this.stepLeft, true, crouch);
+            this.charSfx.step(feet, surf(), this.stepLeft, true, crouch);
           }
         }
       }
@@ -2574,11 +2577,45 @@ export class Game implements BotHost {
     }
     // grenades, smoke, holes and blasts of the time left behind (same reset as a round start)
     this.pbWeapons()?.resetRound();
+    this.pbWeapons()?.clearScreenFx();
     this.remoteThrows.clear();
     this.remoteShots.length = 0;
     this.helmetDrops.clear(); // the helmetOff of each state decides the heads; a pop in the replay window drops it again
     // a seek is no swap, shot or reload of the watched player: his arms show what he holds, as for a new target
     this.specWeapon = ""; this.specFireSeq = -1; this.specReloadSeq = -1; this.specReloadEnd = 0; this.specReloading = false;
+  }
+
+  /** [RECRIADO] theater seek: the map's props as the demo left them by then (a seek back puts the broken glass back) */
+  seekProps(broken: readonly number[]): void {
+    const mp = currentMapProps();
+    if (!mp) return;
+    const want = new Set(broken);
+    if (mp.props.some((p) => p.broken && !want.has(p.index))) mp.restore(want);
+    const onBreak = mp.onBreak;
+    mp.onBreak = null; // no shards or sound for a break in the time skipped
+    try { for (const i of broken) mp.breakIndex(i); } finally { mp.onBreak = onBreak; }
+  }
+
+  /** [RECRIADO] theater exact seek: brings back the throws the replay window starts too late for (smoke clouds, a lying C5) */
+  prerollThrows(recs: readonly { t: number; e: ThrowEvent }[], to: number, step: number, linger: number): void {
+    const ws = this.pbWeapons();
+    if (!ws || !recs.length) return;
+    const fade = to - linger; // an effect started before this is over by `to`
+    let t = recs[0].t, i = 0, n = Math.floor(t / step + 1e-9);
+    for (;;) {
+      while (i < recs.length && recs[i].t <= t + 1e-9) this.remoteThrow(recs[i++].e);
+      if (t >= to - 1e-9) return;
+      // nothing flying, no fuse running and no effect that could still show: on to the next throw record
+      if (ws.prerollIdle(t >= fade)) {
+        const next = Math.min(to, recs[i]?.t ?? to);
+        t = t < fade ? Math.min(next, fade) : next;
+        n = Math.floor(t / step + 1e-9);
+        continue;
+      }
+      const next = Math.min(to, ++n * step);
+      if (next - t > 1e-9) ws.prerollStep(next - t);
+      t = next;
+    }
   }
 
   /** [RECRIADO] theater: the demo clock and tracks every remote reads (RemoteActor.demo) */
@@ -2716,8 +2753,17 @@ export class Game implements BotHost {
     return this.obsHud;
   }
 
+  private obsRowsAt = -Infinity;
+  private obsHpSig = "";
   /** HP list (0x7147c0): one row per present player, red slots left, blue right; the enemy column needs room rule 0x08 */
   private obsRows(hud: ObserverHud, rules: ObserverRules): void {
+    // names, scores and weapons at 4 Hz (a theater seek replays hundreds of frames in one); an HP or life change at once
+    const now = performance.now();
+    let hp = "";
+    for (const a of this.actors()) hp += `${a.hp},${+a.alive};`;
+    if (now - this.obsRowsAt < 250 && hp === this.obsHpSig) return;
+    this.obsRowsAt = now;
+    this.obsHpSig = hp;
     const cols = hpColumns(rules, this.me.team);
     const kills = new Map(this.match.rows().map((r) => [r.id, r.kills]));
     const rows = [...this.actors()]
@@ -2968,7 +3014,9 @@ export class Game implements BotHost {
 
     const showSb = this.input.key("Tab") || m.phase === "ended";
     const leaderSlot = (this.net as unknown as { room?: { leaderSlot: number } | null } | null)?.room?.leaderSlot ?? -1;
-    h.scoreboard(showSb, m.rows().map((r) => { const rank = this.rankOfId(r.id), clanLogo = this.clanLogoOfId(r.id), nickColor = this.nickColorOfId(r.id); return { ...r, ...(leaderSlot >= 0 && r.id === `slot${leaderSlot}` ? { leader: true } : {}), ...(/^slot\d+$/.test(r.id) ? { slot: Number(r.id.slice(4)) } : {}), ...(rank !== undefined ? { rank } : {}), ...(clanLogo !== undefined ? { clanLogo } : {}), ...(nickColor !== undefined ? { nickColor } : {}) }; }), m.score, `Rodada ${m.round} · limite ${m.cfg.killLimit}`);
+    // the extra columns only while the board or the result screen shows them
+    const rows = m.rows();
+    h.scoreboard(showSb, !showSb && !this.finalOn ? rows : rows.map((r) => { const rank = this.rankOfId(r.id), clanLogo = this.clanLogoOfId(r.id), nickColor = this.nickColorOfId(r.id); return { ...r, ...(leaderSlot >= 0 && r.id === `slot${leaderSlot}` ? { leader: true } : {}), ...(/^slot\d+$/.test(r.id) ? { slot: Number(r.id.slice(4)) } : {}), ...(rank !== undefined ? { rank } : {}), ...(clanLogo !== undefined ? { clanLogo } : {}), ...(nickColor !== undefined ? { nickColor } : {}) }; }), m.score, `Rodada ${m.round} · limite ${m.cfg.killLimit}`);
 
     // Before the spawn: the exe's own notice (STR_TBL_INGAME_HUD_READY_FOR_GAME), as one line under the crosshair
     // [INFERIDO placement]. The old "3, 2, 1 / LUTE! / X VENCEU / Próxima rodada em" texts were ours, not PB's: the

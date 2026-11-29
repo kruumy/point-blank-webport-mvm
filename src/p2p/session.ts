@@ -12,7 +12,7 @@ import { LocalHost, type WorkerLike } from "../host/local.ts";
 import { RtcHost } from "../host/rtc.ts";
 import { RtcGuestTransport } from "./guest.ts";
 import { iceConfig } from "./ice.ts";
-import { WebSignaling, signalRoomKey } from "./signaling.ts";
+import { WebSignaling, newSid, signalRoomKey } from "./signaling.ts";
 import { HANDOFF_VERSION, receiveHandoff, sendHandoff, type HandoffEnvelope } from "./handoff.ts";
 
 export interface P2POptions {
@@ -73,12 +73,16 @@ export async function awaitHandoff(o: { serverUrl: string; session: MatchSession
 /** Holds a Web Lock while the match runs: a background tab that holds one is not frozen / discarded by the browser's
  * memory saver, which is what silently killed a host that went AFK behind other tabs. */
 function keepAlive(): () => void {
-  let release: (() => void) | null = null;
+  let release: (() => void) | null = null, done = false;
   try {
-    void navigator.locks?.request("pbweb-p2p", () => new Promise<void>((r) => { release = r; })).catch(() => {});
+    // a name of its own: two matches (two tabs) never wait on each other; done: an unlock before the grant still releases it
+    void navigator.locks?.request(`pbweb-p2p-${newSid()}`, () => (done ? Promise.resolve() : new Promise<void>((r) => { release = r; }))).catch(() => {});
   } catch { /* no Web Locks (Node tests) */ }
-  return () => release?.();
+  return () => { done = true; release?.(); };
 }
+
+// /signal close codes after which a new socket is refused anyway (bad ticket, room gone, replaced, battle over)
+const SIGNAL_FINAL = new Set([4003, 4004, 4009, 4010]);
 
 export async function openP2P(o: P2POptions): Promise<P2PHandle> {
   const { session } = o;
@@ -87,11 +91,15 @@ export async function openP2P(o: P2POptions): Promise<P2PHandle> {
   const log = o.log ?? ((l: string) => console.log(`[p2p] ${l}`));
   if (!leader) {
     const sig = new WebSignaling(o.serverUrl, key, "guest", session.slot, session.signalTicket);
-    const ice = iceConfig(await sig.ready, o.relayOnly);
-    await sig.hostReady(o.hostWaitMs);
-    log(`room ${key}: host online, connecting slot ${session.slot}`);
-    const transport = await RtcGuestTransport.connect(sig, ice, { RTCPeerConnection: o.RTCPeerConnection });
-    sig.close(); // the link is up: no more signaling for this battle
+    let transport: RtcGuestTransport;
+    try {
+      const ice = iceConfig(await sig.ready, o.relayOnly);
+      await sig.hostReady(o.hostWaitMs);
+      log(`room ${key}: host online, connecting slot ${session.slot}`);
+      transport = await RtcGuestTransport.connect(sig, ice, { RTCPeerConnection: o.RTCPeerConnection });
+    } finally {
+      sig.close(); // up or failed: no more signaling for this attempt (a failover retry opens its own)
+    }
     const unlock = keepAlive();
     return { transport, leader, stop: () => { unlock(); transport.close(); } };
   }
@@ -101,7 +109,7 @@ export async function openP2P(o: P2POptions): Promise<P2PHandle> {
   // Clube da Luta: the host only lets the bare fist hit (matchCore loadoutOf); the room's stage is the only place it shows
   const knuckle = o.room?.room?.stage === KNUCKLE_STAGE ? { config: { barefistOnly: true } } : {};
   const local = await LocalHost.start((o.worker ?? LocalHost.browserWorker)(), { uniqueRoomId: session.uniqueRoomId, roomSeed: session.roomSeed, data, ...knuckle, ...(o.restore ? { restore: o.restore.core } : {}) });
-  const sig = new WebSignaling(o.serverUrl, key, "host", session.slot, session.signalTicket);
+  let sig = new WebSignaling(o.serverUrl, key, "host", session.slot, session.signalTicket);
   let ice: RTCConfiguration;
   try {
     ice = iceConfig(await sig.ready, o.relayOnly);
@@ -122,6 +130,30 @@ export async function openP2P(o: P2POptions): Promise<P2PHandle> {
   const transport = local.peer("leader");
   const unlock = keepAlive();
   let stopped = false;
+  // the host's /signal socket can close mid-match: without a new one no guest could rejoin and no handoff could be sent
+  const watch = (s: WebSignaling) => {
+    s.onClose = (why) => {
+      if (stopped || s !== sig || SIGNAL_FINAL.has(parseInt(why, 10))) return;
+      log(`signaling closed (${why}): reconnecting`);
+      void (async () => {
+        // for as long as the match runs: without signaling no guest can rejoin
+        for (let i = 0; !stopped; i++) {
+          if (i === 12) log("signaling still down: retrying every 10 s");
+          await new Promise((r) => setTimeout(r, Math.min(10_000, 500 * 2 ** Math.min(i, 5))));
+          if (stopped) return;
+          const next = new WebSignaling(o.serverUrl, key, "host", session.slot, session.signalTicket);
+          try { await next.ready; } catch { next.close(); continue; }
+          if (stopped) { next.close(); return; }
+          sig = next;
+          rtc.setSignaling(next);
+          watch(next);
+          log("signaling reconnected");
+          return;
+        }
+      })();
+    };
+  };
+  watch(sig);
   const handoff = async (to: number): Promise<void> => {
     if (stopped) return;
     const core = await local.snapshot();

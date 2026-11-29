@@ -13,7 +13,7 @@ import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassN
 import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
 import { renderOnTop } from "../render/onTop";
-import { renderPbShadows } from "../render/pbShadow";
+import { renderPbShadows, withMatricesDone } from "../render/pbShadow";
 import { charaChoices } from "../game/charModel";
 import { actorEquip, hatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
@@ -106,6 +106,9 @@ const FREE_SPEED = 6; // m/s
 const LOOK = 0.0025; // rad per mouse px at 70 deg
 // an exact seek replays this much from a reset world at a fixed step: longer than any death, reload or flinch clip
 const WARM = 3, WARM_STEP = 1 / 60;
+// a smoke grenade's cloud (the longest effect, 13.6 s) is over this long after it went off: the exact seek's pre-roll
+// grows the clouds of the time before its replay
+const LINGER = 15;
 // the 3D campath draws over the world (no depth test): a path through a wall stays visible
 const vizMat = (o: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, transparent: true, ...o });
 // path colour runs with time: amber at the first node, blue at the last
@@ -347,6 +350,9 @@ export class Theater {
   /** what the timeline canvas last drew, and the tooltip's width for its text */
   private barSig = "";
   private tipW = 0;
+  /** a timeline drag's target, sought once in the next frame; the footer elements drawBar writes, found once */
+  private pendingSeek: number | null = null;
+  private readonly barEls = new Map<string, HTMLElement>();
   private speedPts: number[] = [];
   private speedMax = 0;
   private inPt = 0;
@@ -398,6 +404,10 @@ export class Theater {
   private preview: PassName = "default";
   private drawnTab = "";
   private readonly mouseUv = new THREE.Vector2(0.5, 0.5);
+  /** the cursor in client px: the focus uv is worked out once a frame from it (a rect read per mouse event forced a layout) */
+  private mouseXY: { x: number; y: number } | null = null;
+  /** the timeline's mouse moves since the last frame, applied once a frame (each one forced a layout and a redraw) */
+  private tlFlush = (): void => {};
   private dofActor: string | null = null;
   private dofZ = 10;
   private dof: Dof = { ...DOF_DEFAULT };
@@ -468,13 +478,17 @@ export class Theater {
     this.seek(0);
     this.setMode("pov", demo.pov);
     this.drawSide();
+    if (demo.lost || demo.cut) this.toast(`This demo is damaged: ${[demo.cut ? "it ends early" : "", demo.lost ? `${demo.lost} unreadable record${demo.lost > 1 ? "s" : ""} skipped` : ""].filter(Boolean).join(", ")}`, 6000);
   }
 
   // ---- frame ----
   /** one rAF frame (main.ts animate); during a render the render loop steps the world itself */
   frame(raw: number): void {
+    this.tlFlush();
     if (this.rendering) return;
     if (this.stepHold) this.stepHeld();
+    // a timeline drag seeks once a frame, however fast the mouse reports
+    if (this.pendingSeek !== null) { this.seek(this.pendingSeek, false); this.drawBar(); }
     const dt = Math.min(raw, 0.05);
     let sim = 0;
     if (this.playing) {
@@ -547,16 +561,21 @@ export class Theater {
    * rewind, J and the render all land on the same animation frames. A timeline drag skips the replay until release.
    */
   private seek(t: number, exact = true): void {
+    this.pendingSeek = null;
     const target = Math.max(0, Math.min(this.net.demo.dur, t)), game = this.host.game;
     if (!exact) {
       this.time = target;
       game.snapRemotes(this.net.seek(target));
+      game.seekProps(this.net.brokenBy(target));
       game.hudRewind(this.killRecs, this.time);
       game.poseRemotes(this.net.poses(this.time));
       return;
     }
-    this.time = Math.max(0, target - WARM);
+    // on the global WARM_STEP grid: seeks a hair apart replay the same steps, so they show the same clip frames
+    this.time = Math.max(0, Math.floor((target - WARM) / WARM_STEP) * WARM_STEP);
     game.snapRemotes(this.net.seek(this.time), this.time);
+    game.seekProps(this.net.brokenBy(this.time));
+    silently(() => game.prerollThrows(this.net.throwsLive(this.time, LINGER), this.time, WARM_STEP, LINGER));
     game.hudRewind(this.killRecs, this.time); // the replay brings the rest
     this.replay(target);
     game.restrideRemotes();
@@ -566,9 +585,12 @@ export class Theater {
   private replay(target: number): void {
     const game = this.host.game;
     silently(() => {
+      // grid points by count, not a running sum, so float drift never shifts them
+      let n = Math.floor(this.time / WARM_STEP + 1e-9);
       while (this.time < target - 1e-9) {
-        const h = Math.min(WARM_STEP, target - this.time);
-        this.time += h;
+        const next = Math.min(target, ++n * WARM_STEP), h = next - this.time;
+        if (h <= 1e-9) continue;
+        this.time = next;
         this.net.advance(this.time);
         game.poseRemotes(this.net.poses(this.time));
         this.host.simulate(h);
@@ -955,10 +977,7 @@ export class Theater {
     }, sig);
     window.addEventListener("mouseup", (e) => { if (e.button === 2) this.looking = false; }, sig);
     // window, not canvas: the cursor keeps steering the mouse focus over the panels and while a render runs
-    window.addEventListener("mousemove", (e) => {
-      const r = cv.getBoundingClientRect();
-      this.mouseUv.set(THREE.MathUtils.clamp((e.clientX - r.left) / r.width, 0, 1), THREE.MathUtils.clamp(1 - (e.clientY - r.top) / r.height, 0, 1));
-    }, sig);
+    window.addEventListener("mousemove", (e) => { this.mouseXY = { x: e.clientX, y: e.clientY }; }, sig);
     window.addEventListener("mousemove", (e) => {
       if (!this.looking || this.mode !== "free" || this.rendering) return;
       const k = LOOK * this.free.fov / 70;
@@ -1267,23 +1286,33 @@ export class Theater {
       if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.setView(s, this.view.a + ((e.shiftKey ? e.deltaY : e.deltaX) / (w - 2 * TL_PAD)) * s, 0); return; }
       this.setView(s * Math.exp(e.deltaY * 0.0015), this.tlT(p.x, w), (p.x - TL_PAD) / (w - 2 * TL_PAD));
     }, { passive: false, ...sig });
-    cv.addEventListener("mousemove", (e) => this.drawTip(at(e)), sig);
-    cv.addEventListener("mouseleave", () => this.drawTip(null), sig);
-    window.addEventListener("mousemove", (e) => {
+    let hover: MouseEvent | null = null, moved: MouseEvent | null = null;
+    cv.addEventListener("mousemove", (e) => { hover = e; }, sig);
+    cv.addEventListener("mouseleave", () => { hover = null; this.drawTip(null); }, sig);
+    window.addEventListener("mousemove", (e) => { if (drag !== null) moved = e; }, sig);
+    this.tlFlush = () => {
+      // the hover point read before the drag writes styles: a read after them forces a layout
+      const hp = hover && at(hover);
+      hover = null;
+      if (moved) { const e = moved; moved = null; dragTo(e); }
+      if (hp) this.drawTip(hp);
+    };
+    const dragTo = (e: MouseEvent) => {
       if (drag === null) return;
       const p = at(e), t = tAt(p.x);
       if (typeof drag === "number") { drag = this.sel = this.path.retime(drag, t); return; }
-      if (drag.kind === "seek") this.seek(this.magnetT(t, cv.clientWidth, e), false);
+      if (drag.kind === "seek") { this.pendingSeek = this.magnetT(t, cv.clientWidth, e); this.drawTip(p); return; }
       else if (drag.kind === "pan") { const s = drag.view.b - drag.view.a; this.setView(s, drag.view.a - ((p.x - drag.from) / (cv.clientWidth - 2 * TL_PAD)) * s, 0); }
       else if (drag.kind === "in") this.inPt = Math.min(this.magnetT(t, cv.clientWidth, e, false), this.outPt);
       else if (drag.kind === "out") this.outPt = Math.max(this.magnetT(t, cv.clientWidth, e, false), this.inPt);
       else { const s = this.magnetT(t, cv.clientWidth, e, false); this.inPt = Math.min(drag.from, s); this.outPt = Math.max(drag.from, s); }
       this.drawBar();
       if (drag.kind !== "pan") this.drawTip(p); // after the snap, so it can say what it caught
-    }, sig);
+    };
     window.addEventListener("mouseup", (e) => {
+      this.tlFlush(); // the release lands where the last move went
       if (typeof drag === "number") { this.keyDrag = false; this.snapEnd(); this.drawSide(); }
-      else if (drag?.kind === "seek") this.seek(this.time);
+      else if (drag?.kind === "seek") this.seek(this.pendingSeek ?? this.time);
       else if (drag && drag.kind !== "pan") { this.rangeDrag = false; this.snapEnd(); if (this.tab === "render") this.drawSide(); } // its range line
       const ended = drag !== null, p = at(e);
       drag = null;
@@ -1319,7 +1348,7 @@ export class Theater {
 
   // ---- UI ----
   private drawBar(): void {
-    const q = (s: string) => this.root.querySelector<HTMLElement>(s)!;
+    const q = (s: string) => { let el = this.barEls.get(s); if (!el) this.barEls.set(s, el = this.root.querySelector<HTMLElement>(s)!); return el; };
     const play = q('[data-a="play"]'), ic = this.playing ? "pause" : "play";
     if (play.dataset.ic !== ic) { play.dataset.ic = ic; play.innerHTML = icon(ic, 16); }
     q('[data-a="loop"]').classList.toggle("on", this.loop);
@@ -1664,7 +1693,11 @@ export class Theater {
   // ---- looks ----
   /** the frame, through the depth of field when it is on; the first-person gun and the campath stay sharp on top */
   private draw(dt: number): void {
-    renderPbShadows(this.host.renderer, this.host.game.scene, this.host.camera);
+    const scene = this.host.game.scene;
+    withMatricesDone(scene, renderPbShadows(this.host.renderer, scene, this.host.camera), () => this.drawViews(dt));
+  }
+
+  private drawViews(dt: number): void {
     const p = this.rendering ? "default" : this.preview;
     // a pass shows its file (the layers joined into it), the whole frame for the default one; a joined layer, itself alone
     const frame = p === "default" || (this.heads(p) && this.passOf(p) === "default");
@@ -1686,10 +1719,17 @@ export class Theater {
     this.post.render(this.host.game.scene, this.host.camera, d.mode ? this.dofParams(dt) : null, [...this.host.camera.children, this.pathViz], fx ? l : null);
   }
 
+  private focusUv(): THREE.Vector2 {
+    const m = this.mouseXY;
+    if (!m) return this.mouseUv;
+    const r = this.host.renderer.domElement.getBoundingClientRect();
+    return this.mouseUv.set(THREE.MathUtils.clamp((m.x - r.left) / r.width, 0, 1), THREE.MathUtils.clamp(1 - (m.y - r.top) / r.height, 0, 1));
+  }
+
   private dofParams(dt: number): DofParams {
     const d = this.dof;
     return {
-      focus: d.mode === 1 ? d.focus : this.dofZ, focusUv: d.mode === 2 ? this.mouseUv : null, focusLerp: 1 - Math.exp(-d.speed * dt),
+      focus: d.mode === 1 ? d.focus : this.dofZ, focusUv: d.mode === 2 ? this.focusUv() : null, focusLerp: 1 - Math.exp(-d.speed * dt),
       aperture: d.aperture / 100, maxBlur: d.maxBlur / 100, near: d.near, far: d.far,
     };
   }
