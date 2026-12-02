@@ -1111,10 +1111,10 @@ export class Game implements BotHost {
     }
     // explode
     if (g && !live) return; // already went off here
+    if (e.inPlace && !live) return; // a theater-made blast has no place of its own
     this.remoteThrows.delete(key);
     if (live) {
-      live.body.setTranslation({ x: pos.x, y: pos.y, z: pos.z }, true);
-      live.mesh.position.copy(pos);
+      if (!e.inPlace) { live.body.setTranslation({ x: pos.x, y: pos.y, z: pos.z }, true); live.mesh.position.copy(pos); }
       live.fuse = 0;
     } else {
       const ng = ws.spawnGrenade(e.weaponId, pos, new THREE.Vector3(), 0, false); // throw record lost: the blast alone
@@ -2135,8 +2135,10 @@ export class Game implements BotHost {
     this.net.onRemoteKill((e) => {
       const victim = this.actorById(e.victimId);
       if (!victim || victim === this.me) return;
-      if (e.deathPick !== undefined && victim instanceof RemoteActor) victim.setDeathPick(e.deathPick);
-      victim.alive = false;
+      if (!e.feedOnly) {
+        if (e.deathPick !== undefined && victim instanceof RemoteActor) victim.setDeathPick(e.deathPick);
+        victim.alive = false;
+      }
       this.match.registerKill({ killer: e.killerId ? this.actorById(e.killerId) : null, victim, weapon: e.weapon, headshot: e.headshot, time: this.time });
     });
   }

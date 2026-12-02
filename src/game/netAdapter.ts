@@ -38,6 +38,8 @@ export interface PlayerState {
    */
   /** ready = grenade pin out, held until the release (WeaponSystem.isThrowReady) */
   torsoAction?: "idle" | "fire" | "reload" | "change" | "zoom" | "ready" | "plant" | "defuse";
+  /** [RECRIADO] theater scenes only, never sent: the player is out of the shot (the scene plays it as a leave and a rejoin) */
+  hidden?: boolean;
   /** RMB extension on (weapon.pef _Extension: Silencer, CrossFire, GrenadeLauncher); wire: ActionState.action bit 9 */
   ext?: boolean;
   /** Legs moving (walk or run). Optional: falls back to |vel|>threshold. Packed into action bit14. */
@@ -84,6 +86,8 @@ export interface HitEvent {
   helmetBlocked?: boolean;
   /** a blast, not a bullet (local and demo only: not on the wire) */
   explosion?: boolean;
+  /** [RECRIADO] demo only: point relative to the victim's feet and facing, so the blood follows a moved player (Scene.hitPoint) */
+  local?: Vec3;
 }
 
 export interface KillEvent {
@@ -93,6 +97,8 @@ export interface KillEvent {
   headshot: boolean;
   /** [RECRIADO] demo playback only (mvm/demoNet.ts): the victim's death clip pick, same as on its dead states */
   deathPick?: number | string;
+  /** [RECRIADO] demo playback only: the kill-feed line alone; the victim's dead state, later, kills it (an edit moved the death off the kill) */
+  feedOnly?: boolean;
   t: number;
 }
 
@@ -121,6 +127,8 @@ export interface ThrowEvent {
   /** throw net index (owner slot * 16 + seq % 16) */
   idx: number;
   state: "throw" | "trigger" | "explode";
+  /** [RECRIADO] theater-made explode: the grenade goes off where it lies (its landing was never recorded) */
+  inPlace?: boolean;
   weaponId: number;
   pos: Vec3;
   vel: Vec3;

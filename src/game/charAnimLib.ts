@@ -61,6 +61,9 @@ const baseOf = (skel: string): string => `/assets/chars/${skel}/anim3pv`;
 const indexP = new Map<string, Promise<Anim3pvIndex | null>>();
 /** bundle key: skeleton + file (male and female libs have same file names) */
 const bundleP = new Map<string, Promise<Map<string, THREE.AnimationClip>>>();
+/** the indexes and bundles once loaded, for bindWeaponAnimNow */
+const indexV = new Map<string, Anim3pvIndex | null>();
+const bundleV = new Map<string, Map<string, THREE.AnimationClip>>();
 
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -71,7 +74,8 @@ export function loadAnim3pv(skel = "swat_male"): Promise<Anim3pvIndex | null> {
     p = fetch(`${baseOf(skel)}/index.json`)
       .then((r) => (r.ok ? (r.json() as Promise<Anim3pvIndex>) : null))
       .then((ix) => { if (ix) ix.skel = skel; return ix; })
-      .catch(() => null);
+      .catch(() => null)
+      .then((ix) => { indexV.set(skel, ix); return ix; });
     indexP.set(skel, p);
   }
   return p;
@@ -146,7 +150,8 @@ function loadBundle(skel: string, file: string): Promise<Map<string, THREE.Anima
       .catch((err) => {
         console.warn(`[anim3pv] ${file} failed`, err);
         return new Map<string, THREE.AnimationClip>();
-      });
+      })
+      .then((m) => { bundleV.set(key, m); return m; });
     bundleP.set(key, p);
   }
   return p;
@@ -245,7 +250,40 @@ export async function bindWeaponAnim(anim: CharAnimator | null | undefined, key:
   // a clip the family library lacks falls back to the male one (same 63-bone skeleton) [INFERIDO]
   if (male && ix !== male) for (const [k, c] of await loadClips(male, need.filter((n) => !clips.has(n)))) clips.set(k, c);
   if (bindTok.get(anim) !== tok) return null;
+  useClips(anim, ix, key, ai, clips);
+  return ai;
+}
+
+function useClips(anim: CharAnimator, ix: Anim3pvIndex, key: string | number, ai: string, clips: Map<string, THREE.AnimationClip>): void {
   const id = ix.weapons[String(key)] ? String(key) : Object.keys(ix.weapons).find((k) => ix.weapons[k] === ai);
   anim.useTables(ix.lower, holdTables(dualTables(ix.ai[ai], clips, ai), clips, ai), ai, clips, id !== undefined ? ix.zoomType[id] ?? 0 : undefined);
-  return ai;
+}
+
+/** `keys`' clips from bundles already loaded; undefined while one is not */
+function clipsNow(ix: Anim3pvIndex, keys: string[]): Map<string, THREE.AnimationClip> | undefined {
+  const out = new Map<string, THREE.AnimationClip>();
+  for (const f of new Set(keys.map((k) => ix.bundles[k]).filter(Boolean))) {
+    const m = bundleV.get(`${ix.skel ?? "swat_male"}/${f}`);
+    if (!m) return undefined;
+    for (const [k, c] of m) if (keys.includes(k)) out.set(k, c);
+  }
+  return out;
+}
+
+/** [RECRIADO] bindWeaponAnim at once, its index and clips loaded already (a theater seek's replay runs in one go: the swap and
+ *  what follows it play on the new weapon's clips in step); false when something is still to load (bindWeaponAnim then) */
+export function bindWeaponAnimNow(anim: CharAnimator | null | undefined, key: string | number, cls?: UpperClass, skel = "swat_male"): boolean {
+  if (!anim || !indexV.has("swat_male") || !indexV.has(skel)) return false;
+  const male = indexV.get("swat_male") ?? null, ix = skel === "swat_male" ? male : (indexV.get(skel) ?? male);
+  if (!ix) return false;
+  const ai = aiForWeapon(ix, key, cls ?? anim.upperClass), need = clipsFor(ix, ai), clips = clipsNow(ix, need);
+  if (!clips) return false;
+  if (male && ix !== male) {
+    const more = clipsNow(male, need.filter((n) => !clips.has(n)));
+    if (!more) return false;
+    for (const [k, c] of more) clips.set(k, c);
+  }
+  bindTok.set(anim, (bindTok.get(anim) ?? 0) + 1); // an older weapon's bind still loading does not land on it
+  useClips(anim, ix, key, ai, clips);
+  return true;
 }

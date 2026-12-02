@@ -1,9 +1,10 @@
 import type { PlayerState } from "./netAdapter";
 
-/** the ADS flag a state says: "zoom" is the only torso state that carries it, "idle" clears it, the one-shots in between say nothing */
-function zoomOf(s: PlayerState): boolean | undefined {
+/** the ADS flag a state says: "zoom" is the only torso state that carries it, "idle" and a reload clear it (the sender's
+ *  OnLoadMagazine drops the zoom with no re-zoom after, WeaponSystem.reload), the other one-shots in between say nothing */
+export function zoomOf(s: Pick<PlayerState, "torsoAction" | "firing" | "zoomType">): boolean | undefined {
   const torso = s.torsoAction ?? (s.firing ? "fire" : "idle");
-  return torso === "zoom" || torso === "idle" ? torso === "zoom" && (s.zoomType === 2 || s.zoomType === 3) : undefined;
+  return torso === "zoom" || torso === "idle" || torso === "reload" ? torso === "zoom" && (s.zoomType === 2 || s.zoomType === 3) : undefined;
 }
 
 const keyOf = (s: PlayerState) => s.weaponId || s.weapon;

@@ -1,0 +1,337 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { DemoRecord } from "../../mvm/demo.ts";
+import type { PlayerState } from "../../game/netAdapter.ts";
+
+const { Scene, ipOf, posOf } = await import("../../mvm/scene.ts");
+const { DemoNet } = await import("../../mvm/demoNet.ts");
+
+const st = (id: string, t: number, x: number, extra: Partial<PlayerState> = {}): DemoRecord => ({
+  t, k: "state", s: { id, name: id, team: 0, pos: [x, 0, 0], vel: [0, 0, 0], yaw: 0, pitch: 0, crouch: false, alive: true, hp: 100, weapon: "K-2", firing: false, t: 0, ...extra },
+});
+
+test("an unedited recording plays its own records", () => {
+  const recs = [st("a", 0, 0), { t: 0.05, k: "kill", e: { killerId: "a", victimId: "b", weapon: "K-2", headshot: false, t: 0 } } as DemoRecord, st("a", 0.05, 1)];
+  assert.equal(new Scene(recs).compile(), recs);
+});
+
+test("a made actor walks between two keys, its legs from the motion", () => {
+  const sc = new Scene([], [{ id: "m", name: "Bot", team: 1 }], 4);
+  sc.setKey("m", 0, { pos: [0, 0, 0], yaw: 0 }, "linear");
+  sc.setKey("m", 2, { pos: [0, 0, -6] }); // 3 m/s forward (-z): a walk
+  const recs = sc.compile(), states = recs.flatMap((r) => (r.k === "state" ? [r] : []));
+  assert.ok(states.length > 100, "sampled to the scene's end");
+  assert.equal(states.at(-1)!.t, 4);
+  const mid = states.find((r) => Math.abs(r.t - 1) < 1e-6)!.s;
+  assert.deepEqual(mid.pos.map((v) => Math.round(v * 1000) / 1000), [0, 0, -3]);
+  assert.equal(mid.moving, true);
+  assert.equal(mid.running, false);
+  assert.equal(mid.moveDir, 0);
+  assert.equal(mid.alive, true);
+  const end = states.at(-1)!.s;
+  assert.equal(end.moving, false, "standing after the last key");
+  // DemoNet plays it as any actor
+  const net = new DemoNet({ v: 2, map: "m", mode: "Scene", date: "", pov: "", name: "s", dur: 0, recs: [], actors: [{ id: "m", name: "Bot", team: 1 }], len: 4 });
+  net.scene.setKey("m", 0, { pos: [5, 0, 0] });
+  net.rebuild();
+  assert.equal(net.demo.dur, 4);
+  assert.deepEqual(net.seek(3).map((s) => s.pos[0]), [5]);
+  assert.deepEqual(net.roster().map((a) => a.id), ["m"]);
+});
+
+test("a key on a recorded actor fills its motion between the ticks around it; save and load keep it", () => {
+  const recs = [0, 1, 2, 3].map((i) => st("a", i * 0.05, i));
+  const sc = new Scene(recs);
+  sc.setKey("a", 0.075, { pos: [10, 0, 0] });
+  const out = sc.compile().flatMap((r) => (r.k === "state" ? [r] : []));
+  assert.ok(out.some((r) => r.s.pos[0] === 10));
+  assert.ok(out.length > 4);
+  const saved = sc.toRecs();
+  assert.equal(saved.filter((r) => r.k === "key").length, 1);
+  assert.equal(saved.filter((r) => r.k === "state").length, 4);
+  const back = new Scene(saved);
+  assert.deepEqual(back.compile().map((r) => r.t), sc.compile().map((r) => r.t));
+});
+
+test("simplify keeps a straight run to its ends and every change of a held channel", () => {
+  const recs = Array.from({ length: 41 }, (_, i) => st("a", i * 0.05, i * 0.1, i === 20 ? { crouch: true } : {}));
+  const sc = new Scene(recs);
+  const removed = sc.simplify("a", 0, 2);
+  const keys = sc.actors.get("a")!.keys;
+  assert.ok(removed > 30);
+  assert.ok(keys.some((k) => k.v.crouch === true));
+  assert.ok(keys.every((k) => !k.rec));
+  // the path still plays the same
+  const s = sc.stateAt(sc.actors.get("a")!, 0.5);
+  assert.ok(Math.abs(s.pos[0] - 1) < 0.06);
+});
+
+test("undo puts an actor and the events back", () => {
+  const sc = new Scene([st("a", 0, 0)]);
+  const snap = sc.snapshot(["a", "n"]);
+  sc.addActor({ id: "n", name: "N", team: 1 }, [{ t: 0, v: { pos: [1, 1, 1] } }]);
+  sc.removeActor("a");
+  sc.restore(snap);
+  assert.deepEqual([...sc.actors.keys()], ["a"]);
+});
+
+test("a range turned about a pivot turns the path, the facing and the velocity together", () => {
+  const recs = [0, 1, 2].map((i) => st("a", i * 0.05, i, { vel: [20, 0, 0], yaw: 0 }));
+  const sc = new Scene(recs);
+  // a quarter turn left about the origin: +x goes to -z, the facing turns with it
+  const n = sc.transformKeys("a", 0, 1, [0, 0, 0], [0, 0, 1], Math.PI / 2);
+  assert.equal(n, 3);
+  const k = sc.actors.get("a")!.keys[2];
+  assert.deepEqual(posOf(k.v)!.map((v: number) => Math.round(v * 1e6) / 1e6), [0, 0, -1]);
+  assert.deepEqual(k.v.vel!.map((v) => Math.round(v * 1e6) / 1e6), [0, 0, -20]);
+  assert.equal(k.v.yaw, Math.PI / 2);
+  assert.ok(k.rec, "a recorded tick stays a recorded state");
+});
+
+test("a held channel set over a range takes every tick there and the recording carries on after it", () => {
+  const recs = Array.from({ length: 10 }, (_, i) => st("a", i * 0.05, i));
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  sc.setRange("a", 0.1, 0.3, { crouch: true });
+  assert.deepEqual([0, 0.1, 0.2, 0.3, 0.35].map((t) => sc.stateAt(a, t).crouch), [false, true, true, true, false]);
+  assert.ok(a.keys.every((k) => k.rec), "no extra key: the recorded tick after the range says crouch itself");
+  sc.unsetRange("a", 0.1, 0.2, ["crouch"]);
+  assert.equal(sc.stateAt(a, 0.15).crouch, false, "held from the tick before the range");
+  assert.equal(sc.stateAt(a, 0.3).crouch, true, "the rest of the range keeps it");
+});
+
+test("a made player's held channel set over a range is put back after it", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 5);
+  sc.setKey("m", 0, { pos: [0, 0, 0], crouch: false });
+  sc.setRange("m", 1, 2, { crouch: true });
+  const a = sc.actors.get("m")!;
+  assert.deepEqual([0.5, 1.5, 3].map((t) => sc.stateAt(a, t).crouch), [false, true, false]);
+});
+
+test("a held value on a recorded run holds until the recording changes that channel", () => {
+  const recs = Array.from({ length: 10 }, (_, i) => st("a", i * 0.05, i, i >= 6 ? { crouch: true } : {}));
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  sc.setHold("a", 0.1, { weapon: "Colt45" });
+  assert.deepEqual([0.05, 0.1, 0.3, 0.45].map((t) => sc.stateAt(a, t).weapon), ["K-2", "Colt45", "Colt45", "Colt45"]);
+  sc.setHold("a", 0.1, { crouch: true });
+  assert.deepEqual([0.05, 0.1, 0.25, 0.3].map((t) => sc.stateAt(a, t).crouch), [false, true, true, true]);
+});
+
+test("a move on a recorded run bends it around the playhead and fades out", () => {
+  const recs = Array.from({ length: 41 }, (_, i) => st("a", i * 0.05, 0));
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  sc.proportional("a", 1, 0.5, [0, 2, 0], 0);
+  const y = (t: number) => sc.stateAt(a, t).pos[1];
+  assert.ok(Math.abs(y(1) - 2) < 1e-6);
+  assert.ok(y(0.75) > 0 && y(0.75) < 2);
+  assert.equal(y(0.4), 0);
+  assert.equal(y(1.6), 0);
+});
+
+test("an action block moved on a recording starts where it is dropped and is gone where it was", () => {
+  const recs = Array.from({ length: 40 }, (_, i) => st("a", i * 0.05, i * 0.1, i >= 10 && i < 20 ? { torsoAction: "reload" } : { torsoAction: "idle" }));
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  const r = sc.runs(a, "torsoAction", 2).find((x) => x.v === "reload")!;
+  assert.deepEqual([r.a, r.b].map((v) => Math.round(v * 1000) / 1000), [0.5, 1]);
+  sc.moveRun("a", { torsoAction: "reload" }, { torsoAction: "idle" }, r.a, r.b, r.a + 0.75, r.b + 0.75);
+  const at = (t: number) => sc.stateAt(a, t).torsoAction;
+  assert.deepEqual([0.6, 0.95, 1.25, 1.7, 1.75, 1.9].map(at), ["idle", "idle", "reload", "reload", "idle", "idle"]);
+  assert.equal(sc.stateAt(a, 1.25).pos[0], 2.5, "the path is the recording's");
+});
+
+test("a weapon block moved on a recording to tick times leaves no keys: the ticks carry it", () => {
+  const recs = Array.from({ length: 40 }, (_, i) => st("a", Math.round(i * 50) / 1000, i, { weaponId: i < 20 ? 1 : 2 } as Partial<PlayerState>));
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  sc.moveRun("a", { weaponId: 2 }, { weaponId: 1 }, 1, Infinity, 0.5, Infinity);
+  assert.deepEqual([0.45, 0.5, 0.75, 1.2].map((t) => (sc.stateAt(a, t) as { weaponId?: number }).weaponId), [1, 2, 2, 2]);
+  assert.equal(a.keys.filter((k) => !k.rec).length, 0);
+});
+
+test("the Fire row shows a shot recorded as the fire action alone, with the trigger up", async () => {
+  const { DOPE } = await import("../../mvm/sceneRows.ts");
+  const recs = Array.from({ length: 20 }, (_, i) => st("a", Math.round(i * 50) / 1000, i, i === 5 || i === 6 ? { torsoAction: "fire" } : i >= 12 && i < 15 ? { firing: true, torsoAction: "fire" } : { torsoAction: "idle" }));
+  const sc = new Scene(recs), F = DOPE.find((r) => r.c === "firing")!;
+  const runs = sc.runsOf(sc.actors.get("a")!, F.group, F.val!, 1).filter((x) => F.on(x.v)).map((x) => [x.a, x.b]);
+  assert.deepEqual(runs, [[0.25, 0.35], [0.6, 0.75]]);
+});
+
+test("the scope holds through a shot until idle or a reload; setScope turns it off without touching them", () => {
+  const acts = ["idle", "zoom", "zoom", "fire", "zoom", "reload", "reload", "zoom", "idle", "idle"] as const;
+  const recs = acts.map((ta, i) => st("a", Math.round(i * 50) / 1000, i, { torsoAction: ta, zoomType: 2 }));
+  const sc = new Scene(recs), a = sc.actors.get("a")!, on = () => sc.scopeRuns(a, 1).filter((x) => x.v === true).map((x) => [x.a, x.b]);
+  assert.deepEqual(on(), [[0.05, 0.25], [0.35, 0.4]]);
+  sc.setScope("a", 0.05, 0.4, false);
+  assert.deepEqual(on(), []);
+  assert.deepEqual(a.keys.map((k) => k.v.torsoAction), ["idle", "idle", "idle", "fire", "idle", "reload", "reload", "idle", "idle", "idle"]);
+  sc.setScope("a", 0.1, 0.4, true);
+  assert.deepEqual(on(), [[0.1, 0.25], [0.35, 0.4]]);
+});
+
+test("simplify keeps a respawn a jump and the held changes where they were, without path keys for them", () => {
+  const recs = Array.from({ length: 40 }, (_, i) => st("a", Math.round(i * 50) / 1000, i < 20 ? i * 0.1 : 50, { alive: i !== 19, crouch: i >= 10 && i < 14 }));
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  const crouchAt = (t: number) => sc.stateAt(a, t).crouch;
+  sc.simplify("a", 0, 2);
+  assert.ok(a.keys.length < 15, `${a.keys.length} keys`);
+  assert.deepEqual([0.45, 0.5, 0.65, 0.7].map(crouchAt), [false, true, true, false]);
+  assert.equal(Math.round(sc.stateAt(a, 0.97).pos[0] * 1000) / 1000, 1.9, "the dead body holds until the respawn");
+  assert.equal(sc.stateAt(a, 1).pos[0], 50);
+  assert.ok(!a.keys.some((k) => k.t === 0.5 && k.v.x !== undefined), "the crouch's key carries no path");
+});
+
+test("a recorded tick given a blend plays it, as a key of the user's would", () => {
+  const recs = [st("a", 0, 0), st("a", 1, 10), st("a", 2, 20)];
+  const sc = new Scene(recs), a = sc.actors.get("a")!;
+  sc.setInterp("a", [0], "constant");
+  const s = sc.compile().flatMap((r) => (r.k === "state" && r.t > 0.4 && r.t < 0.6 ? [r.s.pos[0]] : []));
+  assert.ok(s.length && s.every((x) => x === 0), "held at the tick's value between it and the next");
+});
+
+test("a block moved on a made player moves its keys and leaves none behind", () => {
+  const sc = new Scene([]);
+  sc.addActor({ id: "n", name: "N", team: 1 }, [{ t: 0, v: { pos: [0, 0, 0], crouch: false } }, { t: 4, v: { pos: [4, 0, 0] } }]);
+  const a = sc.actors.get("n")!, at = (t: number) => sc.stateAt(a, t).crouch;
+  sc.fill("n", 1, 2, { crouch: true });
+  assert.deepEqual([0.5, 1, 1.5, 2, 3].map(at), [false, true, true, false, false]);
+  sc.moveRun("n", { crouch: true }, { crouch: false }, 1, 2, 2.5, 3.5);
+  assert.deepEqual([1.5, 2.2, 2.5, 3.4, 3.5].map(at), [false, false, true, true, false]);
+  assert.deepEqual(a.keys.filter((k) => k.v.crouch !== undefined).map((k) => [k.t, k.v.crouch]), [[0, false], [2.5, true], [3.5, false]]);
+  sc.moveRun("n", { crouch: true }, { crouch: false }, 2.5, 3.5, 2.5, 2.5);
+  assert.deepEqual(a.keys.filter((k) => k.v.crouch !== undefined).map((k) => k.t), [0], "deleted: no keys left of it");
+  assert.equal(a.keys.length, 2, "the pose keys stay");
+});
+
+test("a key row's diamond moves only its channels; the key's others stay", () => {
+  const sc = new Scene([]);
+  sc.addActor({ id: "n", name: "N", team: 1 }, [{ t: 0, v: { pos: [0, 0, 0], yaw: 0 } }, { t: 2, v: { pos: [4, 0, 0], yaw: 1 } }, { t: 3, v: { yaw: 2 } }]);
+  const a = sc.actors.get("n")!, o2 = a.keys[1].o!;
+  const os = sc.moveChans("n", [o2], ["x", "y", "z", "vel"], 1);
+  assert.deepEqual(a.keys.map((k) => [k.t, Object.keys(k.v).sort().join()]), [[0, "x,y,yaw,z"], [2, "yaw"], [3, "x,y,yaw,z"]], "landed in the key at 3");
+  assert.deepEqual(os, [a.keys[2].o]);
+  sc.moveChans("n", [a.keys[1].o!], ["yaw", "pitch"], 0.5);
+  assert.deepEqual(a.keys.map((k) => k.t), [0, 2.5, 3], "the key left empty went");
+});
+
+test("a block open to the end stays open when moved", () => {
+  const sc = new Scene([]);
+  sc.addActor({ id: "n", name: "N", team: 1 }, [{ t: 0, v: { pos: [0, 0, 0] } }, { t: 2, v: { alive: false, hp: 0 } }]);
+  const a = sc.actors.get("n")!;
+  sc.moveRun("n", { alive: false, hp: 0 }, { alive: true, hp: 100 }, 2, Infinity, 3, Infinity);
+  assert.deepEqual([1, 2.5, 3, 9].map((t) => sc.stateAt(a, t).alive), [true, true, false, false]);
+});
+
+test("a player hidden over a range leaves the match there and comes back after it", () => {
+  const recs = Array.from({ length: 40 }, (_, i) => st("a", i * 0.05, i));
+  const sc = new Scene(recs);
+  sc.setRange("a", 0.5, 1, { hidden: true });
+  const out = sc.compile(), leaves = out.filter((r) => r.k === "leave");
+  assert.deepEqual(leaves.map((r) => r.t), [0.5]);
+  const states = out.flatMap((r) => (r.k === "state" ? [r] : []));
+  assert.ok(!states.some((r) => r.t >= 0.5 - 1e-9 && r.t <= 1 + 1e-9), "no state while hidden");
+  assert.ok(states.some((r) => r.t > 1 && r.t < 1.1), "back right after it");
+  assert.ok(states.every((r) => r.s.hidden === undefined));
+  const net = new DemoNet({ v: 2, map: "m", mode: "Scene", date: "", pov: "", name: "s", dur: 0, recs: sc.toRecs() });
+  assert.deepEqual([0.3, 0.7, 1.5].map((t) => net.seek(t).length), [1, 0, 1]);
+});
+
+test("an ease key leaves slowly and arrives slowly, through the same middle", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 2);
+  sc.setKey("m", 0, { pos: [0, 0, 0] }, "ease");
+  sc.setKey("m", 1, { pos: [10, 0, 0] }, "ease");
+  const a = sc.actors.get("m")!, x = (t: number) => sc.stateAt(a, t).pos[0];
+  assert.ok(x(0.1) < 0.5, "slow out");
+  assert.ok(Math.abs(x(0.5) - 5) < 1e-9);
+  assert.ok(x(0.9) > 9.5, "slow in");
+});
+
+test("an eased key slows the curve coming into it too, not only the one leaving it", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 2);
+  sc.setKey("m", 0, { pos: [0, 0, 0] }, "linear");
+  sc.setKey("m", 1, { pos: [10, 0, 0] }, "ease");
+  const a = sc.actors.get("m")!, x = (t: number) => sc.stateAt(a, t).pos[0];
+  assert.ok(Math.abs(x(0.01) - 0.1) < 0.01, "leaves the linear key at the chord's speed");
+  assert.ok(10 - x(0.99) < 0.01, "arrives at the eased key flat");
+});
+
+test("a Fire block with a grenade in hand throws it, unless the recording threw there", () => {
+  const nade = { weaponId: 407001, weapon: "K-400" };
+  const recs = Array.from({ length: 20 }, (_, i) => st("a", i * 0.1, 0, { ...nade, torsoAction: i === 5 || i === 15 ? "fire" : "idle", firing: false }));
+  recs.push({ t: 1.5, k: "throw", e: { actorId: "a", idx: 0, state: "throw", weaponId: 407001, pos: [0, 1.5, 0], vel: [0, 0, -18] } } as DemoRecord);
+  const sc = new Scene(recs);
+  sc.setThrowable((id) => (id === 407001 ? { speed: 18, fuse: 2 } : undefined));
+  sc.touch("a");
+  const th = sc.compile().flatMap((r) => (r.k === "throw" ? [[r.t, r.e.state] as const] : []));
+  assert.deepEqual(th, [[0.5, "throw"], [1.5, "throw"], [2.5, "explode"]], "a throw at the Fire block's start, its blast a fuse later; the recorded one alone at 1.5");
+  const made = sc.compile().flatMap((r) => (r.k === "throw" && r.t !== 1.5 ? [r.e.idx] : []));
+  assert.ok(made.every((i) => i >= 256), "its index is apart from the recorded throws' (slot * 16 + seq % 16)");
+});
+
+test("health holds between keys unless its row blends; a row's blend leaves the others' alone", () => {
+  const sc = new Scene([], [{ id: "m", name: "Bot", team: 0 }], 3);
+  sc.setKey("m", 0, { pos: [0, 0, 0], hp: 100 });
+  sc.setKey("m", 2, { pos: [2, 0, 0], hp: 0 });
+  const a = sc.actors.get("m")!;
+  assert.equal(sc.channelAt(a, "hp", 1), 100, "held by default");
+  sc.setInterp("m", [0], "linear", ["hp"]);
+  assert.equal(sc.channelAt(a, "hp", 1), 50);
+  assert.equal(ipOf(a.keys[0], "x"), "bezier", "the position row keeps its blend");
+});
+
+test("moveChans with a time map stretches keys about a pivot, the row's channels only", () => {
+  const sc = new Scene([], [{ id: "m", name: "Bot", team: 0 }], 10);
+  for (const t of [1, 2, 3]) sc.setKey("m", t, { pos: [t, 0, 0], hp: 100 });
+  const a = sc.actors.get("m")!, os = a.keys.map((k) => k.o!);
+  sc.moveChans("m", os, ["x", "y", "z", "vel"], (t) => 1 + (t - 1) * 2);
+  assert.deepEqual(a.keys.filter((k) => k.v.x !== undefined).map((k) => [k.t, k.v.x]), [[1, 1], [3, 2], [5, 3]]);
+  assert.deepEqual(a.keys.filter((k) => k.v.hp !== undefined).map((k) => k.t), [1, 2, 3], "health keys stay put");
+});
+
+test("offsetKeys changes the picked keys by as much, or to a typed value, health kept in range", () => {
+  const sc = new Scene([], [{ id: "m", name: "Bot", team: 0 }], 10);
+  for (const t of [1, 2, 3]) sc.setKey("m", t, { pos: [t, 0, 0], yaw: 0, hp: 90 });
+  const a = sc.actors.get("m")!, os = a.keys.slice(0, 2).map((k) => k.o!);
+  assert.equal(sc.offsetKeys("m", os, { z: 2, hp: 20 }), 2);
+  assert.deepEqual(a.keys.map((k) => [k.v.z, k.v.hp]), [[2, 100], [2, 100], [0, 90]]);
+  sc.offsetKeys("m", os, { z: 7, hp: 40 }, { abs: true });
+  assert.deepEqual(a.keys.map((k) => [k.v.x, k.v.z, k.v.hp]), [[1, 7, 40], [2, 7, 40], [3, 0, 90]], "typed: set, the other axes kept");
+});
+
+test("a hit's point follows its victim when the victim is moved and turned", () => {
+  const sc = new Scene([st("v", 0, 0, { pos: [10, 0, 0], yaw: 0 }), st("v", 2, 0, { pos: [10, 0, 0], yaw: 0 }),
+    { t: 1, k: "hit", e: { attackerId: "x", victimId: "v", weapon: "K-2", zone: "torso", baseDamage: 30, helmetPenetrate: 0, falloff: 1, point: [10.3, 1.2, 0], t: 1000 } } as DemoRecord]);
+  const e = sc.compile().find((r) => r.k === "hit")!.e as import("../../game/netAdapter.ts").HitEvent;
+  sc.offsetKeys("v", sc.actors.get("v")!.keys.map((k) => k.o!), { z: 5, yaw: Math.PI / 2 });
+  const p = sc.hitPoint(e, 1);
+  assert.deepEqual(p.map((x) => Math.round(x * 1000) / 1000), [10, 1.2, 4.7]);
+});
+
+test("position axes are channels of their own: an X key retimes alone, and an older file's pos keys load as x, y, z", () => {
+  const sc = new Scene([{ t: 1, k: "key", id: "m", v: { pos: [1, 2, 3] }, ips: { pos: "linear" } } as unknown as DemoRecord], [{ id: "m", name: "Bot", team: 0 }], 10);
+  const a = sc.actors.get("m")!;
+  assert.deepEqual([a.keys[0].v.x, a.keys[0].v.y, a.keys[0].v.z, ipOf(a.keys[0], "y")], [1, 2, 3, "linear"]);
+  sc.setKey("m", 3, { pos: [5, 2, 3] });
+  sc.moveChans("m", [a.keys[1].o!], ["x"], 1);
+  assert.deepEqual(a.keys.map((k) => [k.t, k.v.x, k.v.y]), [[1, 1, 2], [3, undefined, 2], [4, 5, undefined]]);
+  assert.deepEqual(sc.stateAt(a, 4).pos, [5, 2, 3], "the state still carries the whole place");
+  assert.equal(sc.toRecs().find((r) => r.k === "key" && r.t === 4)?.k, "key");
+});
+
+test("a curve that overshoots its keys keeps health and aim in range", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 3);
+  for (const [t, hp, p] of [[0, 100, 0], [1, 100, 1.5], [1.2, 20, -1.5]] as const) sc.setKey("m", t, { pos: [0, 0, 0], hp, pitch: p }, "bezier", { hp: "bezier" });
+  const a = sc.actors.get("m")!, hs = [], ps = [];
+  for (let t = 0; t <= 1.2; t += 0.01) { const s = sc.stateAt(a, t); hs.push(s.hp); ps.push(s.pitch); }
+  assert.ok(hs.every((h) => h >= 0 && h <= 100), `hp ${Math.min(...hs)}..${Math.max(...hs)}`);
+  assert.ok(ps.every((p) => Math.abs(p) <= (89 * Math.PI) / 180 + 1e-9));
+});
+
+test("a shot's fire is written around a reload and a zoom, and taken off back to what was before it", () => {
+  const sc = new Scene([], [{ id: "m", name: "Bot", team: 1 }], 10);
+  sc.setKey("m", 0, { torsoAction: "zoom" });
+  sc.setKey("m", 2, { torsoAction: "reload" });
+  sc.setKey("m", 4, { torsoAction: "idle" });
+  const A = sc.actors.get("m")!, at = (t: number) => sc.channelAt(A, "torsoAction", t);
+  sc.setWhere("m", "torsoAction", 1, 5, (v) => v === undefined || v === "idle" || v === "zoom", "fire");
+  assert.deepEqual([at(0.5), at(1.5), at(3), at(4.5), at(6)], ["zoom", "fire", "reload", "fire", "idle"]);
+  sc.setWhere("m", "torsoAction", 1, 5, (v) => v === "fire", "zoom");
+  assert.deepEqual([at(1.5), at(3), at(4.5), at(6)], ["zoom", "reload", "zoom", "idle"]);
+});

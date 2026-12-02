@@ -1,5 +1,6 @@
 import type { HitEvent, KillEvent, NetAdapter, PlayerState, ThrowEvent } from "../game/netAdapter";
-import type { Demo } from "./demo";
+import type { Demo, DemoRecord } from "./demo";
+import { Scene } from "./scene.ts";
 import { noteActorEquip, type HeadEquip } from "../game/actorEquip.ts";
 
 type Cb<T> = (e: T) => void;
@@ -22,15 +23,34 @@ export class DemoNet implements NetAdapter {
   private readonly tracks = new Map<string, { t: number[]; s: PlayerState[] }>();
   /** every death in the demo: its first and last dead state and the records that carry its pick */
   private readonly deaths: Death[] = [];
+  /** kills ahead of their victim's death: killing there, the alive states after would stand it up to die again */
+  private early = new WeakSet<KillEvent>();
 
   readonly demo: Demo;
+  /** [RECRIADO] what the demo is made of (keys, actors, events); the theater edits it, rebuild() plays the change */
+  readonly scene: Scene;
+  /** the records played: the scene compiled (a recording no one edited: its own records) */
+  recs: DemoRecord[] = [];
 
   // a plain field, not a parameter property: node's type stripping (src/net/test) cannot run those
   constructor(demo: Demo) {
     this.demo = demo;
+    this.scene = new Scene(demo.recs, demo.actors, demo.len);
+    this.rebuild();
+  }
+
+  /** [RECRIADO] the scene compiled again and every index rebuilt from it; the callbacks stay (the caller seeks after) */
+  rebuild(): void {
+    const demo = this.demo;
+    this.recs = this.scene.compile();
+    demo.len = this.scene.len || undefined;
+    demo.dur = this.scene.dur(this.recs);
+    this.cursor = 0;
+    this.tracks.clear(); this.deaths.length = 0; this.early = new WeakSet(); this.leaves.clear(); this.leaveAt.clear(); this.equipAt.clear(); this.stateAt.clear();
+    this.recT.length = 0; this.throws.length = 0; this.props.length = 0; this.segments.clear(); this.heldCache.clear(); this.rosterList = null;
     const dead = new Map<string, Death>(); // actor -> the death in progress
     const push = <T>(m: Map<string, T[]>, id: string, v: T) => { const l = m.get(id); if (l) l.push(v); else m.set(id, [v]); };
-    demo.recs.forEach((r, i) => {
+    this.recs.forEach((r, i) => {
       this.recT.push(r.t);
       if (r.k === "leave") { push(this.leaves, r.id, r.t); push(this.leaveAt, r.id, i); }
       else if (r.k === "equip") { push(this.equipAt, r.id, i); }
@@ -56,10 +76,11 @@ export class DemoNet implements NetAdapter {
       }
     });
     // the kill is recorded a tick before the victim's first dead state and kills it first on playback: it carries the same pick
-    for (const r of demo.recs) {
+    for (const r of this.recs) {
       if (r.k !== "kill") continue;
       const d = this.deaths.find((x) => x.id === r.e.victimId && x.t >= r.t - 0.25 && x.t <= r.t + 1); // a victim with no dead state after it: no pick
       if (d) d.carriers.push(r.e);
+      if (d && d.t - r.t > 0.1) this.early.add(r.e);
     }
     this.applyDeaths();
   }
@@ -73,15 +94,20 @@ export class DemoNet implements NetAdapter {
   }
 
   /** [RECRIADO] demo editor: the death `id` is in at `t` (its key and the clip an edit chose), or null while it lives */
-  deathAt(id: string, t: number): { key: string; clip: string | null } | null {
+  deathAt(id: string, t: number): { key: string; clip: string | number | null } | null {
     const d = this.deaths.find((x) => x.id === id && x.t - 0.25 <= t && t <= x.end + 0.5);
     return d ? { key: d.key, clip: this.demo.deaths?.[d.key] ?? null } : null;
   }
 
+  /** [RECRIADO] demo editor: `id`'s deaths and the clip each plays (an edit's, or the recorded pick) */
+  deathsOf(id: string): { t: number; key: string; pick: string | number }[] {
+    return this.deaths.filter((d) => d.id === id).map((d) => ({ t: d.t, key: d.key, pick: this.demo.deaths?.[d.key] ?? d.pick }));
+  }
+
   /** [RECRIADO] demo editor: plays `clip` for that death from now on; null = back to the recorded pick */
-  setDeathClip(key: string, clip: string | null): void {
+  setDeathClip(key: string, clip: string | number | null): void {
     const edits = (this.demo.deaths ??= {});
-    if (clip) edits[key] = clip;
+    if (clip !== null && clip !== "") edits[key] = clip;
     else delete edits[key];
     if (!Object.keys(edits).length) delete this.demo.deaths;
     this.applyDeaths();
@@ -92,9 +118,7 @@ export class DemoNet implements NetAdapter {
     // no recorded character = the team default; an actor that had an edit needs it said (0) or its model would never change back
     const c = this.demo.charas?.[s.id] ?? (s.chara === undefined && this.charaTouched.has(s.id) ? 0 : undefined);
     const name = this.demo.names?.[s.id];
-    const w = this.demo.weapons?.[s.id]?.[s.weaponId || s.weapon];
-    return c === undefined && name === undefined && !w ? s
-      : { ...s, ...(c === undefined ? {} : { chara: c }), ...(name === undefined ? {} : { name }), ...(w ? { weaponId: w } : {}) };
+    return c === undefined && name === undefined ? s : { ...s, ...(c === undefined ? {} : { chara: c }), ...(name === undefined ? {} : { name }) };
   }
 
   /** [RECRIADO] demo editor: keys by item id, or by name where only that was recorded (bots) */
@@ -113,15 +137,6 @@ export class DemoNet implements NetAdapter {
     return out;
   }
   private readonly heldCache = new Map<string, { key: string; name: string }[]>();
-
-  /** [RECRIADO] demo editor: `id` shows `to` wherever it held `from` (a weaponsOf key); null = back to the recorded one */
-  setWeapon(id: string, from: string, to: number | null): void {
-    const all = (this.demo.weapons ??= {}), edits = (all[id] ??= {});
-    if (to) edits[from] = to;
-    else delete edits[from];
-    if (!Object.keys(edits).length) delete all[id];
-    if (!Object.keys(all).length) delete this.demo.weapons;
-  }
 
   /** [RECRIADO] demo editor: the name the actor shows (an edit's, else the recorded one) and the recorded one */
   nameOf(id: string): { name: string; recorded: string } {
@@ -202,13 +217,13 @@ export class DemoNet implements NetAdapter {
 
   /** plays every record up to demo time `t` */
   advance(t: number): void {
-    const recs = this.demo.recs;
+    const recs = this.recs;
     while (this.cursor < recs.length && recs[this.cursor].t <= t) {
       const r = recs[this.cursor++];
       switch (r.k) {
         case "state": { const s = this.withChara(r.s); for (const f of this.state) f(s); break; }
-        case "hit": for (const f of this.hit) f(r.e); break;
-        case "kill": for (const f of this.kill) f(r.e); break;
+        case "hit": { const e = { ...r.e, point: this.scene.hitPoint(r.e, r.t) }; for (const f of this.hit) f(e); break; }
+        case "kill": { const e = this.early.has(r.e) ? { ...r.e, feedOnly: true } : r.e; for (const f of this.kill) f(e); break; }
         case "throw": for (const f of this.thrown) f(r.e); break;
         case "prop": for (const f of this.prop) f(r.i); break;
         case "leave": for (const f of this.leave) f(r.id); break;
@@ -269,7 +284,7 @@ export class DemoNet implements NetAdapter {
 
   /** jumps to `t` without the events in between: plays each actor's last state (the caller snaps the bodies to it) */
   seek(t: number): PlayerState[] {
-    const recs = this.demo.recs, i = firstAfter(this.recT, t), noted = new Set<string>();
+    const recs = this.recs, i = firstAfter(this.recT, t), noted = new Set<string>();
     this.cursor = i;
     // by record index, not time: a leave and a state on the same tick keep their recorded order
     const lastBefore = (list: number[] | undefined) => (list ? list[firstAfter(list, i - 1) - 1] ?? -1 : -1);
@@ -294,11 +309,15 @@ export class DemoNet implements NetAdapter {
     return names ? this.recordedRoster().map((a) => (names[a.id] ? { ...a, name: names[a.id] } : a)) : this.recordedRoster();
   }
   private rosterOf(id: string) { return this.recordedRoster().find((a) => a.id === id); }
+  /** every actor of the scene in the file's order (recorded ones as they first showed, then the made ones): an edit never reorders it */
   private recordedRoster(): { id: string; name: string; team: number }[] {
-    if (this.rosterList) return this.rosterList;
-    const seen = new Map<string, { id: string; name: string; team: number }>();
-    for (const r of this.demo.recs) if (r.k === "state" && !seen.has(r.s.id)) seen.set(r.s.id, { id: r.s.id, name: r.s.name, team: r.s.team });
-    return (this.rosterList = [...seen.values()]);
+    return (this.rosterList ??= [...this.scene.actors.values()].map((a) => ({ id: a.id, name: a.name, team: a.team })));
+  }
+
+  /** [RECRIADO] the scene as the file will hold it: its records, made actors and format (the caller puts them into the demo once the save went through) */
+  snapshot(): Pick<Demo, "recs" | "actors" | "v"> {
+    const made = this.scene.madeDefs();
+    return { recs: this.scene.toRecs(), actors: made.length ? made : undefined, v: this.scene.authored() ? 2 : this.demo.v };
   }
   private rosterList: { id: string; name: string; team: number }[] | null = null;
 

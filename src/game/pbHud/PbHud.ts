@@ -402,6 +402,9 @@ export class PbHud {
     this.clearFeed();
     this.arcs.length = 0;
     this.blood = -1;
+    // drawBlood skips a stopped overlay: its last frame would stay on the canvas
+    this.bloodG.setTransform(1, 0, 0, 1, 0, 0);
+    this.bloodG.clearRect(0, 0, this.bloodCv.width, this.bloodCv.height);
     this.hitT = -1;
   }
 

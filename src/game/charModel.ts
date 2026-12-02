@@ -369,7 +369,7 @@ export class CharVisual {
       this.anim = CharAnimator.hasLayers(t.clips) ? new CharAnimator(inner, t.clips) : null;
       if (this.anim) {
         this.anim.aimFrame = this.root;
-        this.anim.onQueued = (dur) => { for (const a of [this.weaponAnim, this.weaponAnimL]) a?.play("reload", dur); };
+        this.anim.onQueued = (dur) => { this.noteMag("reload", dur); for (const a of [this.weaponAnim, this.weaponAnimL]) a?.play("reload", dur); };
         if (animLog) this.anim.onState = (layer, clip) => console.info(`[anim] ${team ? "blue" : "red"}#${this.id} ${layer}: ${clip}`);
       }
     } else {
@@ -443,7 +443,7 @@ export class CharVisual {
     if (k === this.weaponKey) return;
     this.weaponKey = k;
     const tok = ++this.weaponTok;
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     this.weaponAnim = this.weaponAnimL = null; // the outgoing gun must not take the new one's clips while that loads
     void (async () => {
       const fam = family ?? (await weaponFamily(key));
@@ -501,7 +501,7 @@ export class CharVisual {
 
   /** One shot: upper Attack (dual: the hand whose turn it is, or both) + the firing gun's own Fire clip. */
   fire(heavy = false): void {
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     let hand: "L" | "both" | undefined;
     // the extension flag on an alternating dual = HK45 Dual crossed (CrossFire): both guns each pull (0x644ee0)
     if (this.dual === "both" || ((this.dual === "alt" || this.dual === "pair") && this.extOn)) hand = "both";
@@ -522,22 +522,24 @@ export class CharVisual {
   }
   reload(duration?: number): void {
     this.nextLeft = false; // WeaponDualHandGun reload 0x649c60: the right gun fires first again
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     // [INFERIDO] with an upper LoadMagazineReady the weapon's LoadMag_Ready opens too, its LoadMag follows the queued one (onQueued)
     const ready = this.anim?.reload(duration) ?? 0;
+    if (ready) this.noteMag("reloadReady", ready); else this.noteMag("reload", duration);
     for (const a of [this.weaponAnim, this.weaponAnimL]) {
       if (ready) a?.play("reloadReady", ready);
       else a?.play("reload", duration); // LoadMag over ReloadTime, like the upper LoadMagazine (exe 0x611980)
     }
   }
   reloadOpen(lead: number): void {
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     // [INFERIDO] the weapon's LoadMag_Ready only with the arms' (DualShotGun/Cerberus has none)
-    if (this.anim?.reloadOpen(lead)) for (const a of [this.weaponAnim, this.weaponAnimL]) a?.play("reloadReady", lead);
+    if (this.anim?.reloadOpen(lead)) { this.noteMag("reloadReady", lead); for (const a of [this.weaponAnim, this.weaponAnimL]) a?.play("reloadReady", lead); }
   }
   reloadShell(duration: number): void {
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     this.anim?.reloadShell(duration);
+    this.noteMag("reload", duration);
     this.weaponAnim?.play("reload", duration);
     this.weaponAnimL?.play("reload", duration);
   }
@@ -546,12 +548,14 @@ export class CharVisual {
     this.changeAt = -1;
     this.boltAt = this.anim?.time ?? 0;
     this.boltDur = duration;
+    this.magAt = -1;
     this.anim?.loadBullet(duration);
     this.weaponAnim?.play("loadBullet", duration);
   }
   change(since = 0): void {
     this.anim?.change(since);
     this.changeAt = (this.anim?.time ?? 0) - since;
+    this.magAt = -1;
     this.weaponAnim?.play("change", undefined, since);
     this.weaponAnimL?.play("change", undefined, since);
   }
@@ -562,6 +566,15 @@ export class CharVisual {
     if (a && this.changeAt >= 0 && since >= 0) a.play("change", undefined, since);
     const bolt = (this.anim?.time ?? 0) - this.boltAt;
     if (a && this.boltAt >= 0 && bolt >= 0 && bolt < this.boltDur) a.play("loadBullet", this.boltDur, bolt);
+    const mag = (this.anim?.time ?? 0) - this.magAt;
+    if (a && this.magAt >= 0 && mag >= 0) a.play(this.magKind, this.magDur, mag); // past its end play() declines
+  }
+  /** [RECRIADO] anim clock at the last magazine clip (LoadMag_Ready or LoadMag), its kind and length, joined like the Change */
+  private magAt = -1;
+  private magKind: "reload" | "reloadReady" = "reload";
+  private magDur: number | undefined;
+  private noteMag(kind: "reload" | "reloadReady", dur: number | undefined): void {
+    this.magAt = this.anim?.time ?? 0; this.magKind = kind; this.magDur = dur;
   }
   /** [RECRIADO] anim clock at the last bolt cycle and its length (-1: a later one-shot replaced it), joined like the Change */
   private boltAt = -1;
@@ -617,7 +630,7 @@ export class CharVisual {
   die(shotDir?: THREE.Vector3, crouch = false): void {
     this.deadT = 0;
     this.wasAlive = false;
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     if (!this.anim) return;
     // the noted hit is the killing one when it is recent [INFERIDO window: the death state follows the hit by a few frames]
     const hit = this.lastHit && this.clock - this.lastHit.at < 1.5 ? this.lastHit : null;
@@ -653,7 +666,7 @@ export class CharVisual {
   resetAnim(clock: number, phase = 0): void {
     this.respawn();
     this.lastHit = null;
-    this.changeAt = this.boltAt = -1;
+    this.changeAt = this.boltAt = this.magAt = -1;
     this.anim?.reset(clock, phase);
   }
 

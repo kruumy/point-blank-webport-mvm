@@ -20,6 +20,25 @@ export interface Look extends LookFxParams {
 }
 
 type V3 = [number, number, number];
+
+/** [RECRIADO] a look keyed on the demo clock (theater.ts lookKeys) */
+export interface LookKey { t: number; look: Look }
+
+/** the look at t from its keys (time order): held before the first and after the last; numbers and colours blend linearly
+ *  between two keys, the rest (fog mode, sky, switches) hold the earlier key's */
+export function sampleLook(keys: readonly LookKey[], t: number): Look {
+  let i = 0;
+  while (i + 1 < keys.length && keys[i + 1].t <= t) i++;
+  const a = keys[i], b = keys[i + 1];
+  if (!b || t <= a.t) return { ...a.look };
+  const k = (t - a.t) / (b.t - a.t), out = { ...a.look } as Record<string, unknown>;
+  for (const key of Object.keys(a.look) as (keyof Look)[]) {
+    const x = a.look[key], y = b.look[key];
+    if (typeof x === "number" && typeof y === "number" && !SWITCHES.has(key)) out[key] = x + (y - x) * k;
+    else if (typeof x === "string" && typeof y === "string" && HEX.test(x) && HEX.test(y)) { const p = rgb(x), q = rgb(y); out[key] = hex(p.map((v, j) => v + (q[j] - v) * k) as V3); }
+  }
+  return out as unknown as Look;
+}
 const HEX = /^#[0-9a-f]{6}$/i;
 const round = (v: number, k = 1000) => Math.round(v * k) / k;
 const hex = (v: V3) => "#" + v.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0")).join("");
@@ -30,6 +49,8 @@ function split(v: V3): [string, number] {
   return s > 0 ? [hex(v.map((x) => x / s) as V3), round(s)] : ["#ffffff", 0];
 }
 const scaled = (h: string, s: number): V3 => rgb(h).map((x) => x * s) as V3;
+/** numbers that pick a mode or switch something on: held between look keys, not blended */
+const SWITCHES = new Set<string>(["fogMode", "fogPlayers", "fogHeightOn"]);
 
 /** [RECRIADO] theater look over the map's engine lighting, sky and clear colour; dispose puts the map's own values back */
 export class LookStage {

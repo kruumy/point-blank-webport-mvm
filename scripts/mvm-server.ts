@@ -52,8 +52,10 @@ async function demoInfo(file: string): Promise<DemoInfo> {
   if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.info;
   // a demo cut short (crash mid-write) still lists: what decodes is read, a torn line is skipped
   const lines = (await gunzipAsync(await readFile(file), { finishFlush: zconst.Z_SYNC_FLUSH })).toString("utf8").split("\n").filter(Boolean);
-  const head = JSON.parse(lines[0]) as { map: string; mode: string; date: string; pov: string };
+  const head = JSON.parse(lines[0]) as { map: string; mode: string; date: string; pov: string; len?: number; actors?: DemoInfo["players"] };
   const players = new Map<string, DemoInfo["players"][number]>();
+  // a scene's actors added in the theater (src/mvm/scene.ts) are in its header
+  for (const a of head.actors ?? []) players.set(a.id, { id: a.id, name: a.name, team: a.team });
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i];
     if (!l.includes('"k":"state"')) continue;
@@ -65,6 +67,7 @@ async function demoInfo(file: string): Promise<DemoInfo> {
   }
   let dur = 0;
   for (let i = lines.length - 1; i > 0 && !dur; i--) dur = parseLine<{ t: number }>(lines[i])?.t ?? 0;
+  dur = Math.max(dur, head.len ?? 0);
   const info = { map: head.map, mode: head.mode, date: head.date, pov: head.pov, dur, players: [...players.values()] };
   infoCache.set(file, { mtime: st.mtimeMs, size: st.size, info });
   return info;

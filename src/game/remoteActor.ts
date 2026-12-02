@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { DIR8 } from "./charAnim";
 import { PB_CHARA } from "../gameplay/pbConfig";
-import { bindWeaponAnim } from "./charAnimLib";
+import { bindWeaponAnim, bindWeaponAnimNow } from "./charAnimLib";
 import { actorHasHelmet, actorHeadgearOn, noteBotEquip } from "./charEquip";
 import { charaMaxHp } from "../gameplay/charaHp";
 import { createCharVisual, preloadChara, spawnBlinkAlpha, type CharVisual } from "./charModel";
@@ -76,6 +76,8 @@ export class RemoteActor implements Actor {
   armor = 100;
   /** popped off by HELMET PROTECTION this life (reset on respawn) */
   helmetLost = false;
+  /** the last state's helmetOff (a demo's off -> on edge) */
+  private stateHelmetOff = false;
   /** wears a helmet: a head item is equipped (charEquip.ts actorHasHelmet) and it has not popped off this life */
   get helmet(): boolean { return !this.helmetLost && actorHasHelmet(this.id); }
   set helmet(on: boolean) { this.helmetLost = !on; }
@@ -200,7 +202,9 @@ export class RemoteActor implements Actor {
     }
     // only "off" is taken live: the states sent before the victim took the hit (and an older peer's) still say false. A snap
     // (theater seek) takes either; a respawn puts the helmet back above
-    if (s.alive && (s.helmetOff || (snap && s.helmetOff === false))) this.helmetLost = !!s.helmetOff;
+    // [RECRIADO] a demo's states come in order: one saying "on" after one saying "off" is the helmet back (the Helmet off row's end)
+    if (s.alive && (s.helmetOff || (snap && s.helmetOff === false) || (this.demo && this.stateHelmetOff && s.helmetOff === false))) this.helmetLost = !!s.helmetOff;
+    this.stateHelmetOff = !!s.helmetOff;
     // firing drops the protection (same rule as the local player, game.ts)
     if (s.firing && s.alive) this.protectLeft = 0;
     if (!s.alive && this.alive && s.deathPick !== undefined) this.setDeathPick(s.deathPick);
@@ -215,7 +219,9 @@ export class RemoteActor implements Actor {
       // the weapon's own PB upper-body AI (reload/change/attack clips); Change plays once its clips are bound
       // [RECRIADO] a late bind starts the draw as far in as the swap is old; a new chara model's animator has another clock
       const first = !this.weaponKey, anim = this.visual.anim, at = anim?.time ?? 0, tok = this.changeTok;
-      void bindWeaponAnim(anim, key, undefined, this.visual.animSkel).then((ai) => {
+      // a demo's replay runs in one go: a bind that would land after it resets the upper body, losing the reload or shot it played
+      if (this.demo && bindWeaponAnimNow(anim, key, undefined, this.visual.animSkel)) { if (!first && !snap) this.visual.change(); }
+      else void bindWeaponAnim(anim, key, undefined, this.visual.animSkel).then((ai) => {
         if (!first && ai && tok === this.changeTok) this.visual.change(this.visual.anim === anim ? (anim?.time ?? 0) - at : 0);
       });
       this.weaponKey = key;
@@ -255,7 +261,8 @@ export class RemoteActor implements Actor {
       else if (was === "plant" || was === "defuse") this.onBombHold?.(null);
       if (torso === "plant") { /* the Install clip holds until the plant ends */ }
       else if (torso === "reload") this.playReload();
-      else if (torso === "change" && !weaponChanged) this.visual.change();
+      // a demo's draw plays on the weapon swap alone (the dope sheet's Weapon row); a recorded "change" a tick after it would restart it
+      else if (torso === "change" && !weaponChanged && !this.demo) this.visual.change();
       else if (torso === "fire") this.playFire(!!s.heavy);
       else if (torso === "ready") this.visual.throwReady();
     }

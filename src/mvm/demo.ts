@@ -1,5 +1,8 @@
 import type { HeadEquip } from "../game/actorEquip";
 import type { HitEvent, KillEvent, PlayerState, ThrowEvent } from "../game/netAdapter";
+import type { ActorDef, Chan, Interp, KeyVals } from "./scene";
+import type { CamKey } from "./campath";
+import type { LookKey } from "./looks";
 
 /** [RECRIADO] Point Blank has no demo format: a demo here is what a guest of the match receives (net/battle.ts), the
  * PlayerState of every actor and the reliable events, stamped with the match clock. One gzip'd JSON line per record
@@ -12,23 +15,32 @@ export type DemoEvent =
   | { k: "prop"; i: number }
   | { k: "leave"; id: string }
   /** the actor's head items from its 5138 (actorEquip.ts); absent in older demos = bare heads */
-  | { k: "equip"; id: string; eq: HeadEquip };
+  | { k: "equip"; id: string; eq: HeadEquip }
+  /** [RECRIADO] scene key (scene.ts): channels of an actor set in the theater, not recorded */
+  | { k: "key"; id: string; v: KeyVals; ip?: Interp; ips?: Partial<Record<Chan, Interp>> };
 /** t = seconds since the first record */
 export type DemoRecord = DemoEvent & { t: number };
 
 export interface DemoHeader {
-  v: 1; map: string; mode: string; date: string; pov: string;
+  /** 2: a scene (keys, made actors or a set length; scene.ts); 1: a recording as it was made */
+  v: 1 | 2; map: string; mode: string; date: string; pov: string;
   /** [RECRIADO] theater edits: death clip by "<actor id>@<time the death starts>" (demoNet.ts deathKey) */
-  deaths?: Record<string, string>;
+  deaths?: Record<string, string | number>; // a number: the pick a moved death kept (the recorded one is by its time)
   /** [RECRIADO] theater edits: character itemId by actor id, over the recorded one */
   charas?: Record<string, number>;
   /** [RECRIADO] theater edits: head / beret item by actor id over the recorded ones (0 = no item: the character's default helmet) */
   hats?: Record<string, { head: number; beret: number }>;
   /** [RECRIADO] theater edits: display name by actor id, over the recorded one (kill feed, HUD, name tags) */
   names?: Record<string, string>;
-  /** [RECRIADO] theater edits: by actor id, recorded weapon (item id, or name where none was recorded) -> the item id shown instead */
-  weapons?: Record<string, Record<string, number>>;
+  /** [RECRIADO] scene: actors added in the theater (their keys are "key" records) */
+  actors?: ActorDef[];
+  /** [RECRIADO] scene: its set length (s); the demo runs to the later of it and its last record */
+  len?: number;
+  /** [RECRIADO] theater camera work and look animation saved with the demo: campath nodes, the in / out range, look keys */
+  stage?: { campath?: CamKey[]; range?: [number, number]; looks?: LookKey[]; track?: string; markers?: Marker[] };
 }
+/** [RECRIADO] a named time on the timeline (Blender's markers) */
+export interface Marker { t: number; name: string }
 /** lost: lines a damaged file had that could not be read; cut: the file ended early (neither saved back) */
 export interface Demo extends DemoHeader { name: string; dur: number; recs: DemoRecord[]; lost?: number; cut?: boolean }
 
@@ -149,13 +161,14 @@ export async function loadDemo(name: string): Promise<Demo> {
   const lines = text.split("\n").filter(Boolean);
   if (!lines.length) throw new Error("empty demo");
   const head = JSON.parse(lines[0]) as DemoHeader;
-  if (head.v !== 1) throw new Error(`demo version ${head.v}`);
+  if (head.v !== 1 && head.v !== 2) throw new Error(`demo version ${head.v}`);
+  delete (head as { weapons?: unknown }).weapons; // an older theater's loadout swaps: weapons are the dope sheet's now, the next save drops them
   const recs: DemoRecord[] = [];
   let lost = 0;
   for (const l of lines.slice(1)) { try { recs.push(JSON.parse(l) as DemoRecord); } catch { lost++; } }
   // demos recorded before PlayerState.silencer became ext
   for (const r of recs) if (r.k === "state" && "silencer" in r.s) r.s.ext = (r.s as { silencer?: boolean }).silencer;
-  return { ...head, name, dur: recs.length ? recs[recs.length - 1].t : 0, recs, ...(lost ? { lost } : {}), ...(cut ? { cut } : {}) };
+  return { ...head, name, dur: Math.max(head.len ?? 0, recs.length ? recs[recs.length - 1].t : 0), recs, ...(lost ? { lost } : {}), ...(cut ? { cut } : {}) };
 }
 
 function offerDownload(blob: Blob, name: string): void {
