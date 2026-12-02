@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import type { Game } from "../game/game";
 import type { KillEvent, PlayerState, Vec3 } from "../game/netAdapter";
-import type { HitZone } from "../game/types";
+import type { HitZone, Team } from "../game/types";
 import { WORLD_ONLY_QUERY } from "../game/types";
 import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, splitPos, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
 import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
@@ -18,7 +18,7 @@ import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
 import { renderOnTop } from "../render/onTop";
 import { renderPbShadows, withMatricesDone } from "../render/pbShadow";
-import { charaChoices } from "../game/charModel";
+import { animSkelFor, charaChoices, preloadCharacters } from "../game/charModel";
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
 import { actorEquip, hatChoices } from "../game/charEquip";
@@ -1193,10 +1193,13 @@ export class Theater {
   /** these weapons' arm clips loaded for every body's skeleton, so a seek's replay binds a swap to them in step
    *  (bindWeaponAnimNow); the view is replayed once they are in */
   private preloadArms(keys: readonly (string | number)[]): void {
-    // both skeletons: a body's own reads swat_male until its character has loaded
-    void weaponChoices().catch(() => null)
-      .then((w) => Promise.all(keys.flatMap((k) => ["swat_male", "swat_female"].map((sk) =>
-        preloadWeaponAnim3pv(k, upperClassOf((w?.db.def(+k) ?? w?.db.find(String(k)))?.family), sk)))))
+    void Promise.all([weaponChoices().catch(() => null), preloadCharacters().catch(() => {})])
+      .then(([w]) => {
+        // each player's skeleton by its character (a body's own animSkel reads swat_male until its model has loaded)
+        const skels = new Set(["swat_male", ...this.net.roster().map((r) => animSkelFor(this.net.charaOf(r.id).chara, r.team as Team))]);
+        return Promise.all(keys.flatMap((k) => [...skels].map((sk) =>
+          preloadWeaponAnim3pv(k, upperClassOf((w?.db.def(+k) ?? w?.db.find(String(k)))?.family), sk))));
+      })
       .then(() => { if (!this.ac.signal.aborted && !this.playing && !this.rendering) this.seek(this.time); });
   }
 
@@ -2002,6 +2005,7 @@ export class Theater {
       else if (t.name === "dofactor") this.dofActor = t.value || null;
       else if (t.name === "chara" && this.actorSel) {
         this.net.setChara(this.actorSel, +t.value || null);
+        this.preloadArms(this.net.weaponsOf(this.actorSel).map((h) => h.key)); // a female model takes the other skeleton's clips
         this.setDirty(true);
         this.seek(this.time); // the seek replays each actor's last state, now with the new character
         this.drawSide();
@@ -2785,7 +2789,7 @@ export class Theater {
     if (vis.join() !== this.dsVisSig) {
       this.dsVisSig = vis.join();
       this.dsVis = vis;
-      wrap.querySelector(".lanes")!.innerHTML = vis.length ? vis.map((r) => (r >= KR ? `<span title="${KEYROWS[r - KR].tip}">${KEYROWS[r - KR].label}</span>` : `<span title="${DOPE[r].tip}">${DOPE[r].lane ?? DOPE[r].label}</span>`)).join("") : "<span>Actions</span>";
+      wrap.querySelector(".lanes")!.innerHTML = vis.length ? vis.map((r) => (r >= KR ? `<span title="${KEYROWS[r - KR].tip.toLowerCase()}">${KEYROWS[r - KR].label}</span>` : `<span title="${DOPE[r].tip.toLowerCase()}">${DOPE[r].lane ?? DOPE[r].label}</span>`)).join("") : "<span>Actions</span>";
     }
     // the dock pulled up: its height shared among the rows (up to three times as tall), the rest below them
     const rowH = Math.min(DS_ROW * 3, DS_ROW + Math.floor(this.dockPull / Math.max(1, vis.length))), dsH = `${vis.length * DS_ROW + this.dockPull}px`;
@@ -2865,7 +2869,7 @@ export class Theater {
       const from = runFrom(rows[i], a0);
       for (let j = from; j < rows[i].length && rows[i][j].a <= b0; j++) {
         const r = rows[i][j], held = d?.row === i && Math.abs(d.run.a - r.a) < 1e-9 && Math.abs(d.run.b - r.b) < 1e-9;
-        const label = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "") : R.c === "torsoAction" && !R.scope ? String(r.v) : undefined;
+        const label = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "") : R.c === "torsoAction" && !R.scope ? String(r.v) : R.label.toLowerCase();
         const picked = this.dsBlocks.some((p) => p.r === i && Math.abs(p.a - r.a) < 1e-6), kd = this.dsKeyDrag, slid = picked && kd && !kd.stretch ? kd.shift : 0;
         const along = picked && !held ? side.find((x) => x.row === i && Math.abs(x.run.a - r.a) < 1e-6) : undefined;
         block(i, r.a, r.b, R.col, (held && !d.copy) || !!slid || !!along, label, picked && !held && !slid && !along);
@@ -3026,9 +3030,9 @@ export class Theater {
         return;
       }
       tip.style.display = "none";
-      cv.title = hit.row >= KR ? KEYROWS[hit.row - KR].tip : hit.row === -2 ? "Drag to pick keys and blocks, click to move the playhead, right-click to add an action here"
+      cv.title = (hit.row >= KR ? KEYROWS[hit.row - KR].tip : hit.row === -2 ? "Drag to pick keys and blocks, click to move the playhead, right-click to add an action here"
         : !R ? "" : hit.run ? `${R.label} ${fmt(hit.run.a)}–${fmt(hit.run.b)} · click / Shift + click picks, drag to move, its ends to retime, Alt + drag to copy, Delete removes the picked, right-click for ${R.c === "alive" ? "its animation or " : ""}delete`
-        : R.make ? `Drag to pick keys and blocks, double-click to add ${R.noun} here; right-click for more` : "Drag to pick keys and blocks";
+        : R.make ? `Drag to pick keys and blocks, double-click to add ${R.noun} here; right-click for more` : "Drag to pick keys and blocks").toLowerCase();
     }, sig);
   }
 
@@ -3052,13 +3056,14 @@ export class Theater {
       let n = 0;
       for (let i = keyFrom(L, a); i < L.length && L[i].t <= b; i++) n++;
       if (n > 1) lines.push(`<i>${n - 1} more within 5 px: zoom in to pick one</i>`);
-      return lines.join("<br>");
+      return lines.join("<br>").toLowerCase();
     }
     if (hit.run && hit.row >= 0) {
       const R = DOPE[hit.row], r = hit.run;
-      const what = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "Weapon") : R.c === "torsoAction" && !R.scope ? String(r.v) : R.label;
+      // lowercase, but a weapon keeps its name's casing
+      const row = R.label.toLowerCase(), what = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "weapon") : R.c === "torsoAction" && !R.scope ? String(r.v) : row;
       const end = r.b >= this.net.demo.dur - 1e-6 ? "the end" : fmt(r.b);
-      return `<b>${esc(what)}</b> <i>${R.label === what ? "" : `${R.label} · `}${fmt(r.a)} – ${end} (${(Math.min(r.b, this.net.demo.dur) - r.a).toFixed(2)} s)</i>`;
+      return `<b>${esc(what)}</b> <i>${row === what ? "" : `${row} · `}${fmt(r.a)} – ${end} (${(Math.min(r.b, this.net.demo.dur) - r.a).toFixed(2)} s)</i>`;
     }
     return "";
   }

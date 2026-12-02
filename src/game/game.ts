@@ -2854,7 +2854,7 @@ export class Game implements BotHost {
       if (os.reloading !== undefined) { if (!os.reloading) this.specReloadEnd = 0; this.specReloading = os.reloading; }
       if (!!os.ready !== this.specReady) { this.specReady = !!os.ready; ws.observeReady(this.specReady); } // grenade pin out / released
       // a shot under his reload (a theater Shots block over it) flashes and leaves the arms reloading, as his body does
-      if (os.fireSeq !== this.specFireSeq) { if (this.specFireSeq >= 0) ws.observeFire(!!os.heavy, this.muzzleTintOfId(t.id), !!os.reloading); this.specFireSeq = os.fireSeq; }
+      if (os.fireSeq !== this.specFireSeq) { if (this.specFireSeq >= 0) ws.observeFire(!!os.heavy, this.muzzleTintOfId(t.id), !!os.shotUnderReload); this.specFireSeq = os.fireSeq; }
       // held fire of an automatic weapon: the arms keep cycling at the weapon's rate (single-shot guns only fire on the shot events)
       if (os.firing) { const m = ws.observedFireMode(); if (m === "auto" || m === "burst") ws.observeFire(false, this.muzzleTintOfId(t.id), !!os.reloading); }
       if (!!os.planting !== this.specPlanting) { this.specPlanting = !!os.planting; this.specPlantT = 0; }

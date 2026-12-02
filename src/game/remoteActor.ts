@@ -244,7 +244,7 @@ export class RemoteActor implements Actor {
       if (snap) this.vel.set(s.vel[0], s.vel[1], s.vel[2]);
       else this.vel.lerp(this._v.set(s.vel[0], s.vel[1], s.vel[2]), 0.4);
     }
-    const wasFiring = this.firing;
+    const wasFiring = this.firing, carried = wasFiring && this.underClip();
     this.firing = !!s.firing;
     this.sinceState = 0;
 
@@ -264,8 +264,8 @@ export class RemoteActor implements Actor {
       else if (torso === "reload") this.playReload();
       // a demo's draw plays on the weapon swap alone (the dope sheet's Weapon row); a recorded "change" a tick after it would restart it
       else if (torso === "change" && !weaponChanged && !this.demo) this.visual.change();
-      // a shot already firing under a reload that ends is the same shot (a live sender's "firing" is its "fire")
-      else if (torso === "fire") { if (!wasFiring) this.playFire(!!s.heavy); }
+      // [RECRIADO] a shot already firing under a reload or draw that ends is the same shot (a live sender's "firing" is its "fire")
+      else if (torso === "fire") { if (!carried) this.playFire(!!s.heavy); }
       else if (torso === "ready") this.visual.throwReady();
     }
     // [RECRIADO] a theater Shots block over a reload or draw leaves that torsoAction (shotTorso): its shot is the firing edge alone
@@ -383,6 +383,7 @@ export class RemoteActor implements Actor {
     this.lastFireAt = this.clock;
     this.fireSeq++;
     this.lastHeavy = heavy;
+    this.lastUnderReload = this.torsoAction === "reload";
     this.fireAnimCd = this.fireGap || 0.1;
     // [RECRIADO] a shot under a reload or draw keeps that clip: flash, sound and tracer only
     if (this.underClip()) this.visual.shotHand();
@@ -439,10 +440,11 @@ export class RemoteActor implements Actor {
   }
   private fireSeq = 0;
   private lastHeavy = false;
+  private lastUnderReload = false;
   private reloadSeq = 0;
   private reloadSecs = 2;
   obsState(): ObsState {
-    return { speed: Math.hypot(this.vel.x, this.vel.z), grounded: groundedOf(this.vel, this.airborne), aiming: this.aiming, fireSeq: this.fireSeq, reloadSeq: this.reloadSeq, reloadSecs: this.reloadSecs, firing: this.firing, planting: this.torsoAction === "plant", heavy: this.lastHeavy, reloading: this.torsoAction === "reload", ready: this.torsoAction === "ready", ext: this.extOn, walking: this.moving && !this.running };
+    return { speed: Math.hypot(this.vel.x, this.vel.z), grounded: groundedOf(this.vel, this.airborne), aiming: this.aiming, fireSeq: this.fireSeq, reloadSeq: this.reloadSeq, reloadSecs: this.reloadSecs, firing: this.firing, planting: this.torsoAction === "plant", heavy: this.lastHeavy, shotUnderReload: this.lastUnderReload, reloading: this.torsoAction === "reload", ready: this.torsoAction === "ready", ext: this.extOn, walking: this.moving && !this.running };
   }
   get visualRoot(): THREE.Object3D {
     return this.visual.root;
