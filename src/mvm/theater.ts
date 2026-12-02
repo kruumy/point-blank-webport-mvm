@@ -1183,11 +1183,9 @@ export class Theater {
     this.toast(`${this.nameOf(id)} hits ${this.nameOf(victim.id)} (${zone})`, 1000);
   }
 
-  /** a shot at t, `len` s long, as a Shots block writes it: a reload or zoom it overlaps carries on through and after it */
+  /** a shot at t, `len` s long, as a Shot block writes it: the trigger alone, so a reload or zoom it overlaps is left as it is */
   private keyShot(id: string, t: number, len = 0.1): void {
-    const end = Math.round((t + len) * 1000) / 1000;
-    this.net.scene.fill(id, t, end, { firing: true, heavy: false });
-    this.shotTorso(id, t, end, true);
+    this.net.scene.fill(id, t, Math.round((t + len) * 1000) / 1000, { firing: true, heavy: false });
   }
 
   /** these weapons' arm clips loaded for every body's skeleton, so a seek's replay binds a swap to them in step
@@ -1388,7 +1386,7 @@ export class Theater {
     const ids = [a.id, ...this.actorMulti.filter((x) => sc.actors.has(x))], t0 = this.kt(), ms = (t: number) => Math.round(t * 1000) / 1000;
     this.sceneEdit("Paste", ids, () => {
       for (const id of ids) {
-        for (const b of c.blocks) { if (DOPE[b.row].scope) sc.setScope(id, ms(t0 + b.a), ms(t0 + b.b), true); else sc.fill(id, ms(t0 + b.a), ms(t0 + b.b), structuredClone(b.v)); }
+        for (const b of c.blocks) sc.fill(id, ms(t0 + b.a), ms(t0 + b.b), structuredClone(b.v));
         for (const k of c.keys) sc.setKey(id, ms(t0 + k.t), structuredClone(k.v), undefined, k.ips);
       }
     });
@@ -2723,7 +2721,7 @@ export class Theater {
   /** each row's blocks for the selected player (cached until the scene changes) */
   private dopeRuns(A: SceneActor): { a: number; b: number; v: unknown }[][] {
     const sig = `${A.id}|${this.sceneVer}|${this.net.demo.dur}`;
-    if (this.dsRuns.sig !== sig) this.dsRuns = { sig, rows: DOPE.map((r) => (r.scope ? this.net.scene.scopeRuns(A, this.net.demo.dur) : r.val ? this.net.scene.runsOf(A, r.reads ?? r.group, r.val, this.net.demo.dur) : this.net.scene.runs(A, r.c, this.net.demo.dur)).filter((x) => r.on(x.v))),
+    if (this.dsRuns.sig !== sig) this.dsRuns = { sig, rows: DOPE.map((r) => (r.val ? this.net.scene.runsOf(A, r.reads ?? r.group, r.val, this.net.demo.dur) : this.net.scene.runs(A, r.c, this.net.demo.dur)).filter((x) => r.on(x.v))),
       keys: KEYROWS.map((r) => A.keys.flatMap((k) => { const c = r.chans.find((x) => k.v[x] !== undefined); return k.o !== undefined && c ? [{ t: k.t, o: k.o, ip: ipOf(k, c) }] : []; })) };
     return this.dsRuns.rows;
   }
@@ -2762,8 +2760,10 @@ export class Theater {
 
   /** a row's channels on the player at t */
   private groupAt(A: SceneActor, R: DopeRow, t: number): KeyVals {
-    const st = this.net.scene.stateAt(A, t);
-    return Object.fromEntries(R.group.map((c) => [c, structuredClone(st[c as keyof PlayerState])])) as KeyVals;
+    const st = this.net.scene.stateAt(A, t), v = Object.fromEntries(R.group.map((c) => [c, structuredClone(st[c as keyof PlayerState])])) as KeyVals;
+    // a shot recorded as the "fire" action alone (trigger up) moves, copies and pastes as the trigger
+    if (R.c === "firing" && st.torsoAction === "fire") v.firing = true;
+    return v;
   }
 
   /** what a block goes back to when it moves away: the value before it, or the row's resting one where that is the block's own */
@@ -2869,7 +2869,7 @@ export class Theater {
       const from = runFrom(rows[i], a0);
       for (let j = from; j < rows[i].length && rows[i][j].a <= b0; j++) {
         const r = rows[i][j], held = d?.row === i && Math.abs(d.run.a - r.a) < 1e-9 && Math.abs(d.run.b - r.b) < 1e-9;
-        const label = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "") : R.c === "torsoAction" && !R.scope ? String(r.v) : R.label.toLowerCase();
+        const label = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "") : R.c === "torsoAction" ? String(r.v) : R.label.toLowerCase();
         const picked = this.dsBlocks.some((p) => p.r === i && Math.abs(p.a - r.a) < 1e-6), kd = this.dsKeyDrag, slid = picked && kd && !kd.stretch ? kd.shift : 0;
         const along = picked && !held ? side.find((x) => x.row === i && Math.abs(x.run.a - r.a) < 1e-6) : undefined;
         block(i, r.a, r.b, R.col, (held && !d.copy) || !!slid || !!along, label, picked && !held && !slid && !along);
@@ -3061,7 +3061,7 @@ export class Theater {
     if (hit.run && hit.row >= 0) {
       const R = DOPE[hit.row], r = hit.run;
       // lowercase, but a weapon keeps its name's casing
-      const row = R.label.toLowerCase(), what = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "weapon") : R.c === "torsoAction" && !R.scope ? String(r.v) : row;
+      const row = R.label.toLowerCase(), what = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "weapon") : R.c === "torsoAction" ? String(r.v) : row;
       const end = r.b >= this.net.demo.dur - 1e-6 ? "the end" : fmt(r.b);
       return `<b>${esc(what)}</b> <i>${row === what ? "" : `${row} · `}${fmt(r.a)} – ${end} (${(Math.min(r.b, this.net.demo.dur) - r.a).toFixed(2)} s)</i>`;
     }
@@ -3074,7 +3074,7 @@ export class Theater {
     if (!A || (Math.abs(d.da - d.run.a) < 1e-4 && Math.abs(d.db - d.run.b) < 1e-4)) return;
     const id = A.id;
     const all = [d, ...this.alongside(A, d)], dt = d.mode === "b" ? d.db - d.run.b : d.da - d.run.a, clips: DeathMove[] = [];
-    this.sceneEdit(all.length > 1 ? "Resize blocks" : DOPE[d.row].scope ? "Move scope" : "Move block", [id], () => {
+    this.sceneEdit(all.length > 1 ? "Resize blocks" : "Move block", [id], () => {
       // the one growing toward the others first, so none lands on one still to change
       for (const x of [...all].sort((p, q) => (q.run.a - p.run.a) * Math.sign(dt))) clips.push(...this.placeBlock(A, x));
       if (!d.copy) this.dsBlocks = this.dsBlocks.map((p) => { const x = all.find((y) => y.row === p.r && Math.abs(y.run.a - p.a) < 1e-6); return x ? { r: p.r, a: x.da, b: x.db } : p; });
@@ -3097,19 +3097,13 @@ export class Theater {
   /** a block dropped where d puts it, inside a scene edit; returns the death clips to set back once the scene is rebuilt */
   private placeBlock(A: SceneActor, d: NonNullable<Theater["dsDrag"]>): DeathMove[] {
     const id = A.id, sc = this.net.scene, ms = (t: number) => Math.round(t * 1000) / 1000;
-    if (DOPE[d.row].scope) {
-      const end = (b: number) => (b >= this.net.demo.dur - 1e-6 ? Infinity : b);
-      if (!d.copy) sc.setScope(id, d.run.a, end(d.run.b), false);
-      sc.setScope(id, d.da, end(d.db), true);
-      return [];
-    }
     const R = DOPE[d.row], vals = this.groupAt(A, R, d.run.a + 1e-3), rest = this.restOf(A, R, d.run.a, vals, d.run.b), dt = d.da - d.run.a, body = d.mode === "body";
     // the last block runs to the end: moved by its body or start it still does
     const open = d.run.b >= this.net.demo.dur - 1e-6, to = open ? Infinity : d.run.b, nTo = open && d.mode !== "b" ? Infinity : d.db;
     const clips = R.c === "alive" && d.mode !== "b" && !d.copy ? this.deathClips(id, d.run.a - 1e-3, d.run.a + 0.2).map((c) => ({ ...c, at: c.t + dt })) : [];
     if (d.copy) sc.fill(id, d.da, d.db, vals);
     else sc.moveRun(id, vals, rest, d.run.a, to, d.da, nTo);
-    if (R.c === "firing") { if (!d.copy) this.shotTorso(id, d.run.a, to, false); this.shotTorso(id, d.da, d.copy ? d.db : nTo, true); }
+    if (R.c === "firing" && !d.copy) this.clearFire(id, d.run.a, to);
     // a death's start dragged takes its kill along too: apart, the kill would kill and the alive states stand the body back up
     if (d.copy || (!body && !(R.c === "alive" && d.mode === "a"))) return clips;
     // what the block did moves with it: a burst's hits and kill, a death's kill-feed line; a recorded body lies where it fell
@@ -3181,7 +3175,7 @@ export class Theater {
         ...(run.a > 1e-3 ? [{ label: "Remove swap", run: () => this.removeSwap(run) }] : [])]);
       return;
     }
-    if (R.c === "torsoAction" && !R.scope) items.push("Action", ...ACTIONS.map(([v, label]) => ({ label, on: run.v === v, run: () => set("Action", { torsoAction: v }) })), "-");
+    if (R.c === "torsoAction") items.push("Action", ...ACTIONS.map(([v, label]) => ({ label, on: run.v === v, run: () => set("Action", { torsoAction: v }) })), "-");
     const death = R.c === "alive" ? this.net.deathAt(A.id, run.a + 1e-3) : null;
     // the clips are the character's; one not in the shot now lends its list from any body
     const anim = (this.host.game.remotes.get(A.id) ?? this.host.game.remotes.values().next().value)?.charVisual.anim;
@@ -3267,7 +3261,6 @@ export class Theater {
   private dropBlock(A: SceneActor, row: number, run: { a: number; b: number }): void {
     const R = DOPE[row], to = run.b >= this.net.demo.dur - 1e-6 ? Infinity : run.b;
     if (R.c === "weaponId") { if (run.a > 1e-3) this.net.scene.fill(A.id, run.a, to, this.groupAt(A, R, run.a - 1e-3)); return; }
-    if (R.scope) { this.net.scene.setScope(A.id, run.a, to, false); return; }
     if (R.c === "firing") {
       const sc = this.net.scene, gone = new Set<DemoRecord>(sc.events.flatMap((e) => (e.r.k === "throw" && e.r.e.actorId === A.id && e.r.e.state === "throw" && e.r.t >= run.a - 0.05 && e.r.t <= run.b + 0.15 ? [e.r] : [])));
       for (const r of [...gone]) { const b = this.boomOf(r); if (b) gone.add(b); }
@@ -3275,17 +3268,13 @@ export class Theater {
     }
     const vals = this.groupAt(A, R, run.a + 1e-3);
     this.net.scene.moveRun(A.id, vals, this.restOf(A, R, run.a, vals), run.a, to, run.a, run.a);
-    if (R.c === "firing") this.shotTorso(A.id, run.a, to, false);
+    if (R.c === "firing") this.clearFire(A.id, run.a, to);
   }
 
-  /** a shot's "fire" (its torso clip) over [a, b), or taken off back to what was before it: only where the player is idle or
-   *  zoomed, so a shot never cuts a reload or a zoom it overlaps */
-  private shotTorso(id: string, a: number, b: number, on: boolean): void {
-    const sc = this.net.scene, A = sc.actors.get(id);
-    if (!A) return;
-    const before = sc.channelAt(A, "torsoAction", a - 1e-3), back = before === "fire" || before === undefined ? "idle" : before;
-    if (on) sc.setWhere(id, "torsoAction", a, b, (v) => v === undefined || v === "idle" || v === "zoom", "fire");
-    else sc.setWhere(id, "torsoAction", a, b, (v) => v === "fire", back);
+  /** a recorded shot's "fire" action (a trigger-up tick) taken off where its block was: the torsoAction before it holds on
+   *  there, so a zoom or reload it sat in stays as it was */
+  private clearFire(id: string, a: number, b: number): void {
+    this.net.scene.unsetRange(id, a, b - 1e-3, ["torsoAction"], (v) => v === "fire");
   }
 
   /** what the held weapon's right click does at t */
@@ -3363,9 +3352,7 @@ export class Theater {
     if (!A || !R?.make) return;
     const a = this.keyT(A, t), b = this.keyT(A, Math.round((a + R.add) * 1000) / 1000), end = b > a ? b : a + R.add;
     this.sceneEdit("Add block", [A.id], () => {
-      if (R.scope) { this.net.scene.setScope(A.id, a, end, true); return; }
       this.net.scene.fill(A.id, a, end, structuredClone(R.make!));
-      if (R.c === "firing") this.shotTorso(A.id, a, end, true);
     });
   }
 

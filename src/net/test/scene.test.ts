@@ -154,16 +154,16 @@ test("the Fire row shows a shot recorded as the fire action alone, with the trig
   assert.deepEqual(runs, [[0.25, 0.35], [0.6, 0.75]]);
 });
 
-test("the scope holds through a shot until idle or a reload; setScope turns it off without touching them", () => {
+test("the Zoom row's channel is the scope as recorded (through a shot until idle or a reload), and edits to it touch nothing else", () => {
   const acts = ["idle", "zoom", "zoom", "fire", "zoom", "reload", "reload", "zoom", "idle", "idle"] as const;
   const recs = acts.map((ta, i) => st("a", Math.round(i * 50) / 1000, i, { torsoAction: ta, zoomType: 2 }));
-  const sc = new Scene(recs), a = sc.actors.get("a")!, on = () => sc.scopeRuns(a, 1).filter((x) => x.v === true).map((x) => [x.a, x.b]);
+  const sc = new Scene(recs), a = sc.actors.get("a")!, on = () => sc.runs(a, "scoped", 1).filter((x) => x.v === true).map((x) => [x.a, x.b]);
   assert.deepEqual(on(), [[0.05, 0.25], [0.35, 0.4]]);
-  sc.setScope("a", 0.05, 0.4, false);
+  sc.fill("a", 0.05, 0.4, { scoped: false });
   assert.deepEqual(on(), []);
-  assert.deepEqual(a.keys.map((k) => k.v.torsoAction), ["idle", "idle", "idle", "fire", "idle", "reload", "reload", "idle", "idle", "idle"]);
-  sc.setScope("a", 0.1, 0.4, true);
-  assert.deepEqual(on(), [[0.1, 0.25], [0.35, 0.4]]);
+  sc.fill("a", 0.1, 0.17, { scoped: true });
+  assert.deepEqual(on(), [[0.1, 0.17]], "it can end inside a shot");
+  assert.deepEqual(a.keys.filter((k) => k.rec).map((k) => k.v.torsoAction), acts);
 });
 
 test("simplify keeps a respawn a jump and the held changes where they were, without path keys for them", () => {
@@ -324,14 +324,14 @@ test("a curve that overshoots its keys keeps health and aim in range", () => {
   assert.ok(ps.every((p) => Math.abs(p) <= (89 * Math.PI) / 180 + 1e-9));
 });
 
-test("a shot's fire is written around a reload and a zoom, and taken off back to what was before it", () => {
-  const sc = new Scene([], [{ id: "m", name: "Bot", team: 1 }], 10);
-  sc.setKey("m", 0, { torsoAction: "zoom" });
-  sc.setKey("m", 2, { torsoAction: "reload" });
-  sc.setKey("m", 4, { torsoAction: "idle" });
-  const A = sc.actors.get("m")!, at = (t: number) => sc.channelAt(A, "torsoAction", t);
-  sc.setWhere("m", "torsoAction", 1, 5, (v) => v === undefined || v === "idle" || v === "zoom", "fire");
-  assert.deepEqual([at(0.5), at(1.5), at(3), at(4.5), at(6)], ["zoom", "fire", "reload", "fire", "idle"]);
-  sc.setWhere("m", "torsoAction", 1, 5, (v) => v === "fire", "zoom");
-  assert.deepEqual([at(1.5), at(3), at(4.5), at(6)], ["zoom", "reload", "zoom", "idle"]);
+test("a recorded trigger-up shot moved as the theater moves it leaves no shot behind", async () => {
+  const { DOPE } = await import("../../mvm/sceneRows.ts");
+  const sc = new Scene(Array.from({ length: 10 }, (_, i) => st("a", i / 10, i, { torsoAction: i === 2 ? "fire" : "idle" })));
+  const A = sc.actors.get("a")!, F = DOPE.find((r) => r.c === "firing")!;
+  const shots = () => sc.runsOf(A, F.reads ?? F.group, F.val!, 1).filter((x) => F.on(x.v)).map((x) => [x.a, x.b]);
+  assert.deepEqual(shots(), [[0.2, 0.3]]);
+  // Theater.placeBlock: groupAt reads the recorded "fire" as the trigger, moveRun moves it, clearFire takes the "fire" off
+  sc.moveRun("a", { firing: true, heavy: false }, { firing: false, heavy: false }, 0.2, 0.3, 0.6, 0.7);
+  sc.unsetRange("a", 0.2, 0.3 - 1e-3, ["torsoAction"], (v) => v === "fire");
+  assert.deepEqual(shots(), [[0.6, 0.7]]);
 });

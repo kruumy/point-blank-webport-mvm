@@ -11,6 +11,7 @@ const keyOf = (s: PlayerState) => s.weaponId || s.weapon;
 
 /** a remote's zoom after state `s`; a seek passes his recorded `track` up to `now` */
 export function replicatedZoom(aiming: boolean, s: PlayerState, weaponChanged: boolean, track?: { t: number[]; s: PlayerState[] }, now = Infinity): boolean {
+  if (s.scoped !== undefined) return s.scoped;
   if (track) {
     let i = track.t.length - 1;
     while (i >= 0 && track.t[i] > now) i--;

@@ -40,6 +40,8 @@ export interface PlayerState {
   torsoAction?: "idle" | "fire" | "reload" | "change" | "zoom" | "ready" | "plant" | "defuse";
   /** [RECRIADO] theater scenes only, never sent: the player is out of the shot (the scene plays it as a leave and a rejoin) */
   hidden?: boolean;
+  /** [RECRIADO] theater scenes only, never sent: zoomed in (the Zoom row), in place of what torsoAction says (replicatedZoom) */
+  scoped?: boolean;
   /** RMB extension on (weapon.pef _Extension: Silencer, CrossFire, GrenadeLauncher); wire: ActionState.action bit 9 */
   ext?: boolean;
   /** Legs moving (walk or run). Optional: falls back to |vel|>threshold. Packed into action bit14. */

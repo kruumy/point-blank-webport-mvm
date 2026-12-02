@@ -62,7 +62,7 @@ const NUM: readonly Chan[] = ["x", "y", "z", "vel", "yaw", "pitch"];
 /** the channels a blend applies to: the numbers, health too */
 export const BLEND: readonly Chan[] = [...NUM, "hp"];
 export const CHANNELS: readonly Chan[] = ["x", "y", "z", "yaw", "pitch", "alive", "hp", "crouch", "firing", "torsoAction", "weaponId", "weaponSlot", "weapon",
-  "moving", "running", "moveDir", "airborne", "ladder", "ext", "zoomType", "heavy", "helmetOff", "chara", "vel", "hidden"];
+  "moving", "running", "moveDir", "airborne", "ladder", "ext", "zoomType", "heavy", "helmetOff", "chara", "vel", "hidden", "scoped"];
 /** worked out from the motion where no key of the actor's own sets them */
 const AUTO: readonly Chan[] = ["vel", "moving", "running", "moveDir"];
 /** a made actor stands from its first key, sampled at this rate (the 20 Hz a match sends, a little finer for curves) */
@@ -75,8 +75,8 @@ const EPS = 1e-4;
 /** the aim's limit, as an edit sets it (offsetKeys, the graph) */
 const PITCH = (89 * Math.PI) / 180;
 
-const DEFAULTS: Required<Pick<KeyVals, "x" | "y" | "z" | "vel" | "yaw" | "pitch" | "crouch" | "alive" | "hp" | "weapon" | "firing" | "hidden" | "heavy">> = {
-  x: 0, y: 0, z: 0, vel: [0, 0, 0], yaw: 0, pitch: 0, crouch: false, alive: true, hp: 100, weapon: "", firing: false, hidden: false, heavy: false,
+const DEFAULTS: Required<Pick<KeyVals, "x" | "y" | "z" | "vel" | "yaw" | "pitch" | "crouch" | "alive" | "hp" | "weapon" | "firing" | "hidden" | "heavy" | "scoped">> = {
+  x: 0, y: 0, z: 0, vel: [0, 0, 0], yaw: 0, pitch: 0, crouch: false, alive: true, hp: 100, weapon: "", firing: false, hidden: false, heavy: false, scoped: false,
 };
 
 export class Scene {
@@ -124,7 +124,13 @@ export class Scene {
     for (const a of this.actors.values()) {
       a.keys.sort((p, q) => p.t - q.t || p.o! - q.o!);
       if (!a.made && a.keys.every((k) => k.rec)) this.pristine.add(a.id);
+      // [RECRIADO] the zoom as its own channel (the Zoom row), worked out once as playback does: shots and reloads never move it after
+      if (a.keys.some((k) => k.v.scoped !== undefined)) continue;
+      let i = 0;
+      const runs = this.scopeRuns(a, 0);
+      for (const k of a.keys) if (i < runs.length && Math.abs(k.t - runs[i].a) < EPS) k.v = { ...k.v, scoped: runs[i++].v === true };
     }
+    this.chanIdx.clear();
     // each hit's point on its victim as recorded, before any edit moves the victim
     for (const { r } of this.events) if (r.k === "hit") this.anchorHit(r.e, r.t);
     // no edit at all: the file's own records play, in their order
@@ -592,15 +598,16 @@ export class Scene {
     return Math.max(n, 1);
   }
 
-  /** channels taken out of every key in [from, to] (back to worked out from the motion, for the legs' channels);
+  /** channels taken out of every key in [from, to] (only values passing `ok`) (back to worked out from the motion, for the legs' channels);
    *  a recorded tick that loses one becomes a key of the user's */
-  unsetRange(id: string, from: number, to: number, chans: readonly Chan[]): void {
+  unsetRange(id: string, from: number, to: number, chans: readonly Chan[], ok: (v: unknown) => boolean = () => true): void {
     const a = this.actors.get(id);
     if (!a) return;
     a.keys = a.keys.flatMap((k) => {
-      if (k.t < from - EPS || k.t > to + EPS || !chans.some((c) => k.v[c] !== undefined)) return [k];
+      const cs = chans.filter((c) => k.v[c] !== undefined && ok(k.v[c]));
+      if (k.t < from - EPS || k.t > to + EPS || !cs.length) return [k];
       const v = { ...k.v };
-      for (const c of chans) delete v[c];
+      for (const c of cs) delete v[c];
       if (!Object.keys(v).length) return [];
       const { rec: _r, ...rest } = k;
       return [{ ...rest, v, ...(k.rec ? { ip: "linear" as const } : {}) }];
@@ -635,8 +642,8 @@ export class Scene {
     return out.map(({ a, b, v }) => ({ a, b, v }));
   }
 
-  /** [RECRIADO] when the player is scoped, as playback works it out (replicatedZoom): from a "zoom" of a scoped weapon until "idle", a
-   *  reload or a swap; shots in between keep it */
+  /** [RECRIADO] when the recording has the player scoped, as replicatedZoom reads torsoAction: from a "zoom" of a scoped weapon
+   *  until "idle", a reload or a swap; shots in between keep it. Read once on load into `scoped`, which playback then follows */
   scopeRuns(a: SceneActor, end: number): { a: number; b: number; v: unknown }[] {
     let aim = false, gun: unknown;
     return this.runsOf(a, ["torsoAction", "firing", "zoomType", "weaponId", "weapon"], (get) => {
@@ -646,30 +653,6 @@ export class Scene {
       if (z !== undefined) aim = z;
       return aim;
     }, end);
-  }
-
-  /** [RECRIADO] scoped over [from, to) or not: every key there that says "zoom" or "idle" says the one wanted (shots and reloads stay: a
-   *  shot keeps the scope, a reload ends it and the next such key takes it back); where no key at `from` says it, one does, and what followed `to` comes back there. to = Infinity: to the end */
-  setScope(id: string, from: number, to: number, on: boolean): void {
-    const a = this.actors.get(id);
-    if (!a || to <= from) return;
-    const want = on ? "zoom" : "idle", after = Number.isFinite(to) ? this.channelAt(a, "torsoAction", to) : undefined;
-    // a zoom scopes only with a scope's zoomType (zoomOf): the one this gun was recorded scoping with, else the plain scope
-    const gun = this.channelAt(a, "weaponId", from) || this.channelAt(a, "weapon", from);
-    const zt = a.keys.find((k) => (k.v.zoomType === 2 || k.v.zoomType === 3) && (this.channelAt(a, "weaponId", k.t) || this.channelAt(a, "weapon", k.t)) === gun)?.v.zoomType ?? 2;
-    const set: KeyVals = on ? { torsoAction: "zoom", zoomType: zt } : { torsoAction: "idle" };
-    let said = false;
-    a.keys = a.keys.map((k) => {
-      const ta = k.v.torsoAction;
-      if (k.t < from - EPS || k.t >= to - EPS || (ta !== "zoom" && ta !== "idle")) return k;
-      if (k.t < from + EPS) said = true;
-      return ta === want && (!on || k.v.zoomType === 2 || k.v.zoomType === 3) ? k : { ...k, v: { ...k.v, ...set } };
-    });
-    this.touch(id);
-    const at = this.channelAt(a, "torsoAction", from);
-    // a shot or reload at `from` is left alone: the scope starts with the next key that can say it
-    if (!said && at !== want && (at === undefined || at === "zoom" || at === "idle") && !a.keys.some((k) => Math.abs(k.t - from) < EPS && k.v.torsoAction !== undefined)) this.setKey(id, from, set);
-    if (after !== undefined && this.channelAt(a, "torsoAction", to) !== after && !a.keys.some((k) => Math.abs(k.t - to) < EPS && k.v.torsoAction !== undefined)) this.setKey(id, to, { torsoAction: after as PlayerState["torsoAction"] });
   }
 
   /** [RECRIADO] the dope sheet's edit: vals' channels (all held ones) hold vals over [from, to), and from `to` on what they held before;
@@ -696,18 +679,6 @@ export class Scene {
     if (Object.keys(lead).length) this.setKey(id, first.t, lead);
     if (!same(pick(from), vals)) this.setKey(id, from, structuredClone(vals));
     if (tail && !same(pick(to), tail)) this.setKey(id, to, tail);
-  }
-
-  /** [RECRIADO] chan becomes val over [from, to) only where `ok` passes what it holds there; the rest of it there, and from
-   *  `to` on, holds as before. A shot's "fire" shares torsoAction with reloads and zooms, so it is written around them */
-  setWhere(id: string, c: Chan, from: number, to: number, ok: (v: unknown) => boolean, val: unknown): void {
-    const a = this.actors.get(id);
-    if (!a || to <= from) return;
-    const head = this.channelAt(a, c, from), tail = Number.isFinite(to) ? this.channelAt(a, c, to) : undefined;
-    a.keys = a.keys.map((k) => (k.t >= from - EPS && k.t < to - EPS && k.v[c] !== undefined && ok(k.v[c]) ? { ...k, v: { ...k.v, [c]: structuredClone(val) } as KeyVals } : k));
-    this.touch(id);
-    if (ok(head) && !a.keys.some((k) => Math.abs(k.t - from) < EPS && k.v[c] !== undefined)) this.setKey(id, from, { [c]: structuredClone(val) } as KeyIn);
-    if (tail !== undefined && JSON.stringify(this.channelAt(a, c, to)) !== JSON.stringify(tail)) this.setKey(id, to, { [c]: tail } as KeyIn);
   }
 
   /** [RECRIADO] a block moved or resized: [from, to) goes back to `rest` and [nFrom, nTo) takes vals; the keys that bounded it

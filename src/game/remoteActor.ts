@@ -6,6 +6,7 @@ import { actorHasHelmet, actorHeadgearOn, noteBotEquip } from "./charEquip";
 import { charaMaxHp } from "../gameplay/charaHp";
 import { createCharVisual, preloadChara, spawnBlinkAlpha, type CharVisual } from "./charModel";
 import type { PlayerState } from "./netAdapter";
+import { firesOn } from "./remoteFire";
 import { replicatedZoom } from "./replicatedZoom";
 import type { Actor, ObsState, Team } from "./types";
 import type { DeathHit } from "./ragdoll";
@@ -116,8 +117,8 @@ export class RemoteActor implements Actor {
   private lastFireAt = -999;
   /** seconds since the last apply() */
   private sinceState = 0;
-  /** ADS: last torsoAction "zoom" seen for a weapon.pef _ZoomType 2|3 (net/battle.ts torsoAction + zoomType); kept
-   *  across "fire"/"reload"/"change" (transient torsoActions carry no zoom info of their own) */
+  /** ADS: a theater state's `scoped`, else the last torsoAction "zoom" seen for a weapon.pef _ZoomType 2|3 (net/battle.ts
+   *  torsoAction + zoomType); kept across "fire"/"reload"/"change" (transient torsoActions carry no zoom info of their own) */
   aiming = false;
   private fireAnimCd = 0;
   lastFire = -999;
@@ -244,12 +245,13 @@ export class RemoteActor implements Actor {
       if (snap) this.vel.set(s.vel[0], s.vel[1], s.vel[2]);
       else this.vel.lerp(this._v.set(s.vel[0], s.vel[1], s.vel[2]), 0.4);
     }
-    const wasFiring = this.firing, carried = wasFiring && this.underClip();
+    const wasFiring = this.firing, torsoWas = this.torsoAction;
     this.firing = !!s.firing;
     this.sinceState = 0;
 
     // torsoAction (net/battle.ts action bits 10-13): edge-triggered one-shots for reload/change/fire, and the
-    // persistent ADS flag (ahead of / behind a transient torsoAction, "zoom" is the only state that carries it).
+    // persistent ADS flag (ahead of / behind a transient torsoAction, "zoom" is the only state that carries it; a theater
+    // state's `scoped` stands in for it).
     const torso = s.torsoAction ?? (s.firing ? "fire" : "idle");
     const now = snap ? this.demo?.time() : undefined;
     this.aiming = replicatedZoom(this.aiming, s, weaponChanged, now === undefined ? undefined : this.demo!.track(this.id, now), now);
@@ -264,12 +266,9 @@ export class RemoteActor implements Actor {
       else if (torso === "reload") this.playReload();
       // a demo's draw plays on the weapon swap alone (the dope sheet's Weapon row); a recorded "change" a tick after it would restart it
       else if (torso === "change" && !weaponChanged && !this.demo) this.visual.change();
-      // [RECRIADO] a shot already firing under a reload or draw that ends is the same shot (a live sender's "firing" is its "fire")
-      else if (torso === "fire") { if (!carried) this.playFire(!!s.heavy); }
       else if (torso === "ready") this.visual.throwReady();
     }
-    // [RECRIADO] a theater Shots block over a reload or draw leaves that torsoAction (shotTorso): its shot is the firing edge alone
-    if (this.firing && !wasFiring && this.underClip()) this.playFire(!!s.heavy);
+    if (firesOn({ wasFiring, firing: this.firing, torsoWas, torso, alive: this.alive })) this.playFire(!!s.heavy);
     // RMB extension: the ExtensionActivate / Deactivate clip of the weapon model plays on the edge (not on a weapon change)
     const ext = !!s.ext;
     if (ext !== this.extOn) {
