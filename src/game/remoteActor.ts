@@ -262,6 +262,8 @@ export class RemoteActor implements Actor {
       else if (was === "plant") this.visual.plant(false);
       if (torso === "plant" || torso === "defuse") this.onBombHold?.(torso);
       else if (was === "plant" || was === "defuse") this.onBombHold?.(null);
+      // a reload that ends before its clip (a theater block cut short, or a shot on its last frame) stops on the body too
+      if (was === "reload") this.visual.endReload();
       if (torso === "plant") { /* the Install clip holds until the plant ends */ }
       else if (torso === "reload") this.playReload();
       // a demo's draw plays on the weapon swap alone (the dope sheet's Weapon row); a recorded "change" a tick after it would restart it

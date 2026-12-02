@@ -356,6 +356,17 @@ export class WeaponAnimator {
     if (this.silencerMesh.length) this.showSilencer();
   }
 
+  /** [RECRIADO] back to Idle from a driven state (reload / draw) only: a shot or bolt cycle that replaced it plays on */
+  endDriven(): void {
+    if (this.driven) this.end();
+  }
+  /** a driven state (reload / draw) runs: the caller sets its time; anything else plays in real time */
+  get driving(): boolean { return this.driven; }
+  /** [RECRIADO] a reload cut short (the theater's Action block ends before ReloadTime): its clip goes, anything else plays on */
+  endReload(): void {
+    if (this.kind === "reload" || this.kind === "reloadReady") this.end();
+  }
+
   private apply(): void {
     if (this.cur) this.cur.time = THREE.MathUtils.clamp(this.t, 0, this.cur.getClip().duration);
     this.mixer.update(0);

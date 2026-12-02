@@ -1340,18 +1340,18 @@ export class Viewmodel {
         this.wReloading = a.drive("reload");
         if (!this.wReloading) a.end(); // no LoadMag state: the Ready clip and its shells must not stay up
       }
-      if (this.wReloading) a.setTime(this.wReady ? (this.wReloadElapsed / 0.3) * a.duration : this.reloadClipTime(a.duration, this.wReloadElapsed));
+      if (this.wReloading && a.driving) a.setTime(this.wReady ? (this.wReloadElapsed / 0.3) * a.duration : this.reloadClipTime(a.duration, this.wReloadElapsed));
     } else if (this.wReloadT >= 0 && this.wReloading) {
-      a.end();
+      a.endDriven();
       this.wReloading = this.wReady = false;
     }
     this.wReloadT = this.reloadT;
     if (!this.wReloading) {
       if (this.raising && this.switchT < 0.999) {
         if (!this.wChanging) this.wChanging = a.drive("change");
-        if (this.wChanging) a.setProgress(this.switchT);
+        if (this.wChanging && a.driving) a.setProgress(this.switchT);
       } else if (this.wChanging) {
-        a.end();
+        a.endDriven();
         this.wChanging = false;
       }
     }
@@ -1370,18 +1370,18 @@ export class Viewmodel {
           this.wReloadingL = aL.drive("reload");
           if (!this.wReloadingL) aL.end();
         }
-        if (this.wReloadingL) aL.setTime(this.wReadyL ? (this.wReloadElapsed / 0.3) * aL.duration : this.reloadClipTime(aL.duration, this.wReloadElapsed));
+        if (this.wReloadingL && aL.driving) aL.setTime(this.wReadyL ? (this.wReloadElapsed / 0.3) * aL.duration : this.reloadClipTime(aL.duration, this.wReloadElapsed));
       } else if (this.wReloadingL) {
-        aL.end();
+        aL.endDriven();
         this.wReloadingL = this.wReadyL = false;
       }
       this.wReloadL = this.reloadT;
       if (!this.wReloadingL) {
         if (this.raising && this.switchT < 0.999) {
           if (!this.wChangingL) this.wChangingL = aL.drive("change");
-          if (this.wChangingL) aL.setProgress(this.switchT);
+          if (this.wChangingL && aL.driving) aL.setProgress(this.switchT);
         } else if (this.wChangingL) {
-          aL.end();
+          aL.endDriven();
           this.wChangingL = false;
         }
       }

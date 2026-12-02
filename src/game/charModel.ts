@@ -548,6 +548,13 @@ export class CharVisual {
     this.weaponAnim?.play("reload", duration);
     this.weaponAnimL?.play("reload", duration);
   }
+  /** [RECRIADO] the reload ended before its clips: the body and the gun leave it (a late weapon model no longer joins it) */
+  endReload(): void {
+    this.magAt = -1;
+    this.anim?.endReload();
+    this.weaponAnim?.endReload();
+    this.weaponAnimL?.endReload();
+  }
   // NeedToLoadBullet: OnLoadBullet 0xa14ef0
   loadBullet(duration: number): void {
     this.changeAt = -1;

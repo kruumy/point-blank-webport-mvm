@@ -502,6 +502,12 @@ export class CharAnimator {
     this.queued = null;
     return this.playUpper("LoadMagazineReady", lead);
   }
+  /** [RECRIADO] a reload cut short (the theater's Action block ends before ReloadTime): its one-shot fades back to the stance */
+  endReload(): void {
+    this.queued = null;
+    const o = this.oneShot;
+    if (o && (o.state === "LoadMagazineReady" || o.state === "LoadMagazine" || o.state === "LoadBullet") && o.until > this.t) o.until = this.t;
+  }
   /** the queued LoadMagazine started (the weapon's own LoadMag follows it) */
   onQueued?: (dur?: number) => void;
   reloadShell(duration?: number): void {
