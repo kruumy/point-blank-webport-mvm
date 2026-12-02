@@ -473,7 +473,7 @@ export class Theater {
   private sceneVer = 0;
   /** [RECRIADO] the dope sheet: its canvas, a block being dragged, the repaint key and the blocks per row */
   private ds!: HTMLCanvasElement;
-  private dsDrag: { row: number; run: { a: number; b: number }; mode: "body" | "a" | "b"; from: number; da: number; db: number; copy: boolean } | null = null;
+  private dsDrag: { row: number; run: { a: number; b: number }; mode: "body" | "a" | "b"; from: number; da: number; db: number; copy: boolean; skip?: ReadonlySet<unknown> } | null = null;
   private dsSig = "";
   /** the dope sheet's row height (it grows with the dock pulled up), and the dock's pull and side panel's width (Blender's area edges) */
   private rowH = DS_ROW;
@@ -595,7 +595,7 @@ export class Theater {
       <nav class="p rail">${Object.entries(TABS).map(([t, l]) => `<button data-tab="${t}" title="${l}">${icon(t as keyof typeof ICON, 18)}${l === "Controls" ? "Keys" : l}</button>`).join("")}</nav>
       <footer class="p dock"><div class="grip h" title="Pull up to make the timeline, dope sheet and graph taller; double-click to fold it back"></div><div class="ctl">
         <button class="tp" data-a="back" title="Skip back (←)">${icon("back", 14)}</button><button class="tp play" data-a="play" title="Play / pause (Space)"></button>
-        <button class="tp" data-a="fwd" title="Skip forward (→)">${icon("fwd", 14)}</button><button class="tp" data-a="loop" title="Loop the in / out range (O)">${icon("loop", 15)}</button><button class="tp" data-a="magnet" title="Snap the playhead and in / out points to nodes, markers, the selected player's keys and kills">${icon("magnet", 15)}</button><button class="tp" data-a="graph" style="width:auto;padding:0 8px" title="Graph editor (G): the selected player's curves, keys to drag">Graph</button>
+        <button class="tp" data-a="fwd" title="Skip forward (→)">${icon("fwd", 14)}</button><button class="tp" data-a="loop" title="Loop the in / out range (O)">${icon("loop", 15)}</button><button class="tp" data-a="magnet" title="Snap the playhead, in / out points, keys and blocks to nodes, markers, the selected player's keys and kills (hold Alt to move freely; on the dope sheet Alt + drag copies a block, which still snaps, or stretches picked keys)">${icon("magnet", 15)}</button><button class="tp" data-a="graph" style="width:auto;padding:0 8px" title="Graph editor (G): the selected player's curves, keys to drag">Graph</button>
         <span class="tc"></span><span class="hint tdur">/ ${fmt(demo.dur)}</span><span class="spd"><button class="speed" data-a="speed" title="Playback speed (↑ / ↓)"></button>
           <div class="p spop" hidden><div><b class="sval"></b> <span class="hint">playback speed</span></div>
             <input type="range" name="speed" min="0" max="${SPEEDS.length - 1}" step="1" aria-label="Playback speed">
@@ -2925,7 +2925,11 @@ export class Theater {
         // a picked block's body among other picks: everything picked slides together, as keys do
         else if (hit.mode === "body" && !e.altKey && (this.dsKeys.length || this.dsBlocks.length > 1)) { this.dsKeyDrag = { from: tAt(p.x), shift: 0 }; this.keyDrag = true; this.drawDope(); return; }
       }
-      this.dsDrag = { row: hit.row, run: { a: hit.run.a, b: hit.run.b }, mode: hit.mode, from: tAt(p.x), da: hit.run.a, db: hit.run.b, copy: e.altKey && hit.row >= 0 };
+      // the row's own keys under the block (a move) or at the dragged end: they go with the drag, so never snap targets
+      const SA = this.selActor(), G = DOPE[hit.row]?.group ?? [], { a: ra, b: rb } = hit.run, mode = hit.mode;
+      const mine = (t: number) => (mode === "body" ? t >= ra - 1e-4 && t <= rb + 1e-4 : Math.abs(t - (mode === "a" ? ra : rb)) < 1e-4);
+      const skip = new Set(SA && hit.row >= 0 ? SA.keys.filter((k) => mine(k.t) && G.some((c) => k.v[c] !== undefined)).map((k) => k.o) : []);
+      this.dsDrag = { row: hit.row, run: { a: ra, b: rb }, mode, from: tAt(p.x), da: ra, db: rb, copy: e.altKey && hit.row >= 0, skip };
       this.keyDrag = true; // no undo / seek of its own while it drags
     }, sig);
     window.addEventListener("mousemove", (e) => {
@@ -2937,6 +2941,7 @@ export class Theater {
         const to = this.magnetT(s.end + t - kd.from, cv.clientWidth, e, false, new Set(this.dsKeys.map((p) => p.o)));
         s.f = Math.max(0.001, (to - s.pivot) * side) / Math.abs(s.end - s.pivot);
         this.drawDope();
+        snapTip(at(e));
         return;
       }
       if (kd && A) {
@@ -2944,6 +2949,7 @@ export class Theater {
         const first = Math.min(...this.dsKeys.map((p) => A.keys.find((k) => k.o === p.o)?.t ?? 0), ...this.liveBlocks(A).map((p) => p.a)), t = tAt(at(e).x);
         kd.shift = ms(Math.max(-first, this.magnetT(first + t - kd.from, cv.clientWidth, e, false, new Set(this.dsKeys.map((p) => p.o))) - first));
         this.drawDope();
+        snapTip(at(e));
         return;
       }
       const d = this.dsDrag;
@@ -2951,20 +2957,26 @@ export class Theater {
       const dt = ms(tAt(at(e).x) - d.from), { a, b } = d.run;
       if (d.mode === "body") { const s = Math.max(-a, dt); d.da = ms(a + s); d.db = ms(b + s); }
       else if (d.mode === "a") d.da = ms(Math.max(0, Math.min(b - 0.01, a + dt)));
-      else d.db = ms(Math.max(a + 0.01, b + dt));
+      else d.db = ms(Math.min(this.net.demo.dur, Math.max(a + 0.01, b + dt)));
+      // Alt is spent on the copy, so a copy still snaps
+      const me = d.copy ? { altKey: false } : e, w = cv.clientWidth;
       if (A && d.row >= 0 && d.mode === "body") {
-        // a moved block keeps its length, snapped by its end nearer a key; its own keys move with it, so never to them
-        const own = (t: number) => t >= a - 1e-4 && t <= b + 1e-4, sa = this.keyT(A, d.da, own) - d.da, sb = this.keyT(A, d.db, own) - d.db;
-        const s = !sa ? sb : !sb ? sa : Math.abs(sa) <= Math.abs(sb) ? sa : sb;
-        if (d.da + s >= 0) { d.da = ms(d.da + s); d.db = ms(d.db + s); }
+        // a moved block keeps its length, snapped by its end nearer a target
+        const sa = this.magnetT(d.da, w, me, true, d.skip) - d.da, la = this.snapped, sb = this.magnetT(d.db, w, me, true, d.skip) - d.db, lb = this.snapped;
+        const useA = !!la && (!lb || Math.abs(sa) <= Math.abs(sb)), s = useA ? sa : lb ? sb : 0;
+        this.snapped = useA ? la : lb;
+        // unrounded, so the end sits on the target itself
+        if (s && d.da + s >= 0) { d.da += s; d.db += s; }
       } else if (A && d.row >= 0) {
-        const sa = this.keyT(A, d.da), sb = this.keyT(A, d.db);
-        if (d.mode === "a" && sa < b - 1e-4) d.da = sa;
-        if (d.mode === "b" && sb > a + 1e-4) d.db = sb;
+        const t = this.magnetT(d.mode === "a" ? d.da : d.db, w, me, true, d.skip);
+        if (d.mode === "a" && t <= b - 0.01) d.da = t;
+        if (d.mode === "b" && t >= a + 0.01) d.db = t;
       }
       this.drawDope();
+      snapTip(at(e));
     }, sig);
     window.addEventListener("mouseup", () => {
+      tip.style.display = "none";
       const box = this.dsBox, BA = this.selActor();
       if (box) {
         this.dsBox = null;
@@ -2996,6 +3008,7 @@ export class Theater {
       const d = this.dsDrag;
       if (!d) return;
       this.dsDrag = null;
+      this.snapped = null;
       this.keyDrag = false;
       this.dsSig = "";
       this.commitBlock(d);
@@ -3004,13 +3017,22 @@ export class Theater {
     cv.addEventListener("dblclick", (e) => {
       const p = at(e), hit = this.dopeHit(p.x, p.y, cv.clientWidth);
       if (hit.row >= KR && hit.ko === undefined) this.keyRow(hit.row - KR, ms(tAt(p.x)));
-      else if (hit.row >= 0 && hit.row < KR && !hit.run) this.addBlock(hit.row, ms(tAt(p.x)));
+      else if (hit.row >= 0 && hit.row < KR && !hit.run) this.addBlock(hit.row, ms(tAt(p.x)), e);
     }, sig);
     cv.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
     // zoom and pan as the timeline above it
     this.timeNav(cv);
     const tip = cv.parentElement!.querySelector<HTMLElement>(".dstip")!;
     const hideTip = () => { tip.style.display = "none"; if (this.dsHover) { this.dsHover = null; this.drawDope(); } };
+    // what a drag caught, above the cursor's row (a marker's name is the user's own text, kept as typed)
+    const snapTip = (p: { x: number; y: number }) => {
+      const s = this.snapped;
+      if (!s) { tip.style.display = "none"; return; }
+      const text = `snapped to ${this.markers.some((m) => m.name === s) ? s : s.toLowerCase()}`;
+      if (tip.dataset.v !== text) { tip.dataset.v = text; tip.textContent = text; }
+      tip.style.display = "block";
+      tip.style.transform = `translate(${Math.round(Math.max(0, Math.min(cv.clientWidth - tip.offsetWidth, p.x - tip.offsetWidth / 2)))}px, ${Math.floor(Math.max(0, p.y) / this.rowH) * this.rowH - tip.offsetHeight - 4}px)`;
+    };
     cv.addEventListener("mouseleave", hideTip, sig);
     cv.addEventListener("mousedown", hideTip, sig);
     cv.addEventListener("mousemove", (e) => {
@@ -3147,7 +3169,7 @@ export class Theater {
       // a right-click block only of the kind the weapon in hand has
       const rk = this.rightKind(A, t);
       this.menu(e, [`Add at ${fmt(t)}`, { label: "Pose key (position, rotation)", run: () => { this.seek(t); this.insertKey(); } }, ...KEYROWS.map((r, i) => ({ label: r.noun, run: () => this.keyRow(i, t) })), "-",
-        ...DOPE.flatMap((r, i) => (r.make && (!r.right || r.right === rk) ? [{ label: i === 0 ? "Shot" : r.noun.replace(/^an? /, "").replace(/^./, (c) => c.toUpperCase()), run: () => this.addBlock(i, t) }] : []))]);
+        ...DOPE.flatMap((r, i) => (r.make && (!r.right || r.right === rk) ? [{ label: i === 0 ? "Shot" : r.noun.replace(/^an? /, "").replace(/^./, (c) => c.toUpperCase()), run: () => this.addBlock(i, t, e) }] : []))]);
       return;
     }
     const run = hit.run, items: MenuItem[] = [], to = run.b >= this.net.demo.dur - 1e-6 ? Infinity : run.b;
@@ -3168,7 +3190,8 @@ export class Theater {
       const guns = (pick: (w: W) => void): MenuItem[] => [...held.map((w) => ({ label: w.label, on: w.itemId === cur, run: () => pick(w) })),
         { label: "Other weapon…", run: () => this.weaponPicker(e, cur, held, pick) }];
       // a swap splits the block with another gun (the same one would be no block): the player's next, to change on the new block
-      const at = this.keyT(A, t), next = held.find((w) => w.itemId !== cur) ?? this.weaponList.find((w) => w.itemId !== cur);
+      const at = this.magnetT(t, this.ds.clientWidth, e, false), next = held.find((w) => w.itemId !== cur) ?? this.weaponList.find((w) => w.itemId !== cur);
+      this.snapped = null;
       const split = next && at > run.a + 0.05 && at < Math.min(run.b, this.net.demo.dur) - 0.05;
       this.menu(e, ["Weapon", ...guns(gun(run.a)), "-",
         ...(split ? [{ label: `Add swap at ${fmt(at)}`, run: () => gun(at)(next) }] : []),
@@ -3347,21 +3370,14 @@ export class Theater {
     return this.net.scene.events.find((e) => e.r.k === "throw" && e.r.e.actorId === r.e.actorId && e.r.e.idx === r.e.idx && e.r.e.state !== "throw" && e.r.t > r.t)?.r;
   }
 
-  private addBlock(row: number, t: number): void {
+  private addBlock(row: number, t: number, e: { altKey: boolean }): void {
     const A = this.selActor(), R = DOPE[row];
     if (!A || !R?.make) return;
-    const a = this.keyT(A, t), b = this.keyT(A, Math.round((a + R.add) * 1000) / 1000), end = b > a ? b : a + R.add;
+    const w = this.ds.clientWidth, a = this.magnetT(t, w, e, false), b = this.magnetT(Math.round((a + R.add) * 1000) / 1000, w, e, false), end = b > a ? b : a + R.add;
+    this.snapped = null;
     this.sceneEdit("Add block", [A.id], () => {
       this.net.scene.fill(A.id, a, end, structuredClone(R.make!));
     });
-  }
-
-  /** a block edge lands on the player's nearest key within 60 ms: the keys there then carry the change and none is added to time it */
-  private keyT(A: SceneActor, t: number, skip?: (t: number) => boolean): number {
-    const K = A.keys, i = keyFrom(K, t);
-    let best = t, gap = 0.06;
-    for (const k of K.slice(Math.max(0, i - 2), i + 2)) if (Math.abs(k.t - t) < gap && !skip?.(k.t)) { gap = Math.abs(k.t - t); best = k.t; }
-    return best;
   }
 
   /** a weapon block's swap undone: the weapon before holds on over it */
