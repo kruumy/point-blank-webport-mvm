@@ -540,7 +540,7 @@ export class WeaponSystem {
   private obsPlanting = false;
 
   /** the observed player fired: kick + the arms' Attack clip + muzzle flash (the shot sound comes from the positional remote fire) */
-  observeFire(heavy = false, tint?: Tint): void {
+  observeFire(heavy = false, tint?: Tint, flashOnly = false): void {
     const vm = this.viewmodel, def = this.obsDef;
     // his crosshair: one deviation per round at the weapon's own rate (the arms' cycle below runs faster) [INFERIDO: his shots = his fire events + held fire]
     if (def && def.family !== "KNIFE" && def.family !== "GRENADE" && !(this.obs?.ext && def.params.ext?.type === "GrenadeLauncher") && this.time >= this.obsNextRound) {
@@ -557,14 +557,14 @@ export class WeaponSystem {
     if (ext && x === "GrenadeLauncher") { vm.fireKick(2.2); return; } // a shell: Attack_Grenade, no muzzle flash
     if (def.fireMode === "bolt" && this.aiming) this.obsBoltUntil = this.time + Math.max(def.fireDelay, def.params.loadBulletTime ?? 0);
     const both = ext && x === "CrossFire";
-    vm.fireKick(def.family === "SR" || def.family === "SG" ? 6 : def.family === "HG" ? 3.5 : 2.2, both ? "both" : false);
+    if (!flashOnly) vm.fireKick(def.family === "SR" || def.family === "SG" ? 6 : def.family === "HG" ? 3.5 : 2.2, both ? "both" : false);
     this.effects.setWeapon(def.id, def.family);
     for (const side of both ? ["R", "L"] as const : ["R"] as const) {
       if (both) vm.side = side; // crossed: a flash at each gun, as our own shot
       this.effects.muzzleFlash(vm.muzzleNode, vm.muzzleWorld(), undefined, tint);
     }
     if (both) vm.side = "R";
-    if (def.params.loadBulletTime !== undefined) vm.loadBullet();
+    if (!flashOnly && def.params.loadBulletTime !== undefined) vm.loadBullet();
   }
 
   /** put any weapon id in its slot (by weapons.json slot: 1..4 -> index 0..3) */

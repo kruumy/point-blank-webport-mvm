@@ -1193,9 +1193,10 @@ export class Theater {
   /** these weapons' arm clips loaded for every body's skeleton, so a seek's replay binds a swap to them in step
    *  (bindWeaponAnimNow); the view is replayed once they are in */
   private preloadArms(keys: readonly (string | number)[]): void {
-    const skels = new Set(["swat_male", ...[...this.host.game.remotes.values()].map((r) => r.charVisual.animSkel)]);
+    // both skeletons: a body's own reads swat_male until its character has loaded
     void weaponChoices().catch(() => null)
-      .then((w) => Promise.all(keys.flatMap((k) => [...skels].map((sk) => preloadWeaponAnim3pv(k, upperClassOf(w?.db.def(+k)?.family), sk)))))
+      .then((w) => Promise.all(keys.flatMap((k) => ["swat_male", "swat_female"].map((sk) =>
+        preloadWeaponAnim3pv(k, upperClassOf((w?.db.def(+k) ?? w?.db.find(String(k)))?.family), sk)))))
       .then(() => { if (!this.ac.signal.aborted && !this.playing && !this.rendering) this.seek(this.time); });
   }
 

@@ -2853,9 +2853,10 @@ export class Game implements BotHost {
       if (os.reloading !== undefined ? os.reloading && !this.specReloading : seqNew && !first) { this.specReloadEnd = this.time + secs - (first ? this.demoReloadAge(t.id) : 0); this.specReloadLen = secs; }
       if (os.reloading !== undefined) { if (!os.reloading) this.specReloadEnd = 0; this.specReloading = os.reloading; }
       if (!!os.ready !== this.specReady) { this.specReady = !!os.ready; ws.observeReady(this.specReady); } // grenade pin out / released
-      if (os.fireSeq !== this.specFireSeq) { if (this.specFireSeq >= 0) ws.observeFire(!!os.heavy, this.muzzleTintOfId(t.id)); this.specFireSeq = os.fireSeq; }
+      // a shot under his reload (a theater Shots block over it) flashes and leaves the arms reloading, as his body does
+      if (os.fireSeq !== this.specFireSeq) { if (this.specFireSeq >= 0) ws.observeFire(!!os.heavy, this.muzzleTintOfId(t.id), !!os.reloading); this.specFireSeq = os.fireSeq; }
       // held fire of an automatic weapon: the arms keep cycling at the weapon's rate (single-shot guns only fire on the shot events)
-      if (os.firing) { const m = ws.observedFireMode(); if (m === "auto" || m === "burst") ws.observeFire(false, this.muzzleTintOfId(t.id)); }
+      if (os.firing) { const m = ws.observedFireMode(); if (m === "auto" || m === "burst") ws.observeFire(false, this.muzzleTintOfId(t.id), !!os.reloading); }
       if (!!os.planting !== this.specPlanting) { this.specPlanting = !!os.planting; this.specPlantT = 0; }
       if (this.specPlanting) this.specPlantT += dt;
       ws.observePlant(this.specPlanting, this.specPlantT / BOMB.plantTime);

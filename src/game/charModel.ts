@@ -502,6 +502,18 @@ export class CharVisual {
   /** One shot: upper Attack (dual: the hand whose turn it is, or both) + the firing gun's own Fire clip. */
   fire(heavy = false): void {
     this.changeAt = this.boltAt = this.magAt = -1;
+    const hand = this.shotHand();
+    this.anim?.fire(heavy, hand);
+    if (this.dual === "melee") {
+      const k = heavy ? "attackB" : "attackA";
+      this.weaponAnim?.play(k);
+      this.weaponAnimL?.play(k);
+    }
+    if (hand !== "L") this.weaponAnim?.fire();
+    if (hand) this.weaponAnimL?.fire();
+  }
+  /** the hand of the coming shot (dual: whose turn it is, or both), which muzzles() then reads */
+  shotHand(): "L" | "both" | undefined {
     let hand: "L" | "both" | undefined;
     // the extension flag on an alternating dual = HK45 Dual crossed (CrossFire): both guns each pull (0x644ee0)
     if (this.dual === "both" || ((this.dual === "alt" || this.dual === "pair") && this.extOn)) hand = "both";
@@ -511,14 +523,7 @@ export class CharVisual {
     }
     this.side = hand === "L" ? "L" : "R";
     this.bothFired = hand === "both";
-    this.anim?.fire(heavy, hand);
-    if (this.dual === "melee") {
-      const k = heavy ? "attackB" : "attackA";
-      this.weaponAnim?.play(k);
-      this.weaponAnimL?.play(k);
-    }
-    if (hand !== "L") this.weaponAnim?.fire();
-    if (hand) this.weaponAnimL?.fire();
+    return hand;
   }
   reload(duration?: number): void {
     this.nextLeft = false; // WeaponDualHandGun reload 0x649c60: the right gun fires first again

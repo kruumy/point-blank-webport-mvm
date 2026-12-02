@@ -244,6 +244,7 @@ export class RemoteActor implements Actor {
       if (snap) this.vel.set(s.vel[0], s.vel[1], s.vel[2]);
       else this.vel.lerp(this._v.set(s.vel[0], s.vel[1], s.vel[2]), 0.4);
     }
+    const wasFiring = this.firing;
     this.firing = !!s.firing;
     this.sinceState = 0;
 
@@ -263,9 +264,12 @@ export class RemoteActor implements Actor {
       else if (torso === "reload") this.playReload();
       // a demo's draw plays on the weapon swap alone (the dope sheet's Weapon row); a recorded "change" a tick after it would restart it
       else if (torso === "change" && !weaponChanged && !this.demo) this.visual.change();
-      else if (torso === "fire") this.playFire(!!s.heavy);
+      // a shot already firing under a reload that ends is the same shot (a live sender's "firing" is its "fire")
+      else if (torso === "fire") { if (!wasFiring) this.playFire(!!s.heavy); }
       else if (torso === "ready") this.visual.throwReady();
     }
+    // [RECRIADO] a theater Shots block over a reload or draw leaves that torsoAction (shotTorso): its shot is the firing edge alone
+    if (this.firing && !wasFiring && this.underClip()) this.playFire(!!s.heavy);
     // RMB extension: the ExtensionActivate / Deactivate clip of the weapon model plays on the edge (not on a weapon change)
     const ext = !!s.ext;
     if (ext !== this.extOn) {
@@ -289,6 +293,7 @@ export class RemoteActor implements Actor {
   resetAnim(clock: number): void {
     this.alive = true;
     this.torsoAction = "idle";
+    this.firing = false;
     this.fireAnimCd = 0;
     this.lastFireAt = -999;
     this.visual.resetAnim(clock);
@@ -379,10 +384,17 @@ export class RemoteActor implements Actor {
     this.fireSeq++;
     this.lastHeavy = heavy;
     this.fireAnimCd = this.fireGap || 0.1;
-    this.visual.fire(heavy);
-    // [INFERIDO] Fire is 1 frame, LoadBullet follows at once (as observeFire); no ammo count, so the last round chambers too
-    if (this.boltTime !== undefined && !heavy) this.visual.loadBullet(this.boltTime);
+    // [RECRIADO] a shot under a reload or draw keeps that clip: flash, sound and tracer only
+    if (this.underClip()) this.visual.shotHand();
+    else {
+      this.visual.fire(heavy);
+      // [INFERIDO] Fire is 1 frame, LoadBullet follows at once (as observeFire); no ammo count, so the last round chambers too
+      if (this.boltTime !== undefined && !heavy) this.visual.loadBullet(this.boltTime);
+    }
     this.onFire?.(heavy);
+  }
+  private underClip(): boolean {
+    return this.torsoAction === "reload" || this.torsoAction === "change";
   }
   /** seconds = the weapon's weapon.pef ReloadTime: the whole Up_Reload clip is stretched over it */
   playReload(seconds = this.reloadTime): void {
