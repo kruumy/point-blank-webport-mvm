@@ -221,7 +221,7 @@ export class RemoteActor implements Actor {
       // [RECRIADO] a late bind starts the draw as far in as the swap is old; a new chara model's animator has another clock
       const first = !this.weaponKey, anim = this.visual.anim, at = anim?.time ?? 0, tok = this.changeTok;
       // a demo's replay runs in one go: a bind that would land after it resets the upper body, losing the reload or shot it played
-      if (this.demo && bindWeaponAnimNow(anim, key, undefined, this.visual.animSkel)) { if (!first && !snap) this.visual.change(); }
+      if (this.demo && bindWeaponAnimNow(anim, key, undefined, this.visual.animSkel)) { if (!first && !snap && !this.demo.seeking()) this.visual.change(); }
       else void bindWeaponAnim(anim, key, undefined, this.visual.animSkel).then((ai) => {
         if (!first && ai && tok === this.changeTok) this.visual.change(this.visual.anim === anim ? (anim?.time ?? 0) - at : 0);
       });
@@ -300,8 +300,8 @@ export class RemoteActor implements Actor {
     this.visual.resetAnim(clock);
   }
 
-  /** [RECRIADO] theater: the demo clock and the actor's states since it joined (game.ts sets it on every remote) */
-  demo?: { time(): number; track(id: string, t: number): { t: number[]; s: PlayerState[] } | undefined };
+  /** [RECRIADO] theater: the demo clock, whether a seek is handing out states, and the actor's states since it joined (game.ts sets it on every remote) */
+  demo?: { time(): number; seeking(): boolean; track(id: string, t: number): { t: number[]; s: PlayerState[] } | undefined };
   /** [RECRIADO] theater: the legs where the recorded states put them now, so a seek and a model mount agree */
   restride(): void {
     const anim = this.visual.anim, t = this.demo?.time(), track = t === undefined ? undefined : this.demo!.track(this.id, t);

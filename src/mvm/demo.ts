@@ -8,7 +8,8 @@ import type { LookKey } from "./looks";
  * PlayerState of every actor and the reliable events, stamped with the match clock. One gzip'd JSON line per record
  * (first line = header), written while the match runs so the browser only holds the compressed bytes. */
 export type DemoEvent =
-  | { k: "state"; s: PlayerState }
+  /** ips: the blends a theater edit gave the tick, by channel */
+  | { k: "state"; s: PlayerState; ips?: Partial<Record<Chan, Interp>> }
   | { k: "kill"; e: KillEvent }
   | { k: "hit"; e: HitEvent }
   | { k: "throw"; e: ThrowEvent }
@@ -32,7 +33,7 @@ export interface DemoHeader {
   hats?: Record<string, { head: number; beret: number }>;
   /** [RECRIADO] theater edits: display name by actor id, over the recorded one (kill feed, HUD, name tags) */
   names?: Record<string, string>;
-  /** [RECRIADO] scene: actors added in the theater (their keys are "key" records) */
+  /** [RECRIADO] scene: actors added or edited in the theater (their keys are "key" records) */
   actors?: ActorDef[];
   /** [RECRIADO] scene: its set length (s); the demo runs to the later of it and its last record */
   len?: number;

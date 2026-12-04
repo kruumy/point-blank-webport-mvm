@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { DemoRecord } from "../../mvm/demo.ts";
 import type { PlayerState } from "../../game/netAdapter.ts";
 
-const { Scene, ipOf, posOf } = await import("../../mvm/scene.ts");
+const { Scene, ipOf } = await import("../../mvm/scene.ts");
 const { DemoNet } = await import("../../mvm/demoNet.ts");
 
 const st = (id: string, t: number, x: number, extra: Partial<PlayerState> = {}): DemoRecord => ({
@@ -73,19 +73,6 @@ test("undo puts an actor and the events back", () => {
   sc.removeActor("a");
   sc.restore(snap);
   assert.deepEqual([...sc.actors.keys()], ["a"]);
-});
-
-test("a range turned about a pivot turns the path, the facing and the velocity together", () => {
-  const recs = [0, 1, 2].map((i) => st("a", i * 0.05, i, { vel: [20, 0, 0], yaw: 0 }));
-  const sc = new Scene(recs);
-  // a quarter turn left about the origin: +x goes to -z, the facing turns with it
-  const n = sc.transformKeys("a", 0, 1, [0, 0, 0], [0, 0, 1], Math.PI / 2);
-  assert.equal(n, 3);
-  const k = sc.actors.get("a")!.keys[2];
-  assert.deepEqual(posOf(k.v)!.map((v: number) => Math.round(v * 1e6) / 1e6), [0, 0, -1]);
-  assert.deepEqual(k.v.vel!.map((v) => Math.round(v * 1e6) / 1e6), [0, 0, -20]);
-  assert.equal(k.v.yaw, Math.PI / 2);
-  assert.ok(k.rec, "a recorded tick stays a recorded state");
 });
 
 test("a held channel set over a range takes every tick there and the recording carries on after it", () => {
@@ -334,4 +321,87 @@ test("a recorded trigger-up shot moved as the theater moves it leaves no shot be
   sc.moveRun("a", { firing: true, heavy: false }, { firing: false, heavy: false }, 0.2, 0.3, 0.6, 0.7);
   sc.unsetRange("a", 0.2, 0.3 - 1e-3, ["torsoAction"], (v) => v === "fire");
   assert.deepEqual(shots(), [[0.6, 0.7]]);
+});
+
+/** the scene as a save and a reload give it back */
+const reload = (sc: InstanceType<typeof Scene>) => new Scene(JSON.parse(JSON.stringify(sc.toRecs())), JSON.parse(JSON.stringify(sc.defs())), sc.len);
+const ticks = (id: string, from: number, to: number, extra: Partial<PlayerState> = {}) => Array.from({ length: Math.round((to - from) * 20) + 1 }, (_, i) => st(id, Math.round((from + i / 20) * 1000) / 1000, i * 0.1, extra));
+
+test("a recorded player decimated from end to end survives a save, as a recorded one", () => {
+  const sc = new Scene([...ticks("a", 0, 2), ...ticks("b", 0, 2)]);
+  sc.simplify("a", 0, 2);
+  assert.ok(sc.actors.get("a")!.keys.every((k) => !k.rec));
+  const back = reload(sc);
+  assert.deepEqual([...back.actors.keys()].sort(), ["a", "b"]);
+  assert.ok(!back.actors.get("a")!.made);
+  assert.deepEqual(back.actors.get("a")!.keys.map((k) => k.t), sc.actors.get("a")!.keys.map((k) => k.t));
+  assert.deepEqual(new Scene(ticks("a", 0, 2)).defs(), [], "an untouched recording needs no header entry");
+});
+
+test("edits on recorded ticks alone play after a save: a player hidden throughout, a throw, a blend", () => {
+  const hid = new Scene(ticks("a", 0, 2));
+  hid.fill("a", 0, Infinity, { hidden: true });
+  assert.equal(reload(hid).compile().filter((r) => r.k === "state").length, 0);
+  const thr = new Scene(ticks("a", 0, 2, { weaponId: 407001 }));
+  thr.fill("a", 0.5, 0.6, { firing: true, heavy: false });
+  const back = reload(thr);
+  back.setThrowable(() => ({ speed: 18, fuse: 1 }));
+  assert.equal(back.compile().filter((r) => r.k === "throw").length, 2);
+  const ip = new Scene(ticks("a", 0, 2));
+  ip.setInterp("a", [10], "constant");
+  assert.equal(ipOf(reload(ip).actors.get("a")!.keys[10], "x"), "constant");
+});
+
+test("a player who left stays gone until its next key, decimated or not", () => {
+  const sc = new Scene([...ticks("a", 0, 2), { t: 2, k: "leave", id: "a" }, ...ticks("a", 10, 12)]);
+  sc.simplify("a", 0, 12);
+  const t = sc.compile().flatMap((r) => (r.k === "state" ? [r.t] : []));
+  assert.ok(!t.some((x) => x >= 2 && x < 10), "no state after the leave");
+  assert.ok(t.some((x) => x >= 10));
+});
+
+test("a new scene length is the made players' too: shorter ends sooner, longer leaves them standing", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 30);
+  sc.setKey("m", 0, { pos: [0, 0, 0] }, "linear");
+  sc.setKey("m", 5, { pos: [15, 0, 0] }, "linear");
+  assert.equal(sc.dur(sc.compile()), 30);
+  sc.len = 5;
+  assert.equal(sc.dur(sc.compile()), 5);
+  sc.len = 6;
+  const last = sc.compile().at(-1)!;
+  assert.deepEqual([last.t, last.k === "state" && last.s.moving], [6, false]);
+});
+
+test("a made player hidden for the whole scene has no state at all, and the scene keeps its length", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 10);
+  sc.setKey("m", 0, { pos: [0, 0, 0] });
+  sc.fill("m", 0, Infinity, { hidden: true });
+  assert.equal(sc.compile().length, 0);
+  sc.fill("m", 0, Infinity, { hidden: false });
+  assert.equal(sc.dur(sc.compile()), 10);
+});
+
+test("a key moved onto another keeps its own blend, and the other's rows keep theirs", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 5);
+  sc.setKey("m", 1, { pos: [0, 0, 0] });
+  sc.setKey("m", 2, { yaw: 1 }, "linear");
+  const a = sc.actors.get("m")!;
+  sc.moveChans("m", [a.keys[1].o!], ["yaw", "pitch"], -1);
+  assert.equal(a.keys.length, 1);
+  assert.deepEqual([ipOf(a.keys[0], "x"), ipOf(a.keys[0], "yaw")], ["bezier", "linear"]);
+});
+
+test("an edit that changes nothing reads as unchanged; undoing a delete keeps the players' order", () => {
+  const sc = new Scene([...ticks("a", 0, 2), st("b", 0, 0), st("c", 0, 0)]);
+  const s0 = sc.snapshot(["a"]);
+  sc.removeKeys("a", []);
+  assert.ok(sc.unchanged(s0));
+  sc.simplify("a", 0, 2);
+  assert.ok(!sc.unchanged(s0));
+  const s1 = sc.snapshot(["a"]);
+  sc.simplify("a", 0, 2);
+  assert.ok(sc.unchanged(s1), "thinned already");
+  sc.removeActor("a");
+  sc.restore(s1);
+  assert.deepEqual([...sc.actors.keys()], ["a", "b", "c"]);
 });

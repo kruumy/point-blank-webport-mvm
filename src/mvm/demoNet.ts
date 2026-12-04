@@ -282,6 +282,8 @@ export class DemoNet implements NetAdapter {
   }
   private readonly segments = new Map<string, ({ t: number[]; s: PlayerState[] } | undefined)[]>();
 
+  /** seek() is handing out its states: a weapon that differs is no swap to draw */
+  seeking = false;
   /** jumps to `t` without the events in between: plays each actor's last state (the caller snaps the bodies to it) */
   seek(t: number): PlayerState[] {
     const recs = this.recs, i = firstAfter(this.recT, t), noted = new Set<string>();
@@ -299,7 +301,8 @@ export class DemoNet implements NetAdapter {
       const j = lastBefore(at);
       if (j >= 0 && lastBefore(this.leaveAt.get(id)) < j) states.push(this.withChara((recs[j] as { s: PlayerState }).s));
     }
-    for (const s of states) for (const f of this.state) f(s);
+    this.seeking = true;
+    try { for (const s of states) for (const f of this.state) f(s); } finally { this.seeking = false; }
     return states;
   }
 
@@ -314,9 +317,9 @@ export class DemoNet implements NetAdapter {
     return (this.rosterList ??= [...this.scene.actors.values()].map((a) => ({ id: a.id, name: a.name, team: a.team })));
   }
 
-  /** [RECRIADO] the scene as the file will hold it: its records, made actors and format (the caller puts them into the demo once the save went through) */
+  /** [RECRIADO] the scene as the file will hold it: its records, made and edited actors and format (the caller puts them into the demo once the save went through) */
   snapshot(): Pick<Demo, "recs" | "actors" | "v"> {
-    const made = this.scene.madeDefs();
+    const made = this.scene.defs();
     return { recs: this.scene.toRecs(), actors: made.length ? made : undefined, v: this.scene.authored() ? 2 : this.demo.v };
   }
   private rosterList: { id: string; name: string; team: number }[] | null = null;

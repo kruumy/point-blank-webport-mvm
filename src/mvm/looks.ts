@@ -162,7 +162,12 @@ const lookUrl = (name: string) => `${DEMO_API}/looks/${encodeURIComponent(name)}
 export async function readLook(name: string, base: Look): Promise<Look> {
   const r = await fetch(lookUrl(name));
   if (!r.ok) throw new Error(`look load ${r.status}`);
-  const j = (await r.json()) as Record<string, unknown>, out: Record<string, unknown> = { ...base };
+  return cleanLook(await r.json(), base);
+}
+
+/** a look from a file: its valid values, `base`'s for the rest */
+export function cleanLook(look: unknown, base: Look): Look {
+  const j = look as Record<string, unknown> | null, out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(base)) {
     const x = j?.[k];
     const ok = typeof x === "number" ? Number.isFinite(x) : typeof x === "string" && (k === "sky" ? /^[\w-]*$/.test(x) : HEX.test(x));
