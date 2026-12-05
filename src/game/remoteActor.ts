@@ -117,8 +117,7 @@ export class RemoteActor implements Actor {
   private lastFireAt = -999;
   /** seconds since the last apply() */
   private sinceState = 0;
-  /** ADS: a theater state's `scoped`, else the last torsoAction "zoom" seen for a weapon.pef _ZoomType 2|3 (net/battle.ts
-   *  torsoAction + zoomType); kept across "fire"/"reload"/"change" (transient torsoActions carry no zoom info of their own) */
+  /** ADS: a theater state's `scoped`, else the last "zoom"; kept through fire / reload / change, which say nothing of the zoom */
   aiming = false;
   private fireAnimCd = 0;
   lastFire = -999;

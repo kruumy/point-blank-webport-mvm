@@ -1,16 +1,13 @@
 import type { HitEvent, PlayerState, Vec3 } from "../game/netAdapter";
 import type { Team } from "../game/types";
-import type { DemoRecord } from "./demo";
+import { r3, type DemoRecord } from "./demo.ts";
 import { zoomOf } from "../game/replicatedZoom.ts";
 
-/** [RECRIADO] A demo as a scene to animate, after Blender: every actor is a set of keyframes on the channels of its
- * PlayerState, and playback is those channels sampled into the state stream a match would have sent (DemoNet plays it).
- * A recorded match is a scene whose keys are its recorded states, one full key per tick; a blank scene starts with none. */
+/** [RECRIADO] A demo as a scene to animate, after Blender: every actor is keyframes, sampled into the states a match would have sent */
 
 /** ease: the curve flat at the key, so it slows out of it and into it, whatever the keys around do */
 export type Interp = "constant" | "linear" | "bezier" | "ease";
-/** what a key can set: everything a state carries but who the actor is (ActorDef) and the clocks; its place as three channels
- *  (x, y, z), each keyed on its own as yaw and pitch are (After Effects' separate dimensions); a state carries them as pos */
+/** a state's fields but who the actor is and the clocks; its pos as x, y and z, each keyed alone (After Effects' separate dimensions) */
 export type Chan = Exclude<keyof PlayerState, "id" | "name" | "team" | "bot" | "t" | "deathPick" | "pos"> | "x" | "y" | "z";
 export type KeyVals = { [C in Chan]?: C extends keyof PlayerState ? PlayerState[C] : number };
 /** a key's values as an edit may give them: a whole place as pos, split into x, y and z when set */
@@ -188,13 +185,12 @@ export class Scene {
     return all.map((x) => x.r);
   }
 
-  /** [RECRIADO] a Fire block that starts with a throwable in hand throws it (the left click): from the eyes where it aims, going off
-   *  after its fuse where it lies. One the recording threw there already (a real flight) is left to that throw */
+  /** [RECRIADO] a Fire block that starts with a throwable in hand throws it, unless the recording threw one there */
   private throwsOf(a: SceneActor, end: number): DemoRecord[] {
     const can = this.throwable;
     if (!can) return [];
     const own = this.events.flatMap((e) => (e.r.k === "throw" && e.r.e.actorId === a.id && e.r.e.state === "throw" ? [e.r.t] : []));
-    const out: DemoRecord[] = [], ms = (x: number) => Math.round(x * 1000) / 1000;
+    const out: DemoRecord[] = [];
     // above every recorded index (slot * 16 + seq % 16, 16 slots): game.ts keys a grenade in flight by actor and index
     let idx = 0;
     for (const r of this.runsOf(a, ["firing", "torsoAction"], (get) => get("firing") === true || get("torsoAction") === "fire", end)) {
@@ -204,7 +200,7 @@ export class Scene {
       const cp = Math.cos(s.pitch), dir: Vec3 = [-Math.sin(s.yaw) * cp, Math.sin(s.pitch), -Math.cos(s.yaw) * cp];
       const pos: Vec3 = [s.pos[0] + dir[0] * 0.5, s.pos[1] + 1.5 + dir[1] * 0.5, s.pos[2] + dir[2] * 0.5], i = 256 + (idx++ % 16);
       out.push({ t: r.a, k: "throw", e: { actorId: a.id, idx: i, state: "throw", weaponId: wid, pos, vel: dir.map((v) => v * g.speed) as Vec3 } },
-        { t: ms(r.a + g.fuse), k: "throw", e: { actorId: a.id, idx: i, state: "explode", weaponId: wid, pos, vel: [0, 0, 0], inPlace: true } });
+        { t: r3(r.a + g.fuse), k: "throw", e: { actorId: a.id, idx: i, state: "explode", weaponId: wid, pos, vel: [0, 0, 0], inPlace: true } });
     }
     return out;
   }
@@ -221,7 +217,7 @@ export class Scene {
       if (K[i].rec && K[i + 1]?.rec && !K[i].ip && !K[i].ips && !K[i + 1].ip && !K[i + 1].ips) continue;
       for (let n = Math.floor(K[i].t / SAMPLE) + 1; n * SAMPLE < next - EPS; n++) times.push(n * SAMPLE);
     }
-    if (a.made && end > K[K.length - 1].t + EPS) times.push(end);
+    if (a.made && end > K[K.length - 1].t + EPS && !left.some((t) => t >= K[K.length - 1].t - EPS)) times.push(end);
     const out: DemoRecord[] = [];
     let last = -1;
     let shown = false;
@@ -298,8 +294,7 @@ export class Scene {
     if (!kb || t - ka.t < EPS || !BLEND.includes(c)) return ka.v[c];
     const ip = ipOf(ka, c);
     if (ip === "constant") return ka.v[c];
-    // a recorded death or gap jumps, as the recording did
-    if (ka.rec && kb.rec && (ka.v.alive !== kb.v.alive || kb.t - ka.t > GAP)) return ka.v[c];
+    if (jumps(ka, kb)) return ka.v[c];
     // an eased key stops the curve on both sides (After Effects' Easy Ease): out of it and into it
     const h = kb.t - ka.t, s = (t - ka.t) / h, inEase = ipOf(kb, c) === "ease";
     const flat = (k: Key | undefined, ref?: number[]): number[] | undefined => {
@@ -313,8 +308,7 @@ export class Scene {
     let out: number[];
     if (ip === "linear" && !inEase) out = fa.map((v, j) => v + (fb[j] - v) * s);
     else {
-      // Hermite: an eased end flat, a linear one along the chord, a bezier one from the neighbours over their real gaps (as
-      // Campath, even speed through uneven keys)
+      // Hermite: an eased end flat, a linear one along the chord, a bezier one over the real gaps (as Campath: even speed)
       const kp = K[L[i - 1]], kn = K[L[i + 2]], fp = flat(kp, fa) ?? fa, fn = flat(kn, fb) ?? fb, chord = fa.map((v, j) => (fb[j] - v) / h);
       const m0 = ip === "ease" ? fa.map(() => 0) : ip === "linear" ? chord : fa.map((_, j) => (fb[j] - fp[j]) / ((kb.t - (kp?.t ?? ka.t)) || 1));
       const m1 = inEase ? fa.map(() => 0) : ip === "bezier" ? fa.map((_, j) => (fn[j] - fa[j]) / (((kn?.t ?? kb.t) - ka.t) || 1)) : chord;
@@ -362,11 +356,7 @@ export class Scene {
   unsetKey(id: string, t: number, chans: readonly Chan[]): void {
     const a = this.actors.get(id), i = a ? this.keyAt(a, t) : -1;
     if (!a || i < 0) return;
-    const v = { ...a.keys[i].v };
-    for (const c of chans) delete v[c];
-    if (!Object.keys(v).length) a.keys.splice(i, 1);
-    // a recorded tick made the user's: its legs follow the path, and it blends linearly as it did
-    else a.keys[i] = a.keys[i].rec ? { ...strip(a.keys[i]), v: Object.fromEntries(Object.entries(strip(a.keys[i]).v).filter(([c]) => !chans.includes(c as Chan))) } : { ...a.keys[i], v };
+    a.keys.splice(i, 1, ...without(a.keys[i].rec ? strip(a.keys[i]) : a.keys[i], chans));
     this.touch(id);
   }
 
@@ -376,8 +366,7 @@ export class Scene {
     return [a.keys[i - 1], a.keys[i]].some((k) => k?.rec && Math.abs(k.t - t) <= GAP);
   }
 
-  /** held channels changed at t on a recorded actor: from t on, until the recording itself changes each of them (or a key
-   *  of the user's sets it), the recorded ticks take the new value. A weapon swapped here stays until the player swapped it */
+  /** from t until the recording itself changes each: one key alone would last a tick */
   setHold(id: string, t: number, given: KeyIn): void {
     const a = this.actors.get(id), vals = splitPos(given);
     if (!a) return;
@@ -398,9 +387,7 @@ export class Scene {
     this.setKey(id, t, vals);
   }
 
-  /** the keys `os` (order numbers) that hold a channel of d changed by it, as After Effects changes the picked keys together:
-   *  by as much (a drag), or `abs` set to it (a typed value); `floor` sets each moved place down; pitch and health kept in
-   *  range; recorded ticks become the user's */
+  /** the keys `os` (order numbers) changed together, as After Effects does: by d, or `abs` to it; `floor` sets moved places down */
   offsetKeys(id: string, os: readonly number[], d: KeyDelta, opt: { abs?: boolean; floor?: (p: Vec3) => number } = {}): number {
     const a = this.actors.get(id);
     if (!a) return 0;
@@ -426,8 +413,7 @@ export class Scene {
     return n;
   }
 
-  /** [RECRIADO] Blender's proportional editing on time: the keys within `radius` s of t moved by d (turned by `turn`, aimed by
-   *  `pitch`) in full at t, fading out smoothly to nothing at the radius; a recorded run bends instead of jumping for a tick */
+  /** [RECRIADO] Blender's proportional editing on time: a recorded run bends around t instead of jumping for a tick */
   proportional(id: string, t: number, radius: number, d: Vec3, turn: number, pitch = 0): number {
     const a = this.actors.get(id);
     if (!a) return 0;
@@ -454,20 +440,16 @@ export class Scene {
     this.touch(id);
   }
 
-  /** [RECRIADO] the dope sheet's key rows: `chans` of the keys `os` (order numbers) moved by dt (or to `dt(t)`, a stretch),
-   *  the keys' other channels staying; a key left empty goes, one landing on another merges into it. The keys they landed in, by order number */
+  /** [RECRIADO] the keys `os` (order numbers) moved by dt (or to `dt(t)`) on `chans` alone; returns the keys they landed in */
   moveChans(id: string, os: readonly number[], chans: readonly Chan[], dt: number | ((t: number) => number)): number[] {
     const a = this.actors.get(id);
     if (!a) return [];
     const pick = new Set(os), mine = (k: Key) => k.o !== undefined && pick.has(k.o);
     const to = typeof dt === "number" ? (t: number) => t + dt : dt;
-    const moved = a.keys.filter(mine).map((k) => ({ t: Math.max(0, Math.round(to(k.t) * 1000) / 1000), ips: ipsOf(k, chans), v: Object.fromEntries(chans.flatMap((c) => (k.v[c] !== undefined ? [[c, k.v[c]]] : []))) as KeyVals }));
+    const moved = a.keys.filter(mine).map((k) => ({ t: Math.max(0, r3(to(k.t))), ips: ipsOf(k, chans), v: Object.fromEntries(chans.flatMap((c) => (k.v[c] !== undefined ? [[c, k.v[c]]] : []))) as KeyVals }));
     a.keys = a.keys.flatMap((k) => {
       if (!mine(k)) return [k];
-      // what a tick keeps is the user's now (its legs follow the path)
-      const base = k.rec ? strip(k) : k, v = { ...base.v } as Record<string, unknown>;
-      for (const c of chans) delete v[c];
-      return Object.keys(v).length ? [{ ...base, v: v as KeyVals }] : [];
+      return without(k.rec ? strip(k) : k, chans);
     });
     this.touch(id);
     for (const m of moved) this.setKey(id, m.t, m.v, undefined, m.ips);
@@ -488,9 +470,7 @@ export class Scene {
     this.touch(id);
   }
 
-  /** [RECRIADO] Blender's Decimate on the keys in [from, to], each key row on its own: the fewest position keys that keep the path
-   * within posTol m, the fewest rotation keys that keep the aim within angTol rad, and a held channel (health, the legs, the
-   * dope sheet's) only where it changes; a death or a jump in time stays a jump: the key before it holds. Returns how many keys went */
+  /** [RECRIADO] Blender's Decimate, each key row on its own (within posTol m, angTol rad); returns how many keys went */
   simplify(id: string, from: number, to: number, posTol = 0.1, angTol = Math.PI / 180): number {
     const a = this.actors.get(id);
     if (!a) return 0;
@@ -552,8 +532,7 @@ export class Scene {
     return before - (a.keys.length - (K.length - before));
   }
 
-  /** held channels set over [from, to]: on every key there, a key at `from`, and one just after `to` putting back what
-   *  followed (unless the next key sets them itself, as a recorded tick does). Returns how many keys took it */
+  /** held channels set over [from, to], what followed put back after it; returns how many keys took it */
   setRange(id: string, from: number, to: number, given: KeyIn): number {
     const a = this.actors.get(id), vals = splitPos(given);
     if (!a) return 0;
@@ -568,30 +547,25 @@ export class Scene {
     if (Object.keys(lead).length) this.setKey(id, first.t, lead);
     this.setKey(id, from, vals);
     const next = a.keys.find((k) => k.t > to + EPS);
-    if (Object.keys(back).length && (next ? !chans.every((c) => next.v[c] !== undefined) : a.made)) this.setKey(id, Math.round(after * 1000) / 1000, back);
+    if (Object.keys(back).length && (next ? !chans.every((c) => next.v[c] !== undefined) : a.made)) this.setKey(id, r3(after), back);
     return Math.max(n, 1);
   }
 
-  /** channels taken out of every key in [from, to] (only values passing `ok`) (back to worked out from the motion, for the legs' channels);
-   *  a recorded tick that loses one becomes a key of the user's */
+  /** a recorded tick that loses a channel becomes a key of the user's: it is no full state any more */
   unsetRange(id: string, from: number, to: number, chans: readonly Chan[], ok: (v: unknown) => boolean = () => true): void {
     const a = this.actors.get(id);
     if (!a) return;
     a.keys = a.keys.flatMap((k) => {
       const cs = chans.filter((c) => k.v[c] !== undefined && ok(k.v[c]));
       if (k.t < from - EPS || k.t > to + EPS || !cs.length) return [k];
-      const v = { ...k.v };
-      for (const c of cs) delete v[c];
-      if (!Object.keys(v).length) return [];
-      const { rec: _r, ...rest } = k;
-      return [{ ...rest, v, ...(k.rec ? { ip: "linear" as const } : {}) }];
+      const { rec, ...rest } = k;
+      return without(rec ? { ...rest, ip: "linear" } : k, cs);
     });
     this.touch(id);
   }
 
   // ---- retiming (Blender's dope sheet and NLA strips) ----
-  /** [RECRIADO] the stretches over which channel c keeps one value, from the key that sets it to the next that changes it
-   *  (the last runs to `end`): the blocks an action row shows */
+  /** [RECRIADO] the stretches over which channel c keeps one value: the blocks an action row shows */
   runs(a: SceneActor, c: Chan, end: number): { a: number; b: number; v: unknown }[] {
     const K = a.keys, out: { a: number; b: number; v: unknown; s: string }[] = [];
     for (const i of this.index(a).get(c) ?? []) {
@@ -616,8 +590,7 @@ export class Scene {
     return out.map(({ a, b, v }) => ({ a, b, v }));
   }
 
-  /** [RECRIADO] when the recording has the player scoped, as replicatedZoom reads torsoAction: from a "zoom" of a scoped weapon
-   *  until "idle", a reload or a swap; shots in between keep it. Read once on load into `scoped`, which playback then follows */
+  /** [RECRIADO] when the recording has the player scoped, read as replicatedZoom does, once on load */
   scopeRuns(a: SceneActor, end: number): { a: number; b: number; v: unknown }[] {
     let aim = false, gun: unknown;
     return this.runsOf(a, ["torsoAction", "firing", "zoomType", "weaponId", "weapon"], (get) => {
@@ -629,9 +602,7 @@ export class Scene {
     }, end);
   }
 
-  /** [RECRIADO] the dope sheet's edit: vals' channels (all held ones) hold vals over [from, to), and from `to` on what they held before;
-   *  keys of the user's there lose those channels (one left empty goes), recorded ticks take vals, and a key is added only at
-   *  from or to where the value would be wrong without it. to = Infinity: to the end */
+  /** [RECRIADO] vals held over [from, to), what they were before put back at `to` (Infinity: to the end) */
   fill(id: string, from: number, to: number, vals: KeyVals): void {
     const a = this.actors.get(id);
     if (!a || to <= from) return;
@@ -644,10 +615,7 @@ export class Scene {
     for (const c of chans) { const L = this.index(a).get(c); if (first && first.t < from - EPS && D[c] !== undefined && (!L?.length || a.keys[L[0]].t > from - EPS)) (lead as Record<string, unknown>)[c] = D[c]; }
     a.keys = a.keys.flatMap((k) => {
       if (k.t < from - EPS || k.t >= to - EPS || !chans.some((c) => k.v[c] !== undefined)) return [k];
-      if (k.rec) return [{ ...k, v: { ...k.v, ...structuredClone(vals) } }];
-      const v = { ...k.v } as Record<string, unknown>;
-      for (const c of chans) delete v[c];
-      return Object.keys(v).length ? [{ ...k, v: v as KeyVals }] : [];
+      return k.rec ? [{ ...k, v: { ...k.v, ...structuredClone(vals) } }] : without(k, chans);
     });
     this.touch(id);
     if (Object.keys(lead).length) this.setKey(id, first.t, lead);
@@ -655,8 +623,7 @@ export class Scene {
     if (tail && !same(pick(to), tail)) this.setKey(id, to, tail);
   }
 
-  /** [RECRIADO] a block moved or resized: [from, to) goes back to `rest` and [nFrom, nTo) takes vals; the keys that bounded it
-   *  and now repeat the value before them go, so a move leaves no keys behind */
+  /** [RECRIADO] a block moved or resized: its old stretch goes back to `rest`, and a move leaves no keys behind */
   moveRun(id: string, vals: KeyVals, rest: KeyVals, from: number, to: number, nFrom: number, nTo: number): void {
     const a = this.actors.get(id);
     if (!a) return;
@@ -665,13 +632,10 @@ export class Scene {
     const chans = Object.keys(vals) as Chan[];
     a.keys = a.keys.flatMap((k, i) => {
       if (k.rec || ![from, to].some((t) => Math.abs(k.t - t) < EPS)) return [k];
-      const v = { ...k.v } as Record<string, unknown>;
-      for (const c of chans) {
-        if (v[c] === undefined) continue;
+      return without(k, chans.filter((c) => {
         const prev = a.keys.slice(0, i).reverse().find((q) => q.v[c] !== undefined); // the first key of a channel holds it backwards: kept
-        if (prev && JSON.stringify(prev.v[c]) === JSON.stringify(v[c])) delete v[c];
-      }
-      return Object.keys(v).length ? [{ ...k, v: v as KeyVals }] : [];
+        return prev && JSON.stringify(prev.v[c]) === JSON.stringify(k.v[c]);
+      }));
     });
     this.touch(id);
   }
@@ -727,7 +691,7 @@ export class Scene {
   // ---- undo ----
   /** what an edit of these actors (and the events, the length) can change; restore() puts it back and returns what it replaced */
   snapshot(ids: readonly string[]): SceneSnap {
-    return { len: this.len, events: [...this.events], order: [...this.actors.keys()], actors: ids.map((id) => [id, ((a) => (a ? { ...a, keys: [...a.keys] } : null))(this.actors.get(id))] as const) };
+    return { len: this.len, events: [...this.events], raw: ids.filter((id) => this.pristine.has(id)), order: [...this.actors.keys()], actors: ids.map((id) => [id, ((a) => (a ? { ...a, keys: [...a.keys] } : null))(this.actors.get(id))] as const) };
   }
   restore(s: SceneSnap): SceneSnap {
     const now = this.snapshot(s.actors.map(([id]) => id));
@@ -739,8 +703,11 @@ export class Scene {
     }
     for (const id of s.order) { const a = this.actors.get(id); if (a) { this.actors.delete(id); this.actors.set(id, a); } } // a player back from a delete keeps its place
     this.touchEvents();
+    this.untouch(s);
     return now;
   }
+  /** the actors that played their recording at s do again */
+  untouch(s: SceneSnap): void { for (const id of s.raw) this.pristine.add(id); }
   /** nothing differs from s (edits replace the keys and events they change) */
   unchanged(s: SceneSnap): boolean {
     const same = <T>(p: readonly T[], q: readonly T[]) => p.length === q.length && p.every((x, i) => x === q[i]);
@@ -763,8 +730,7 @@ export class Scene {
     return all.map((e) => e.r);
   }
 
-  /** the actors made or edited in the theater, for the header: an edited one may have no recorded tick left to load it from,
-   *  or be edited on its ticks alone (hidden, a throw), which would play as recorded */
+  /** for the header: an edited actor may have no recorded tick left to load it from */
   defs(): ActorDef[] {
     return [...this.actors.values()].filter((a) => !this.pristine.has(a.id)).map(({ id, name, team, bot, made }) => ({ id, name, team, ...(bot ? { bot } : {}), ...(made ? {} : { rec: true as const }) }));
   }
@@ -775,13 +741,25 @@ export class Scene {
   }
 }
 
-export type SceneSnap = { len: number; events: Ev[]; order: string[]; actors: (readonly [string, SceneActor | null])[] };
+export type SceneSnap = { len: number; events: Ev[]; raw: string[]; order: string[]; actors: (readonly [string, SceneActor | null])[] };
 
 /** a recorded tick made a key of the user's: the legs' channels go, so they follow the path it is edited into */
 function strip(k: Key): Key {
   const { rec: _r, ...rest } = k, v = { ...k.v };
   for (const c of AUTO) delete v[c];
   return { ...rest, v, ip: "linear" };
+}
+
+/** k without `chans` and their blends: none once it is empty */
+function without(k: Key, chans: readonly Chan[]): Key[] {
+  const { ips = {}, ...rest } = k, v = { ...k.v }, left = { ...ips };
+  for (const c of chans) { delete v[c]; delete left[c]; }
+  return Object.keys(v).length ? [{ ...rest, v, ...(Object.keys(left).length ? { ips: left } : {}) }] : [];
+}
+
+/** a recorded death or gap jumps, as the recording did */
+export function jumps(a: Key, b: Key | undefined): boolean {
+  return !!a.rec && !!b?.rec && (a.v.alive !== b.v.alive || b.t - a.t > GAP);
 }
 
 function involves(r: DemoRecord, id: string): boolean {

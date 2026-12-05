@@ -1,8 +1,7 @@
 import type { Vec3 } from "../game/netAdapter";
 import type { Chan, KeyVals } from "./scene";
 
-/** [RECRIADO] the dope sheet's rows: a held channel's stretches as blocks to drag (Blender's action editor); a block of
- *  `make` is what a double-click adds, `add` s long, and `rest` what a moved block leaves behind where no value was before it */
+/** [RECRIADO] the dope sheet's rows (Blender's action editor): a double-click adds `make` for `add` s, a moved block leaves `rest` */
 export type DopeRow = { label: string; noun: string; c: Chan; group: readonly Chan[]; on: (v: unknown) => boolean; col: string; tip: string; rest: KeyVals; make?: KeyVals; add: number;
   /** the row's value from its channels (`reads`, else its group), where one channel alone does not say it */
   val?: (get: (c: Chan) => unknown) => unknown; reads?: readonly Chan[];
@@ -30,8 +29,7 @@ export const DOPE: readonly DopeRow[] = [
 ];
 export const DS_ROW = 12;
 
-/** [RECRIADO] the dope sheet's key rows: a diamond per key of the user's that sets `chans`, retimed or deleted on its own;
- *  `key` is what a double-click keys there, from where the player is */
+/** [RECRIADO] the dope sheet's key rows: a diamond per key that sets `chans`; a double-click keys `key` */
 export type KeyRow = { label: string; noun: string; chans: readonly Chan[]; key: readonly Chan[]; col: string; tip: string };
 export const KEYROWS: readonly KeyRow[] = [
   { label: "Position", noun: "Position key", chans: ["x", "y", "z", "vel"], key: ["x", "y", "z"], col: "#e8c060", tip: "Position keys: drag to retime, Shift + click picks more, right-click for blend or delete, double-click keys where the player is" },

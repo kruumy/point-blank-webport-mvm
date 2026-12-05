@@ -2,7 +2,6 @@ import type { HeadEquip } from "../game/actorEquip";
 import type { HitEvent, KillEvent, PlayerState, ThrowEvent } from "../game/netAdapter";
 import type { ActorDef, Chan, Interp, KeyVals } from "./scene";
 import type { CamKey } from "./campath";
-import type { LookKey } from "./looks";
 
 /** [RECRIADO] Point Blank has no demo format: a demo here is what a guest of the match receives (net/battle.ts), the
  * PlayerState of every actor and the reliable events, stamped with the match clock. One gzip'd JSON line per record
@@ -37,8 +36,8 @@ export interface DemoHeader {
   actors?: ActorDef[];
   /** [RECRIADO] scene: its set length (s); the demo runs to the later of it and its last record */
   len?: number;
-  /** [RECRIADO] theater camera work and look animation saved with the demo: campath nodes, the in / out range, look keys */
-  stage?: { campath?: CamKey[]; range?: [number, number]; looks?: LookKey[]; track?: string; markers?: Marker[] };
+  /** [RECRIADO] theater camera work saved with the demo */
+  stage?: { campath?: CamKey[]; track?: string; markers?: Marker[] };
 }
 /** [RECRIADO] a named time on the timeline (Blender's markers) */
 export interface Marker { t: number; name: string }
@@ -48,7 +47,7 @@ export interface Demo extends DemoHeader { name: string; dur: number; recs: Demo
 export const DEMO_API = "/__mvm";
 
 // mm / mrad precision: a demo of a full room stays a few MB
-const r3 = (v: number) => Math.round(v * 1000) / 1000;
+export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const v3 = (v: [number, number, number]): [number, number, number] => [r3(v[0]), r3(v[1]), r3(v[2])];
 
 export class DemoRecorder {

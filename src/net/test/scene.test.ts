@@ -405,3 +405,29 @@ test("an edit that changes nothing reads as unchanged; undoing a delete keeps th
   sc.restore(s1);
   assert.deepEqual([...sc.actors.keys()], ["a", "b", "c"]);
 });
+
+test("an edit that changes nothing, or one undone, leaves a player playing its recording", () => {
+  const sc = new Scene(ticks("a", 0, 2)), s = sc.snapshot(["a"]);
+  sc.removeKeys("a", []);
+  sc.untouch(s);
+  assert.deepEqual(sc.defs(), []);
+  sc.setKey("a", 1, { yaw: 1 });
+  assert.equal(sc.defs().length, 1);
+  sc.restore(s);
+  assert.deepEqual(sc.defs(), []);
+});
+
+test("a channel taken off a key takes its blend along", () => {
+  const sc = new Scene([], [{ id: "m", name: "M", team: 0 }], 4), a = sc.actors.get("m")!;
+  sc.setKey("m", 1, { pos: [0, 0, 0], yaw: 0 });
+  sc.setInterp("m", [0], "constant", ["yaw"]);
+  sc.unsetKey("m", 1, ["yaw"]);
+  sc.setKey("m", 1, { yaw: 1 });
+  assert.equal(ipOf(a.keys[0], "yaw"), "bezier");
+});
+
+test("a made player that left does not come back at the scene's end", () => {
+  const sc = new Scene([{ t: 2, k: "leave", id: "m" }], [{ id: "m", name: "M", team: 0 }], 10);
+  sc.setKey("m", 0, { pos: [0, 0, 0] });
+  assert.ok(sc.compile().every((r) => r.k !== "state" || r.t < 2));
+});

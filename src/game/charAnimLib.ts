@@ -270,8 +270,7 @@ function clipsNow(ix: Anim3pvIndex, keys: string[]): Map<string, THREE.Animation
   return out;
 }
 
-/** [RECRIADO] bindWeaponAnim at once, its index and clips loaded already (a theater seek's replay runs in one go: the swap and
- *  what follows it play on the new weapon's clips in step); false when something is still to load (bindWeaponAnim then) */
+/** [RECRIADO] bindWeaponAnim at once, for a theater seek's replay (it runs in one go); false: something is still to load */
 export function bindWeaponAnimNow(anim: CharAnimator | null | undefined, key: string | number, cls?: UpperClass, skel = "swat_male"): boolean {
   if (!anim || !indexV.has("swat_male") || !indexV.has(skel)) return false;
   const male = indexV.get("swat_male") ?? null, ix = skel === "swat_male" ? male : (indexV.get(skel) ?? male);

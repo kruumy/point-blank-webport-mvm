@@ -4,10 +4,10 @@ import type { Game } from "../game/game";
 import type { KillEvent, PlayerState, Vec3 } from "../game/netAdapter";
 import type { HitZone, Team } from "../game/types";
 import { WORLD_ONLY_QUERY } from "../game/types";
-import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, splitPos, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
+import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
 import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
 import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
-import { DEMO_API, demoInfo, deleteDemo, listDemos, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
+import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
 import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../lobby/screensCross/crossMap";
 import { assetUrl } from "../assetMap";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
@@ -21,6 +21,7 @@ import { renderPbShadows, withMatricesDone } from "../render/pbShadow";
 import { animSkelFor, charaChoices, preloadCharacters } from "../game/charModel";
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
+import { pbBotSpeed } from "../game/botMove";
 import { actorEquip, hatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
@@ -28,7 +29,7 @@ import { isItemShown, loadWeaponSupport } from "../lobby/state/weaponSupport";
 import { iconOf, loadCrossIcons, paintRect } from "../lobby/screens/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
 import { aoOn } from "./lookFx";
-import { LookStage, cleanLook, deleteLook, listLooks, listSkies, readLook, sampleLook, writeLook, type Look, type LookKey } from "./looks";
+import { LookStage, deleteLook, listLooks, listSkies, readLook, writeLook, type Look } from "./looks";
 
 export interface TheaterHost {
   game: Game;
@@ -53,9 +54,8 @@ const RULER_STEPS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
 const TEAM_CSS = ["#e0503f", "#4a8ef0", "#9a9a9a"];
 /** a right-click menu line: an action, "-" a rule, any other text a heading */
 type MenuItem = { label: string; on?: boolean; run: () => void } | string;
-/** what is selected, kept with each undo step so undo and redo bring it back with the edit (Blender): players, dope and graph
- *  picks (by key order number), the dolly node and the Camera lane's picks (by index into that step's lists) */
-type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[]; look: number[] };
+/** the selection, kept with each undo step (Blender); cam: indices into that step's nodes */
+type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[] };
 type Snap = SceneSnap & { edits: string; io: [number, number]; label?: string; pick?: Picks };
 /** a campath / range undo step: its state as JSON (compared to tell a no-op) and the selection then */
 type CamStep = { cam: string; pick: Picks };
@@ -73,7 +73,7 @@ type WeaponChoices = { list: { itemId: number; label: string; group: string; slo
 let weaponChoicesP: Promise<WeaponChoices> | null = null;
 /** every weapon the client shows, primary first, for the actor editor's weapon swap; loaded once */
 function weaponChoices(): Promise<WeaponChoices> {
-  return (weaponChoicesP ??= loadWeaponChoices().catch((e) => { console.warn("[theater] weapon list", e); throw e; }));
+  return (weaponChoicesP ??= loadWeaponChoices().catch((e) => { weaponChoicesP = null; console.warn("[theater] weapon list", e); throw e; }));
 }
 async function loadWeaponChoices(): Promise<WeaponChoices> {
   const db = new WeaponDb();
@@ -82,8 +82,7 @@ async function loadWeaponChoices(): Promise<WeaponChoices> {
   for (const w of db.all().filter((w) => isItemShown(w.id)).sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name) || a.id - b.id)) {
     const model = models.find((m) => m.itemIds?.includes(w.id))?.id ?? "", seen = looks.get(w.name) ?? new Set<string>();
     looks.set(w.name, seen);
-    // a timed / event copy of the same gun: same model, clips and sounds; one with another right-click mode is its own gun
-    // (HK45 Dual 214007 crosses its pistols, 202025 of the same model does not)
+    // a timed / event copy is the same gun, unless its right click differs (HK45 Dual 214007 crosses its pistols, 202025 does not)
     const as = `${model}|${w.pb?.extType ?? ""}`;
     if (seen.has(as)) continue;
     seen.add(as);
@@ -385,22 +384,17 @@ export class Theater {
   /** the dolly camera's place at the playhead, with a pulsing halo */
   private readonly pathHead = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), HEAD_MAT);
   private sel = -1;
-  /** the Camera lane's picks: dolly nodes and look keys (with the node `sel` they move, turn and delete together) */
-  private camPicks = new Set<CamKey | LookKey>();
-  /** the picked camera items, the selected node among them */
-  private camSet(): Set<CamKey | LookKey> { const k = this.path.keys[this.sel]; return k ? new Set([...this.camPicks, k]) : new Set(this.camPicks); }
+  /** the Camera lane's picks: dolly nodes (with the node `sel` they move, turn and delete together) */
+  private camPicks = new Set<CamKey>();
+  /** the picked nodes, the selected one among them */
+  private camSet(): Set<CamKey> { return new Set(this.path.keys.filter((k, i) => i === this.sel || this.camPicks.has(k))); }
   // whole-path JSON snapshots: a campath is a handful of keys, so diffs would buy nothing
   private undoStack: (CamStep | Snap)[] = [];
   private redoStack: (CamStep | Snap)[] = [];
   // the redo steps an edit cleared, back if the edit turns out to change nothing
   private redoKept: (CamStep | Snap)[] = [];
-  /** the campath and in / out points as the theater opened: exit warns once they differ */
+  /** the camera work as last saved: exit warns once it differs */
   private openState = "";
-  /** [RECRIADO] the look animated over time: whole-look keys on the demo clock (empty = the look stays as set) */
-  private lookKeys: LookKey[] = [];
-  /** the playhead and keys the look was last applied for */
-  private lookSig = "";
-  private lookVer = 0;
   /** [RECRIADO] Blender's Track To on the dolly camera: it rides the campath aimed at this player's chest (null = the nodes' own angles) */
   private camTrack: string | null = null;
   /** [RECRIADO] timeline markers (M adds one at the playhead) */
@@ -450,8 +444,7 @@ export class Theater {
   private actorSel: string | null = null;
   /** [RECRIADO] players selected with it (Shift + click): the handles and I move and key them all */
   private actorMulti: string[] = [];
-  /** the picked keys as indices into the selected player's keys: a view of the dope sheet's picks (a pick on any row picks its key);
-   *  set, it picks each key on the key rows whose channels it sets. Cached while the picks and the keys stay the same */
+  /** the picked keys as indices into the selected player's keys: a view of dsKeys, cached as it is read every frame */
   private get keySel(): number[] {
     const A = this.selActor(), c = this.selCache;
     if (!A || !this.dsKeys.length) return [];
@@ -560,11 +553,9 @@ export class Theater {
   constructor(private readonly net: DemoNet, private readonly host: TheaterHost) {
     const demo = net.demo;
     this.outPt = demo.dur;
-    this.durSeen = demo.dur; // refreshDemo leaves a saved range alone
-    // the camera work and look keys saved with the demo
+    // the camera work saved with the demo
     const st = demo.stage;
     if (st?.campath) { this.path.keys = st.campath.map((k) => ({ ...k, pos: [...k.pos] as CamKey["pos"] })); this.path.unwrapAll(); }
-    if (st?.range) { this.inPt = Math.max(0, Math.min(demo.dur, st.range[0])); this.outPt = Math.max(this.inPt, Math.min(demo.dur, st.range[1])); }
     this.camTrack = st?.track ?? null;
     this.markers = st?.markers?.map((m) => ({ ...m })) ?? [];
     this.refreshDemo();
@@ -593,7 +584,7 @@ export class Theater {
             <input type="range" name="speed" min="0" max="${SPEEDS.length - 1}" step="1" aria-label="Playback speed">
             <div class="sticks">${[0.1, 0.5, 1, 2, 8].map((v) => `<button data-speed="${SPEEDS.indexOf(v)}" style="left:${(SPEEDS.indexOf(v) / (SPEEDS.length - 1)) * 100}%">${v}×</button>`).join("")}</div></div></span>
         <span class="grow"></span><span class="range" title="In / out points (B / N)"></span></div>
-        <div class="tracks"><div class="lanes"><span title="Kills sit on the ruler: click one to go there, right-click to remove it">Kills <i class="nkill">${this.kills.length}</i></span><span title="Campath nodes (blue) and look keys (green)">Camera <i class="nk"></i></span></div>
+        <div class="tracks"><div class="lanes"><span title="Kills sit on the ruler: click one to go there, right-click to remove it">Kills <i class="nkill">${this.kills.length}</i></span><span title="Campath nodes">Camera <i class="nk"></i></span></div>
           <div class="tlwrap"><canvas class="tl"></canvas><div class="tlhov"></div><div class="tltip"></div></div></div>
         <div class="tracks dope" hidden><div class="lanes"></div><div class="tlwrap"><canvas class="ds"></canvas><div class="dstip"></div></div></div>
         <div class="tracks graph" hidden><div class="glanes">${GRAPH.map((c) => `<label><input type="checkbox" data-gch="${c.k}" ${c.on ? "checked" : ""}><i style="background:${c.col}"></i>${c.label}</label>`).join("")}</div><div class="tlwrap"><canvas class="ge"></canvas></div></div></footer></div>
@@ -635,8 +626,7 @@ export class Theater {
     this.actorObj.rotation.order = "YXZ";
     this.pathViz.add(this.gizmoObj, this.actorObj, this.motion, this.gizmo.getHelper());
     this.looks = new LookStage(host.game.scene, host.renderer);
-    if (st?.looks) this.lookKeys = st.looks.map((k) => ({ t: k.t, look: cleanLook(k.look, this.looks.base) }));
-    this.openState = this.undoState();
+    this.openState = JSON.stringify(this.stage());
     host.game.scene.add(this.pathViz);
     host.game.demoSource = { time: () => this.time, seeking: () => this.net.seeking, track: (id, t) => this.net.trackOf(id, t) };
     host.game.onHudFocus = () => host.game.hudRewind(this.killRecs, this.time);
@@ -645,7 +635,7 @@ export class Theater {
     void weaponChoices().then((w) => {
       this.weaponDb = w.db;
       const edited = net.scene.setThrowable((id) => { const d = w.db.def(id); return d?.family === "GRENADE" ? { speed: d.params.throwSpeed ?? 18.5, fuse: d.params.fuse ?? 2.5 } /* WeaponSystem's throw defaults for an entry without them */ : undefined; });
-      if (edited && !this.ac.signal.aborted) { net.rebuild(); this.sceneVer++; if (!this.playing) this.seek(this.time); }
+      if (edited && !this.ac.signal.aborted) { net.rebuild(); this.sceneVer++; this.refreshDemo(); if (!this.playing) this.seek(this.time); }
     }).catch(() => {});
     this.preloadArms(net.roster().flatMap((r) => net.weaponsOf(r.id).map((h) => h.key)));
     // a scene made in the theater has no recording player (and its players may come in later): the free camera, on the Scene tab
@@ -680,7 +670,6 @@ export class Theater {
     if (held) this.host.game.poseRemotes([held, ...this.groupHeld(held)]);
     this.host.simulate(sim);
     this.updateCamera(dt);
-    this.applyLookKeys();
     this.drawPath3d();
     this.drawMotion();
     this.draw(dt);
@@ -829,12 +818,14 @@ export class Theater {
   }
 
   // ---- campath ----
-  /** what undo restores, and what a save writes beside the scene: the campath, the in / out points and the look keys */
-  private undoState(): string { return JSON.stringify({ keys: this.path.keys, in: this.inPt, out: this.outPt, looks: this.lookKeys, track: this.camTrack, markers: this.markers }); }
+  /** the camera work, which a save writes beside the scene */
+  private stage() { return { keys: this.path.keys, track: this.camTrack, markers: this.markers }; }
+  /** what undo restores: the camera work and the in / out points (these are never saved) */
+  private undoState(): string { return JSON.stringify({ ...this.stage(), in: this.inPt, out: this.outPt }); }
   /** the selection now, for an undo step */
   private picksNow(): Picks {
     return { actor: this.actorSel, multi: [...this.actorMulti], keys: [...this.dsKeys], blocks: [...this.dsBlocks], sel: this.sel,
-      cam: this.path.keys.flatMap((k, i) => (this.camPicks.has(k) ? [i] : [])), look: this.lookKeys.flatMap((k, i) => (this.camPicks.has(k) ? [i] : [])) };
+      cam: this.path.keys.flatMap((k, i) => (this.camPicks.has(k) ? [i] : [])) };
   }
   /** an undo step's selection back, on the lists as that step left them */
   private setPicks(p: Picks): void {
@@ -843,7 +834,7 @@ export class Theater {
     this.actorMulti = this.actorSel ? p.multi.filter((x) => sc.actors.has(x)) : [];
     this.dsKeys = this.actorSel ? [...p.keys] : []; this.dsBlocks = this.actorSel ? [...p.blocks] : [];
     this.sel = p.sel < this.path.keys.length ? p.sel : -1;
-    this.camPicks = new Set([...p.cam.flatMap((i) => this.path.keys[i] ?? []), ...p.look.flatMap((i) => this.lookKeys[i] ?? [])]);
+    this.camPicks = new Set(p.cam.flatMap((i) => this.path.keys[i] ?? []));
     this.setOutline(this.actorSel);
     this.gVer++;
   }
@@ -875,8 +866,8 @@ export class Theater {
       return;
     }
     (redo ? this.undoStack : this.redoStack).push({ cam: this.undoState(), pick: this.picksNow() });
-    const st = JSON.parse(s.cam) as { keys: CamKey[]; in: number; out: number; looks: LookKey[]; track: string | null; markers?: Marker[] };
-    this.path.keys = st.keys; this.inPt = st.in; this.outPt = st.out; this.lookKeys = st.looks; this.camTrack = st.track; this.markers = st.markers ?? []; this.lookVer++;
+    const st = JSON.parse(s.cam) as { keys: CamKey[]; in: number; out: number; track: string | null; markers: Marker[] };
+    this.path.keys = st.keys; this.inPt = st.in; this.outPt = st.out; this.camTrack = st.track; this.markers = st.markers;
     this.showSave();
     this.setPicks(s.pick);
     if (this.mode === "dolly" && this.path.keys.length < 2) this.leaveDolly();
@@ -907,14 +898,11 @@ export class Theater {
     return new Set([...this.dsKeys.map((p) => p.o), ...(A ? this.liveBlocks(A).flatMap((b) => this.blockKeys(A, b, "body")) : [])]);
   }
 
-  /** Delete: the picked dolly nodes and look keys */
+  /** Delete: the picked dolly nodes */
   private deleteCamPicks(): void {
     const P = this.camSet(), n = P.size;
-    this.edit(() => {
-      this.path.keys = this.path.keys.filter((k) => !P.has(k)); this.path.unwrapAll();
-      this.lookKeys = this.lookKeys.filter((k) => !P.has(k));
-    });
-    this.camPicks.clear(); this.sel = -1; this.lookVer++;
+    this.edit(() => { this.path.keys = this.path.keys.filter((k) => !P.has(k)); this.path.unwrapAll(); });
+    this.camPicks.clear(); this.sel = -1;
     if (this.mode === "dolly" && this.path.keys.length < 2) this.leaveDolly();
     this.toast(`${n} camera key${n === 1 ? "" : "s"} removed`, 800);
     this.drawSide(); this.drawBar();
@@ -959,20 +947,18 @@ export class Theater {
     this.drawBar();
   }
 
-  /** one scene edit: an undo step for these actors (and the events, the length), then the scene plays again. The step keeps
-   *  the selection as it is before fn: an edit that changes the selection does it inside fn, so undo brings the old one back */
+  /** one undo step; an edit that changes the selection does it inside fn, so undo brings the old one back */
   private sceneEdit(label: string, ids: readonly string[], fn: () => void): void {
     const s = this.snapNow(ids, label);
     fn();
-    if (this.net.scene.unchanged(s) && demoEdits(this.net.demo) === s.edits) return; // no step for nothing, and the redo steps stay
+    if (this.net.scene.unchanged(s) && demoEdits(this.net.demo) === s.edits) { this.net.scene.untouch(s); return; } // no step for nothing, and the redo steps stay
     this.undoStack.push(s);
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.sceneChanged();
   }
 
-  /** the picked keys' blend, each on its own row's channels (nothing picked: the key at the playhead, all its rows; `here`:
-   *  the key at the playhead on those channels only); null: the next blend after the first one's (T). F9 eases */
+  /** nothing picked: the key at the playhead (`here`: on those channels only); null: the next blend (T) */
   private setBlend(ip: Interp | null, here?: readonly Chan[]): void {
     const a = this.selActor(), sc = this.net.scene;
     if (!a) return;
@@ -1031,19 +1017,6 @@ export class Theater {
       }
     });
     this.toast(n ? `${n} key${n === 1 ? "" : "s"} set on the floor (${fmt(from)} – ${fmt(to)})` : "Already on the floor", 1200);
-  }
-
-  /** Ctrl + A on the Scene tab: every player, the selected one (or the first) keeping the handles */
-  private selectAll(): void {
-    const ids = [...this.net.scene.actors.keys()];
-    if (!ids.length) return;
-    const lead = this.actorSel && ids.includes(this.actorSel) ? this.actorSel : ids[0];
-    this.actorSel = lead;
-    this.actorMulti = ids.filter((x) => x !== lead);
-    this.setOutline(lead);
-    this.drawSide();
-    this.drawBar();
-    this.toast(`${ids.length} players selected`, 900);
   }
 
   /** a scene undo step: the players' keys and the events, with the names, models, hats, death clips and in / out points */
@@ -1131,8 +1104,7 @@ export class Theater {
     this.toast(`${idx.length} key${idx.length > 1 ? "s" : ""} deleted`, 900);
   }
 
-  /** a panel value changed: keyed at the playhead (After Effects: a key is changed by putting the playhead on it; on a picked
-   *  key, every picked key changes with it: by as much when scrubbed, to the value when typed) */
+  /** a panel value changed: as After Effects, on a picked key every picked key changes with it */
   private setChannel(c: Chan, el: HTMLInputElement, scrubbed: boolean): void {
     const a = this.selActor();
     if (!a) return;
@@ -1145,8 +1117,7 @@ export class Theater {
     if (!this.pickedEdit(a, d, { abs: !scrubbed })) this.keyHere(a, vals, s);
   }
 
-  /** an edit by d (`abs`: to d) at the playhead when the key there is picked on each changed channel's row: every picked key on
-   *  those rows changes with it (After Effects). False (nothing done) when it is not, and the edit keys the playhead */
+  /** false (nothing done) when the key at the playhead is not picked on each changed row: the edit keys the playhead instead */
   private pickedEdit(a: SceneActor, d: KeyDelta, opt: { abs?: boolean; floor?: boolean } = {}): boolean {
     const sc = this.net.scene, k = a.keys[sc.keyAt(a, this.kt())], chans = (Object.keys(d) as Chan[]).filter((c) => d[c as keyof typeof d] !== undefined);
     if (!k || k.o === undefined || !chans.length || chans.some((c) => k.v[c] === undefined)) return false;
@@ -1159,16 +1130,15 @@ export class Theater {
     return true;
   }
 
-  /** values keyed at the playhead. On a recorded stretch one key would last a tick: a held value holds until the recording
-   *  changes it, a place or angle bends the run around the playhead over the falloff (Blender's proportional editing) */
+  /** on a recorded stretch one key would last a tick: a held value holds, a place or angle bends the run over the falloff */
   private keyHere(a: SceneActor, vals: KeyIn, s: PlayerState): void {
     this.sceneEdit("Key", [a.id], () => this.keyApply(a, vals, s));
   }
 
   /** keyHere's edit itself, for an undo step that holds several players */
-  private keyApply(a: SceneActor, given: KeyIn, s: PlayerState): void {
+  private keyApply(a: SceneActor, given: KeyIn, s: PlayerState, t = this.kt()): void {
     const vals = splitPos(given);
-    const id = a.id, sc = this.net.scene, t = this.kt(), dense = !a.made && sc.recNear(a, t), R = this.falloff;
+    const id = a.id, sc = this.net.scene, dense = !a.made && sc.recNear(a, t), R = this.falloff;
     const moves = AXES.some((c) => vals[c] !== undefined) || vals.yaw !== undefined || vals.pitch !== undefined;
     if (!dense || (moves && R <= 0)) { sc.setKey(id, t, vals); return; }
     {
@@ -1201,11 +1171,10 @@ export class Theater {
 
   /** a shot at t, `len` s long, as a Shot block writes it: the trigger alone, so a reload or zoom it overlaps is left as it is */
   private keyShot(id: string, t: number, len = 0.1): void {
-    this.net.scene.fill(id, t, Math.round((t + len) * 1000) / 1000, { firing: true, heavy: false });
+    this.net.scene.fill(id, t, r3(t + len), { firing: true, heavy: false });
   }
 
-  /** these weapons' arm clips loaded for every body's skeleton, so a seek's replay binds a swap to them in step
-   *  (bindWeaponAnimNow); the view is replayed once they are in */
+  /** so a seek's replay binds a swap in step (bindWeaponAnimNow) */
   private preloadArms(keys: readonly (string | number)[]): void {
     void Promise.all([weaponChoices().catch(() => null), preloadCharacters().catch(() => {})])
       .then(([w]) => {
@@ -1233,7 +1202,7 @@ export class Theater {
     const sc = this.net.scene, { id, n } = this.newActorId(), cam = this.currentPose();
     const v: KeyIn = { pos: this.placeAhead(), yaw: cam.yaw + Math.PI, pitch: 0, alive: true, hp: 100, ...(gun ? { weaponId: gun.itemId, weaponSlot: 0, weapon: w!.names.get(gun.itemId) ?? gun.label } : {}) };
     if (gun) this.preloadArms([gun.itemId]);
-    this.sceneEdit("Add player", [id], () => { this.actorSel = id; this.actorMulti = []; this.keySel = []; sc.addActor({ id, name: `Player ${n}`, team }, [{ t: this.kt(), v }]); });
+    this.sceneEdit("Add player", [id], () => { this.actorSel = id; this.actorMulti = []; this.keySel = []; this.dsBlocks = []; sc.addActor({ id, name: `Player ${n}`, team }, [{ t: this.kt(), v }]); });
     this.toast(`Player ${n} added: drag its handles to place it, scrub and move it again to animate it`, 3500);
   }
 
@@ -1255,7 +1224,7 @@ export class Theater {
     // eye (1.6 m) to chest (1.2 m), [RECRIADO] by eye; forward is (-sin yaw, -cos yaw)
     const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(q[1] + 1.2 - (p[1] + 1.6), Math.hypot(dx, dz));
     const id = a.id;
-    this.sceneEdit("Aim", [id], () => sc.setKey(id, this.kt(), { yaw, pitch }));
+    this.sceneEdit("Aim", [id], () => this.keyApply(a, { yaw, pitch }, sc.stateAt(a, this.time)));
     this.toast(`${this.nameOf(id)} aims at ${this.nameOf(b.id)}`, 1000);
   }
 
@@ -1265,6 +1234,7 @@ export class Theater {
     const hs = !!this.root.querySelector<HTMLInputElement>('[name="sc-hs"]')?.checked, sc = this.net.scene, ka = this.selActor();
     if (!killer || !ka || !victim || !sc.actors.has(victim)) { this.toast("Pick who is killed"); return; }
     const t = this.kt();
+    if (!sc.stateAt(sc.actors.get(victim)!, t).alive) { this.toast(`${this.nameOf(victim)} is dead there`, 1200); return; }
     this.sceneEdit("Kill", [killer, victim], () => this.killApply(ka, victim, t, hs, true));
     this.toast(`${this.nameOf(killer)} kills ${this.nameOf(victim)} at ${fmt(t)}`);
   }
@@ -1272,9 +1242,8 @@ export class Theater {
   /** the kill-feed line and the victim dead from the next tick; `shot` keys the made killer's shot too */
   private killApply(ka: SceneActor, victim: string, t: number, hs: boolean, shot: boolean): void {
     const sc = this.net.scene, ks = sc.stateAt(ka, t), weapon = (ks.weaponId && this.weaponNames.get(ks.weaponId)) || ks.weapon || "";
-    const ms = (x: number) => Math.round(x * 1000) / 1000;
     sc.addEvent({ t, k: "kill", e: { killerId: ka.id, victimId: victim, weapon, headshot: hs, t: Math.round(t * 1000) } });
-    const va = sc.actors.get(victim)!, dt = ms(t + SAMPLE);
+    const va = sc.actors.get(victim)!, dt = r3(t + SAMPLE);
     if (!va.made && sc.recNear(va, dt)) sc.setHold(victim, dt, { alive: false, hp: 0 });
     else sc.setKey(victim, dt, { alive: false, hp: 0 });
     if (shot && ka.made) this.keyShot(ka.id, t);
@@ -1363,19 +1332,6 @@ export class Theater {
     this.toast(`${dir > 0 ? "+" : "−"}${n} frame${n > 1 ? "s" : ""} at ${this.renderOpts.fps} fps`, 800);
   }
 
-  /** Ctrl + A over the dope sheet or graph: every key of the selected player that it shows (the graph: the shown curves' keys) */
-  private pickAllKeys(A: SceneActor): void {
-    const chans = this.graphOn ? GRAPH.filter((c) => this.gShow.has(c.k)).map((c) => c.ch) : null;
-    this.dsKeys = KEYROWS.flatMap((R, j) => {
-      const on = chans ? R.chans.filter((c) => chans.includes(c)) : this.dsVis.includes(KR + j) ? R.chans : [];
-      return on.length ? A.keys.flatMap((k) => (k.o !== undefined && on.some((c) => k.v[c] !== undefined) ? [{ r: KR + j, o: k.o }] : [])) : [];
-    });
-    this.dsBlocks = [];
-    this.gVer++;
-    this.drawDope(); this.drawGraph();
-    this.toast(`${this.dsKeys.length} key${this.dsKeys.length === 1 ? "" : "s"} picked`, 900);
-  }
-
   /** Ctrl + C: the picked keys (or the one at the playhead) of the selected player */
   private copyKeys(): void {
     const a = this.selActor();
@@ -1398,18 +1354,25 @@ export class Theater {
   private pasteKeys(): void {
     const a = this.selActor(), sc = this.net.scene, c = this.clip;
     if (!a || !(c.keys.length || c.blocks.length)) { this.toast(a ? "Nothing copied" : "Select a player to paste onto", 1200); return; }
-    const ids = [a.id, ...this.actorMulti.filter((x) => sc.actors.has(x))], t0 = this.kt(), ms = (t: number) => Math.round(t * 1000) / 1000;
+    const ids = [a.id, ...this.actorMulti.filter((x) => sc.actors.has(x))], t0 = this.kt();
     this.sceneEdit("Paste", ids, () => {
       for (const id of ids) {
-        for (const b of c.blocks) sc.fill(id, ms(t0 + b.a), ms(t0 + b.b), structuredClone(b.v));
-        for (const k of c.keys) sc.setKey(id, ms(t0 + k.t), structuredClone(k.v), undefined, k.ips);
+        for (const b of c.blocks) sc.fill(id, r3(t0 + b.a), r3(t0 + b.b), structuredClone(b.v));
+        const A = sc.actors.get(id)!;
+        // onto a recording: one time's keys bend it as an edit there does, a run of them replaces its own
+        if (!A.made && c.keys.every((k) => k.t === c.keys[0].t)) { for (const k of c.keys) this.keyApply(A, structuredClone(k.v), sc.stateAt(A, r3(t0 + k.t)), r3(t0 + k.t)); continue; }
+        if (!A.made) for (const R of KEYROWS) {
+          const ts = c.keys.flatMap((k) => (R.chans.some((x) => k.v[x] !== undefined) ? [t0 + k.t] : [])), lo = Math.min(...ts) - 1e-4, hi = Math.max(...ts) + 1e-4;
+          for (const k of A.keys.filter((k) => k.t >= lo && k.t <= hi)) sc.unsetKey(id, k.t, R.chans);
+        }
+        for (const k of c.keys) sc.setKey(id, r3(t0 + k.t), structuredClone(k.v), undefined, k.ips);
       }
     });
     this.toast(`Pasted at ${fmt(t0)}${ids.length > 1 ? ` on ${ids.length} players` : ""}`, 1200);
   }
 
 
-  /** Ctrl + D: a copy of each selected player a metre to the camera's right, as a player of the scene; the copies are selected */
+  /** a copy of each selected player a metre to the camera's right, as a player of the scene; the copies are selected */
   private duplicateActor(): void {
     const lead = this.selActor();
     if (!lead) return;
@@ -1419,19 +1382,20 @@ export class Theater {
     const made = () => {
       for (const a of src) {
         const { id } = this.newActorId();
-        const keys = a.keys.map((k) => ({ t: k.t, v: { ...pick(k.v), ...(k.v.x !== undefined ? { x: k.v.x + side[0] } : {}), ...(k.v.z !== undefined ? { z: k.v.z + side[2] } : {}) }, ip: k.ip ?? (k.rec ? "linear" as const : undefined), ...(k.ips ? { ips: k.ips } : {}) }));
+        const keys = a.keys.map((k, i) => ({ t: k.t, v: { ...pick(k.v), ...(k.v.x !== undefined ? { x: k.v.x + side[0] } : {}), ...(k.v.z !== undefined ? { z: k.v.z + side[2] } : {}) }, ...(jumps(k, a.keys[i + 1]) ? { ip: "constant" as const } : { ip: k.ip ?? (k.rec ? "linear" as const : undefined), ...(k.ips ? { ips: k.ips } : {}) }) }));
         // the model and headgear it shows now carry over as the copy's own keys (undo takes them with it)
         const chara = this.net.charaOf(a.id).chara, worn = actorEquip(a.id);
         if (keys[0] && chara) keys[0].v.chara = chara;
         sc.addActor({ id, name: `${this.nameOf(a.id)} 2`, team: a.team, ...(a.bot ? { bot: true } : {}) }, keys);
         if (worn && keys[0]) sc.addEvent({ t: keys[0].t, k: "equip", id, eq: { ...worn } });
+        for (const { r } of sc.events.slice()) if (r.k === "leave" && r.id === a.id) sc.addEvent({ ...r, id });
         copies.push(id);
       }
     };
     // the undo step must cover ids that do not exist yet: the same ids newActorId will hand out, worked out first
     const ids: string[] = [];
     for (let n = 1; ids.length < src.length; n++) if (!sc.actors.has(`scene${n}`) && this.newActorIdFree(`scene${n}`)) ids.push(`scene${n}`);
-    this.sceneEdit("Duplicate", ids, () => { this.keySel = []; made(); });
+    this.sceneEdit("Duplicate", ids, () => { this.keySel = []; this.dsBlocks = []; made(); });
     this.actorSel = copies[0];
     this.actorMulti = copies.slice(1);
     this.setOutline(this.actorSel);
@@ -1582,7 +1546,7 @@ export class Theater {
     if (tc.object === ao && tc.mode === "translate" && this.floorSnap && !String(tc.axis ?? "").includes("Y")) ao.position.y = this.floorAt(ao.position.x, ao.position.y, ao.position.z);
     const k = this.path.keys[this.sel], o = this.gizmoObj;
     if (!k || this.gizmo.object !== o) return;
-    const was = { ...k }, others = [...this.camPicks].filter((x): x is CamKey => x !== k && this.path.keys.includes(x as CamKey));
+    const was = { ...k }, others = [...this.camPicks].filter((x) => x !== k && this.path.keys.includes(x));
     k.pos = [o.position.x, o.position.y, o.position.z];
     for (const x of others) x.pos = x.pos.map((v, i) => v + k.pos[i] - was.pos[i]) as CamKey["pos"];
     if (this.gizmo.mode !== "rotate") return; // a move leaves the angles exactly as they were
@@ -1817,27 +1781,6 @@ export class Theater {
     this.host.game.poseRemotes(this.net.poses(this.time));
     this.host.simulate(dt);
     this.updateCamera(dt);
-    this.applyLookKeys();
-  }
-
-  /** the look at the playhead from its keys, set only when the playhead or the keys moved (a slider dragged while paused stays) */
-  private applyLookKeys(): void {
-    if (!this.lookKeys.length) return;
-    const sig = `${this.time}|${this.lookVer}`;
-    if (sig === this.lookSig) return;
-    this.lookSig = sig;
-    this.looks.set(sampleLook(this.lookKeys, this.time));
-    if (this.tab === "visuals" && !this.playing && !this.rendering && !this.root.querySelector(".side :is(input, select, textarea):focus")) this.drawSide();
-  }
-
-  /** the look as it is now, keyed at the playhead (replaces a key there) */
-  private keyLook(): void {
-    const t = this.kt();
-    this.edit(() => {
-      this.lookKeys = [...this.lookKeys.filter((k) => Math.abs(k.t - t) > 1e-4), { t, look: this.looks.current }].sort((a, b) => a.t - b.t);
-    });
-    this.lookVer++;
-    this.lookSig = `${this.time}|${this.lookVer}`; // what is on screen is the key
   }
 
   // ---- input ----
@@ -1985,8 +1928,6 @@ export class Theater {
     this.root.addEventListener("change", (e) => {
       const t = e.target as HTMLInputElement | HTMLSelectElement;
       const o = this.renderOpts;
-      // an animated look: a change keys the playhead (the input events already set it)
-      if (t.dataset.look && this.lookKeys.length) { this.keyLook(); return; }
       // the scene panel: every change keys the playhead
       if (t.dataset.ch && this.actorSel) { this.setChannel(t.dataset.ch as Chan, t as HTMLInputElement, (e as CustomEvent).detail === "scrub"); return; }
       if (t.dataset.gch) { const k = t.dataset.gch as GraphCh; if ((t as HTMLInputElement).checked) this.gShow.add(k); else this.gShow.delete(k); this.gSig = ""; this.drawGraph(); return; }
@@ -2029,7 +1970,7 @@ export class Theater {
         this.sceneEdit("Hat", [], () => this.net.setHat(who, t.value === "" ? null : { head: slot === "head" ? +id : 0, beret: slot === "beret" ? +id : 0 }));
       }
       else if ((t.name === "kfov" || t.name === "kroll") && this.path.keys[this.sel]) {
-        const k = this.path.keys[this.sel], nodes = [...this.camSet()].filter((x): x is CamKey => this.path.keys.includes(x as CamKey));
+        const k = this.path.keys[this.sel], nodes = this.camSet();
         this.edit(() => {
           const dv = t.name === "kfov" ? Math.max(5, Math.min(140, +t.value || k.fov)) - k.fov : (+t.value || 0) * Math.PI / 180 - k.roll;
           for (const x of nodes) if (t.name === "kfov") x.fov = Math.max(5, Math.min(140, x.fov + dv)); else x.roll += dv;
@@ -2045,10 +1986,7 @@ export class Theater {
       else if (d) this.dof[d] = +t.value || 0;
       else return;
       if (t.type === "range") t.nextElementSibling!.textContent = t.value;
-      if (d === "mode" || k === "fogMode" || k === "fogHeightOn") {
-        if (k && this.lookKeys.length) this.keyLook(); // the redraw takes the control before its change event
-        this.drawSide(); // their own controls per mode
-      }
+      if (d === "mode" || k === "fogMode" || k === "fogHeightOn") this.drawSide(); // their own controls per mode
     }, sig);
     // right-click a look / depth of field control: back to the map's own value / the default
     this.root.addEventListener("contextmenu", (e) => {
@@ -2068,7 +2006,6 @@ export class Theater {
       if (t.type === "checkbox") t.checked = !!this.looks.base[k!];
       else t.value = String(k ? this.looks.base[k] : DOF_DEFAULT[d!]);
       t.dispatchEvent(new Event("input", { bubbles: true }));
-      if (k && this.lookKeys.length) this.keyLook();
     }, sig);
     this.wireTimeline();
     this.wireDope();
@@ -2088,16 +2025,6 @@ export class Theater {
       case "ArrowRight": if (e.altKey) { e.preventDefault(); this.nudgeKeys(1, e.shiftKey); } else if (e.ctrlKey) this.holdStep(1); else this.skip(1); break;
       case "KeyC": if (e.ctrlKey || e.metaKey) this.copyKeys(); break;
       case "KeyV": if (e.ctrlKey || e.metaKey) this.pasteKeys(); break;
-      case "KeyD": if (e.ctrlKey || e.metaKey) this.duplicateActor(); break;
-      case "KeyA": {
-        if (!e.ctrlKey && !e.metaKey) break;
-        // over the dope sheet or graph: the keys it shows; elsewhere on the Scene tab, every player (Blender: the editor under the cursor)
-        const A = this.selActor();
-        if (A && (this.ds.matches(":hover") || this.ge.matches(":hover"))) { e.preventDefault(); this.pickAllKeys(A); }
-        else if (this.tl.matches(":hover")) { e.preventDefault(); this.camPicks = new Set([...this.path.keys, ...this.lookKeys]); this.sel = this.path.keys.length ? 0 : -1; this.dsKeys = []; this.drawDope(); this.drawSide(); this.drawBar(); this.toast(`${this.camPicks.size} camera keys picked`, 900); }
-        else if (this.tab === "scene") { e.preventDefault(); this.selectAll(); }
-        break;
-      }
       case "KeyB": this.action("setIn"); break;
       case "KeyN": this.action("setOut"); break;
       case "KeyM": this.addMarker(); break;
@@ -2118,7 +2045,7 @@ export class Theater {
       case "KeyJ": this.action("dolly"); break;
       case "KeyO": this.action("loop"); break;
       case "Delete": case "Backspace":
-        if (this.sel >= 0 || this.camPicks.size) this.deleteCamPicks();
+        if (this.camSet().size) this.deleteCamPicks();
         else if (this.dsKeys.length || this.dsBlocks.length) this.deleteDsKeys();
         break;
       case "KeyH": this.root.classList.toggle("off"); this.layout(); break;
@@ -2214,16 +2141,7 @@ export class Theater {
       case "lookLoad": void this.loadLook(); break;
       case "lookSave": void this.saveLook(); break;
       case "lookDel": void this.deleteLook(); break;
-      case "lookReset": this.looks.set(this.looks.base); this.lookName = ""; if (this.lookKeys.length) this.keyLook(); this.drawSide(); break;
-      case "lookKey": this.keyLook(); this.toast(`Look keyed at ${fmt(this.kt())}`, 900); this.drawSide(); break;
-      case "lookUnkey": {
-        const t = this.kt();
-        this.edit(() => { this.lookKeys = this.lookKeys.filter((k) => Math.abs(k.t - t) > 1e-4); });
-        this.lookVer++;
-        this.drawSide();
-        break;
-      }
-      case "lookClear": this.edit(() => { this.lookKeys = []; }); this.lookVer++; this.drawSide(); break;
+      case "lookReset": this.looks.set(this.looks.base); this.lookName = ""; this.drawSide(); break;
       case "exit": {
         if (!this.unsaved() || window.confirm("Exit and lose your unsaved changes?")) this.host.exit();
         break;
@@ -2241,8 +2159,7 @@ export class Theater {
   /** what the last drag step snapped onto, for the tooltip */
   private snapped: string | null = null;
 
-  /** t pulled onto a campath node (or the in / out point, unless one is being dragged) within a few px; snapping off or Alt held leaves it.
-   *  `skip`: the keys being dragged (order numbers), not targets themselves */
+  /** t pulled onto what is within a few px, unless snapping is off or Alt is held; `skip`: the keys being dragged, never targets */
   private magnetT(t: number, w: number, e: { altKey: boolean }, ends = true, skip?: ReadonlySet<unknown>): number {
     this.snapped = null;
     if (!this.magnet || e.altKey) return t;
@@ -2298,21 +2215,20 @@ export class Theater {
     // the ruler (kills, markers) over the campath lane
     const lane = y < TL_RULER ? -1 : 0;
     const key = lane === 0 ? this.path.keys.findIndex((k) => near(k.t)) : -1;
-    const lkey = lane === 0 && key < 0 ? this.lookKeys.findIndex((k) => near(k.t)) : -1;
     // the ruler only moves the playhead
     // both handles at one x: the cursor's side picks, or the range could never open to the right
     const edge = y < TL_RULER ? null : near(this.outPt) && (!near(this.inPt) || x > this.tlX(this.inPt, w)) ? "out" as const : near(this.inPt) ? "in" as const : null;
     const kills = lane < 0 ? this.killRecs.filter((k) => near(k.t)) : [];
-    return { key, edge, kills, lane, lkey };
+    return { key, edge, kills };
   }
 
-  /** a box dragged over the Camera lane's empty space: picks the nodes and look keys in its time span */
+  /** a box dragged over the Camera lane's empty space: picks the nodes in its time span */
   private camBox: { t0: number; t1: number } | null = null;
 
   private wireTimeline(): void {
     const cv = this.tl, sig = { signal: this.ac.signal };
     this.view = { a: 0, b: this.net.demo.dur };
-    let drag: { kind: "seek" | "in" | "out" | "range" | "box"; from: number; view: { a: number; b: number } } | { kind: "cam"; from: number; lead: CamKey | LookKey; t0: Map<CamKey | LookKey, number> } | null = null;
+    let drag: { kind: "seek" | "in" | "out" | "range" | "box"; from: number; view: { a: number; b: number } } | { kind: "cam"; from: number; lead: CamKey; t0: Map<CamKey, number> } | null = null;
     this.timeNav(cv);
     // the cursor in the timeline's own px, by ratio: right however the UI zoom scales its box on screen
     const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * cv.clientWidth, y: (e.clientY - r.top) / r.height * cv.clientHeight }; };
@@ -2324,24 +2240,22 @@ export class Theater {
       if (mk >= 0 && e.button === 0) { this.seek(this.markers[mk].t); this.drawBar(); return; }
       if (e.button === 2) {
         if (hit.key >= 0) this.removeKey(hit.key);
-        else if (hit.lkey >= 0) { const lk = this.lookKeys[hit.lkey]; this.edit(() => { this.lookKeys = this.lookKeys.filter((k) => k !== lk); }); this.lookVer++; if (this.tab === "visuals") this.drawSide(); }
         else if (hit.kills.length) this.removeKill(hit.kills[0]);
         return;
       }
       if (e.button !== 0) return;
-      const item = hit.key >= 0 ? this.path.keys[hit.key] : hit.lkey >= 0 ? this.lookKeys[hit.lkey] : null;
+      const item = this.path.keys[hit.key];
       if (item && !e.shiftKey) {
-        // a click on an unpicked item picks it alone (a picked one keeps the pick, to drag them all); the playhead goes to it
+        // a click on an unpicked item picks it alone (a picked one keeps the pick, to drag them all)
         if (!this.camSet().has(item)) { this.camPicks = new Set([item]); this.dsKeys = []; this.dsBlocks = []; }
-        if (hit.key >= 0) this.sel = hit.key;
+        this.sel = hit.key;
         const P = this.camSet();
         this.snap(); this.keyDrag = true;
         drag = { kind: "cam", from: tAt(p.x), lead: item, t0: new Map([...P].map((x) => [x, x.t])) };
-        if (hit.lkey >= 0) this.seek(item.t);
         this.drawSide(); this.drawBar();
         return;
       }
-      if (item) { if (this.camPicks.has(item) || (hit.key >= 0 && hit.key === this.sel)) { this.camPicks.delete(item); if (hit.key === this.sel) this.sel = -1; } else this.camPicks.add(item); this.drawSide(); this.drawBar(); return; }
+      if (item) { if (this.camPicks.has(item) || hit.key === this.sel) { this.camPicks.delete(item); if (hit.key === this.sel) this.sel = -1; } else this.camPicks.add(item); this.drawSide(); this.drawBar(); return; }
       if (e.shiftKey && p.y >= TL_RULER) { const t = this.magnetT(tAt(p.x), cv.clientWidth, e, false); this.snap(); this.rangeDrag = true; drag = { kind: "range", from: t, view: this.view }; this.inPt = this.outPt = t; this.drawBar(); return; }
       if (hit.edge) { this.snap(); this.rangeDrag = true; drag = { kind: hit.edge, from: p.x, view: this.view }; return; }
       if (hit.kills.length) { this.seek(hit.kills[0].t); this.drawBar(); return; } // a kill marker: jump to it
@@ -2391,8 +2305,8 @@ export class Theater {
         // every picked item by as much as the one held, its landing caught by the magnet; none before 0
         const d = drag, lead0 = d.t0.get(d.lead)!, first = Math.min(...d.t0.values());
         const dt = Math.max(-first, this.magnetT(lead0 + t - d.from, cv.clientWidth, e, false, new Set(d.t0.keys())) - lead0);
-        for (const [x, t0] of d.t0) x.t = Math.round((t0 + dt) * 1000) / 1000;
-        this.path.keys.sort((a, b) => a.t - b.t); this.lookKeys.sort((a, b) => a.t - b.t); this.lookVer++;
+        for (const [x, t0] of d.t0) x.t = r3(t0 + dt);
+        this.path.keys.sort((a, b) => a.t - b.t);
         const lk = this.path.keys[this.sel]; if (lk) this.sel = this.path.keys.indexOf(lk);
         this.drawBar(); this.drawTip(p);
         return;
@@ -2410,11 +2324,9 @@ export class Theater {
       if (drag?.kind === "cam") {
         // dropped on others: they are replaced, as keying there would
         const moved = new Set(drag.t0.keys()), lead = this.path.keys[this.sel];
-        const clash = (k: { t: number }) => [...moved].some((m) => m !== k && Math.abs(m.t - k.t) < 1e-3);
-        this.path.keys = this.path.keys.filter((k) => moved.has(k) || !clash(k)); this.path.unwrapAll();
-        this.lookKeys = this.lookKeys.filter((k) => moved.has(k) || !clash(k));
+        this.path.keys = this.path.keys.filter((k) => moved.has(k) || ![...moved].some((m) => Math.abs(m.t - k.t) < 1e-3)); this.path.unwrapAll();
         this.sel = lead ? this.path.keys.indexOf(lead) : -1;
-        this.lookVer++; this.keyDrag = false; this.snapEnd(); this.drawSide();
+        this.keyDrag = false; this.snapEnd(); this.drawSide();
       }
       else if (drag?.kind === "box") {
         const b = this.camBox!;
@@ -2422,7 +2334,7 @@ export class Theater {
         if (Math.abs(this.tlX(b.t1, cv.clientWidth) - this.tlX(b.t0, cv.clientWidth)) < 3) { this.camPicks.clear(); this.sel = -1; this.seek(this.magnetT(b.t0, cv.clientWidth, e)); this.drawSide(); }
         else {
           const a = Math.min(b.t0, b.t1) - 1e-6, z = Math.max(b.t0, b.t1) + 1e-6;
-          this.camPicks = new Set([...this.path.keys, ...this.lookKeys].filter((k) => k.t >= a && k.t <= z));
+          this.camPicks = new Set(this.path.keys.filter((k) => k.t >= a && k.t <= z));
           this.sel = this.path.keys.findIndex((k) => this.camPicks.has(k));
           if (this.camPicks.size) { this.dsKeys = []; this.dsBlocks = []; this.drawDope(); }
           this.drawSide();
@@ -2458,10 +2370,10 @@ export class Theater {
     const p: Vec3 = [o.x + d.x * hit.timeOfImpact, o.y + d.y * hit.timeOfImpact, o.z + d.z * hit.timeOfImpact];
     // from its last position key; its first stop goes at the playhead
     const L = A.keys.filter((k) => AXES.some((c) => k.v[c] !== undefined)), last = L.at(-1), t0 = last ? last.t : this.kt(), from = last ? sc.stateAt(A, t0).pos : p;
-    const pace = this.walkTo.pace, speed = pace === "run" ? 6 : pace === "crouch" ? 1.8 : 3.4; // [INFERIDO] PB_CHARA walk 4.2 / run 6.5 m/s, a little under (curves cut corners)
+    const pace = this.walkTo.pace, speed = pbBotSpeed(0, 1, { crouch: pace === "crouch", zoom: false, firing: false, walk: pace === "walk" });
     const dist = Math.hypot(p[0] - from[0], p[2] - from[2]), yaw = dist > 0.05 ? Math.atan2(-(p[0] - from[0]), -(p[2] - from[2])) : sc.stateAt(A, t0).yaw;
-    const t1 = Math.round((t0 + (last ? Math.max(0.2, dist / speed) : 0)) * 1000) / 1000, id = A.id;
-    const crouch = pace === "crouch", turn = Math.round((t0 + Math.min(0.15, (t1 - t0) / 3)) * 1000) / 1000;
+    const t1 = r3(t0 + (last ? Math.max(0.2, dist / speed) : 0)), id = A.id;
+    const crouch = pace === "crouch", turn = r3(t0 + Math.min(0.15, (t1 - t0) / 3));
     this.sceneEdit("Walk to", [id], () => {
       // it arrives facing the way it came, turns just after (not over the leg before), then walks; every stop says its stance
       if (last) {
@@ -2483,7 +2395,7 @@ export class Theater {
     if (!A || !B) return;
     const from = this.inPt, to = this.outPt;
     if (to - from < 0.05) { this.toast("Set an in / out range to track over (B / N)", 1600); return; }
-    const times = A.made ? Array.from({ length: Math.floor((to - from) / 0.1) + 1 }, (_, i) => Math.round((from + i * 0.1) * 1000) / 1000) : A.keys.filter((k) => k.t >= from - 1e-4 && k.t <= to + 1e-4).map((k) => k.t);
+    const times = A.made ? Array.from({ length: Math.floor((to - from) / 0.1) + 1 }, (_, i) => r3(from + i * 0.1)) : A.keys.filter((k) => k.t >= from - 1e-4 && k.t <= to + 1e-4).map((k) => k.t);
     const aims = times.map((t) => {
       const p = sc.stateAt(A, t).pos, q = sc.stateAt(B, t).pos, dx = q[0] - p[0], dz = q[2] - p[2];
       return { t, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(q[1] + 1.2 - (p[1] + 1.6), Math.hypot(dx, dz)) }; // [RECRIADO] chest and eye heights by eye
@@ -2500,13 +2412,13 @@ export class Theater {
     const n = Math.max(1, Math.min(60, this.burstN)), zone = (this.root.querySelector<HTMLSelectElement>('[name="sc-zone"]')?.value ?? "torso") as HitZone;
     const t0 = this.kt(), st = sc.stateAt(A, t0), weapon = (st.weaponId && this.weaponNames.get(st.weaponId)) || st.weapon || "";
     // [INFERIDO] 600 rpm where the weapon's fire delay is not in weapons.json
-    const db = (await weaponChoices().catch(() => null))?.db, gap = Math.max(0.05, (st.weaponId && db?.def(st.weaponId)?.fireDelay) || 0.1), id = A.id, ms = (t: number) => Math.round(t * 1000) / 1000;
+    const db = (await weaponChoices().catch(() => null))?.db, gap = Math.max(0.05, (st.weaponId && db?.def(st.weaponId)?.fireDelay) || 0.1), id = A.id;
     const hs = !!this.root.querySelector<HTMLInputElement>('[name="sc-hs"]')?.checked;
     if (!sc.stateAt(V, t0).alive) { this.toast(`${this.nameOf(V.id)} is dead there`, 1200); return; }
     let fired = 0, last = t0;
     this.sceneEdit("Burst", [id, V.id], () => {
       for (let i = 0; i < n; i++) {
-        const t = ms(t0 + i * gap), vs = sc.stateAt(V, t);
+        const t = r3(t0 + i * gap), vs = sc.stateAt(V, t);
         if (!vs.alive) break; // dead already: no more shots, and no second kill
         fired++; last = t;
         const point: Vec3 = [vs.pos[0], vs.pos[1] + (zone === "head" ? 1.6 : zone === "torso" ? 1.2 : 0.6), vs.pos[2]];
@@ -2626,7 +2538,7 @@ export class Theater {
   }
 
   private wireGraph(): void {
-    const cv = this.ge, sig = { signal: this.ac.signal }, ms = (t: number) => Math.round(t * 1000) / 1000;
+    const cv = this.ge, sig = { signal: this.ac.signal };
     const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * cv.clientWidth, y: (e.clientY - r.top) / r.height * cv.clientHeight }; };
     cv.addEventListener("mousedown", (e) => {
       const A = this.selActor(), p = at(e), hit = this.graphHit(p.x, p.y, cv.clientWidth, cv.clientHeight);
@@ -2648,7 +2560,6 @@ export class Theater {
       const picks = this.keySel.map((i) => A.keys[i]).filter((k) => k && k.v[c.ch] !== undefined && k.o !== undefined).map((k) => ({ o: k.o!, t0: k.t, v0: c.of(k.v[c.ch]) }));
       // one undo step for the whole drag, taken before it starts
       this.undoStack.push(this.snapNow([A.id], picks.length > 1 ? `Graph edit (${picks.length} keys)` : "Graph edit"));
-      this.redoStack = [];
       this.keyDrag = true;
       this.gDrag = { c: hit.c, lead: A.keys[hit.idx].o!, picks, x0: p.x, y0: p.y, lo: r[0], hi: r[1], tOn: false, vOn: false, moved: false, keys0: A.keys.slice(), now: picks.map((pk) => pk.o) };
       this.gVer++; this.drawGraph();
@@ -2675,7 +2586,7 @@ export class Theater {
         const lead = d.picks.find((pk) => pk.o === d.lead) ?? d.picks[0];
         // no picked key before 0
         const to = this.magnetT(lead.t0 + this.tlT(p.x, cv.clientWidth) - this.tlT(d.x0, cv.clientWidth), cv.clientWidth, e, false, new Set(d.picks.map((pk) => pk.o)));
-        const shift = Math.max(ms(to) - lead.t0, -Math.min(...d.picks.map((pk) => pk.t0)));
+        const shift = Math.max(r3(to) - lead.t0, -Math.min(...d.picks.map((pk) => pk.t0)));
         if (Math.abs(shift) > 1e-4) d.now = sc.moveChans(A.id, d.now, [c.ch], shift);
       }
       d.moved = true;
@@ -2714,13 +2625,13 @@ export class Theater {
       this.snapped = null;
       const A = this.selActor();
       if (A) this.keySel = d.now.map((o) => A.keys.findIndex((k) => k.o === o)).filter((i) => i >= 0);
-      if (d.moved) this.sceneChanged(); else { this.undoStack.pop(); this.gVer++; this.drawGraph(); }
+      if (d.moved) { this.redoStack = []; this.sceneChanged(); } else { this.undoStack.pop(); this.gVer++; this.drawGraph(); }
     }, sig);
     cv.addEventListener("dblclick", (e) => {
       const A = this.selActor(), p = at(e);
       if (!A || this.graphHit(p.x, p.y, cv.clientWidth, cv.clientHeight)) return;
       // a key on every shown curve at that time, holding the values the curves have there
-      const t = ms(Math.max(0, this.tlT(p.x, cv.clientWidth))), st = this.net.scene.stateAt(A, t), vals: KeyVals = {};
+      const t = r3(Math.max(0, this.tlT(p.x, cv.clientWidth))), st = this.net.scene.stateAt(A, t), vals: KeyVals = {};
       for (const c of GRAPH) if (this.gShow.has(c.k)) Object.assign(vals, { [c.ch]: structuredClone(chanOf(st, c.ch)) });
       if (Object.keys(vals).length) this.sceneEdit("Key curves", [A.id], () => this.net.scene.setKey(A.id, t, vals));
     }, sig);
@@ -2757,7 +2668,6 @@ export class Theater {
       for (let i = keyFrom(L, this.tlT(x - 5, w)); i < L.length && L[i].t <= to; i++) { const dx = Math.abs(this.tlX(L[i].t, w) - x); if (dx <= gap) { gap = dx; ko = L[i].o; } }
       return { row, run: null, mode: "body", ko };
     }
-    // a lane's block is its own row's
     // a block under the pointer first; else an end within 6 px outside one grips it, so a sliver can still be stretched
     let near: { row: number; run: { a: number; b: number; v?: unknown }; mode: "a" | "b" } | null = null, gap = 6;
     for (const m of membersOf(row)) {
@@ -2904,16 +2814,16 @@ export class Theater {
     const cv = this.ds, sig = { signal: this.ac.signal };
     const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * cv.clientWidth, y: (e.clientY - r.top) / r.height * cv.clientHeight }; };
     const tAt = (x: number) => Math.max(0, Math.min(this.net.demo.dur, this.tlT(x, cv.clientWidth)));
-    const ms = (t: number) => Math.round(t * 1000) / 1000;
     cv.addEventListener("mousedown", (e) => {
       const p = at(e), hit = this.dopeHit(p.x, p.y, cv.clientWidth);
-      if (e.button === 2) { this.dopeMenu(e, hit, ms(tAt(p.x))); return; }
+      if (e.button === 2) { this.dopeMenu(e, hit, r3(tAt(p.x))); return; }
       if (e.button !== 0) return;
       this.dropCamPick(); // one selection: the dope sheet's picks or the Camera lane's
       if (hit.ko !== undefined) {
         // Shift adds or drops a key; a plain click on a picked one keeps the pick, to drag them all
         const me = { r: hit.row, o: hit.ko }, has = this.dsKeys.some((k) => k.r === me.r && k.o === me.o);
-        if (e.shiftKey) this.dsKeys = has ? this.dsKeys.filter((k) => k.r !== me.r || k.o !== me.o) : [...this.dsKeys, me];
+        if (e.shiftKey && has) { this.dsKeys = this.dsKeys.filter((k) => k.r !== me.r || k.o !== me.o); this.drawDope(); return; }
+        if (e.shiftKey) this.dsKeys = [...this.dsKeys, me];
         else if (!has) { this.dsKeys = [me]; this.dsBlocks = []; }
         const A = this.selActor();
         this.dsKeyDrag = { from: tAt(p.x), shift: 0, skip: this.dragKeys(A) };
@@ -2965,17 +2875,17 @@ export class Theater {
       if (kd && A) {
         // no key or block before 0; the magnet catches the lead one's landing
         const first = Math.min(...this.dsKeys.map((p) => A.keys.find((k) => k.o === p.o)?.t ?? 0), ...this.liveBlocks(A).map((p) => p.a)), t = tAt(at(e).x);
-        kd.shift = ms(Math.max(-first, this.magnetT(first + t - kd.from, cv.clientWidth, e, false, kd.skip) - first));
+        kd.shift = r3(Math.max(-first, this.magnetT(first + t - kd.from, cv.clientWidth, e, false, kd.skip) - first));
         this.drawDope();
         snapTip(at(e));
         return;
       }
       const d = this.dsDrag;
       if (!d) { return; }
-      const dt = ms(tAt(at(e).x) - d.from), { a, b } = d.run;
-      if (d.mode === "body") { const s = Math.max(-a, dt); d.da = ms(a + s); d.db = ms(b + s); }
-      else if (d.mode === "a") d.da = ms(Math.max(0, Math.min(b - 0.01, a + dt)));
-      else d.db = ms(Math.min(this.net.demo.dur, Math.max(a + 0.01, b + dt)));
+      const dt = r3(tAt(at(e).x) - d.from), { a, b } = d.run;
+      if (d.mode === "body") { const s = Math.max(-a, dt); d.da = r3(a + s); d.db = r3(b + s); }
+      else if (d.mode === "a") d.da = r3(Math.max(0, Math.min(b - 0.01, a + dt)));
+      else d.db = r3(Math.min(this.net.demo.dur, Math.max(a + 0.01, b + dt)));
       // Alt is spent on the copy, so a copy still snaps
       const me = d.copy ? { altKey: false } : e, w = cv.clientWidth;
       if (A && d.row >= 0 && d.mode === "body") {
@@ -3034,8 +2944,8 @@ export class Theater {
     }, sig);
     cv.addEventListener("dblclick", (e) => {
       const p = at(e), hit = this.dopeHit(p.x, p.y, cv.clientWidth);
-      if (hit.row >= KR && hit.ko === undefined) this.keyRow(hit.row - KR, ms(tAt(p.x)));
-      else if (hit.row >= 0 && hit.row < KR && !hit.run) this.addBlock(hit.row, ms(tAt(p.x)), e);
+      if (hit.row >= KR && hit.ko === undefined) this.keyRow(hit.row - KR, r3(tAt(p.x)));
+      else if (hit.row >= 0 && hit.row < KR && !hit.run) this.addBlock(hit.row, r3(tAt(p.x)), e);
     }, sig);
     cv.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
     // zoom and pan as the timeline above it
@@ -3126,17 +3036,17 @@ export class Theater {
   /** the other picked blocks under an end drag of a picked one: each end moves as far, never past its other end or the demo's */
   private alongside(A: SceneActor, d: NonNullable<Theater["dsDrag"]>): NonNullable<Theater["dsDrag"]>[] {
     if (d.mode === "body" || d.copy) return [];
-    const ms = (t: number) => Math.round(t * 1000) / 1000, dt = d.mode === "a" ? d.da - d.run.a : d.db - d.run.b;
+    const dt = d.mode === "a" ? d.da - d.run.a : d.db - d.run.b;
     return this.liveBlocks(A).flatMap((p) => (p.r === d.row && Math.abs(p.a - d.run.a) < 1e-6 ? [] : [{
       ...d, row: p.r, run: { a: p.a, b: p.b },
-      da: d.mode === "a" ? ms(Math.max(0, Math.min(p.b - 0.01, p.a + dt))) : p.a,
-      db: d.mode === "b" ? ms(Math.min(this.net.demo.dur, Math.max(p.a + 0.01, p.b + dt))) : p.b,
+      da: d.mode === "a" ? r3(Math.max(0, Math.min(p.b - 0.01, p.a + dt))) : p.a,
+      db: d.mode === "b" ? r3(Math.min(this.net.demo.dur, Math.max(p.a + 0.01, p.b + dt))) : p.b,
     }]));
   }
 
   /** a block dropped where d puts it, inside a scene edit; returns the death clips to set back once the scene is rebuilt */
   private placeBlock(A: SceneActor, d: NonNullable<Theater["dsDrag"]>): DeathMove[] {
-    const id = A.id, sc = this.net.scene, ms = (t: number) => Math.round(t * 1000) / 1000;
+    const id = A.id, sc = this.net.scene;
     const R = DOPE[d.row], vals = this.groupAt(A, R, d.run.a + 1e-3), rest = this.restOf(A, R, d.run.a, vals, d.run.b), dt = d.da - d.run.a, body = d.mode === "body";
     // the last block runs to the end: moved by its body or start it still does
     const open = d.run.b >= this.net.demo.dur - 1e-6, to = open ? Infinity : d.run.b, nTo = open && d.mode !== "b" ? Infinity : d.db;
@@ -3153,9 +3063,9 @@ export class Theater {
     const kt = (t: number) => (R.c === "alive" ? d.da - Math.min(Math.max(d.run.a - t, 0), 0.05) : t + dt);
     const moved = new Set(sc.events.flatMap((e) => (own(e.r) && e.r.t >= lo && e.r.t <= hi ? [e.r] : [])));
     for (const r of [...moved]) { const b = r.k === "throw" ? this.boomOf(r) : undefined; if (b) moved.add(b); }
-    sc.events = sc.events.map((e) => (moved.has(e.r) ? { r: { ...e.r, t: ms(Math.max(0, kt(e.r.t))) }, o: e.o } : e)).sort((p, q) => p.r.t - q.r.t || p.o - q.o);
+    sc.events = sc.events.map((e) => (moved.has(e.r) ? { r: { ...e.r, t: r3(Math.max(0, kt(e.r.t))) }, o: e.o } : e)).sort((p, q) => p.r.t - q.r.t || p.o - q.o);
     sc.touchEvents();
-    if (R.c === "alive" && !A.made) sc.setRange(id, d.da, Math.max(d.da, ms(d.db - 0.001)), { pos: [...sc.stateAt(A, d.da).pos] as Vec3, vel: [0, 0, 0] });
+    if (R.c === "alive" && !A.made) sc.setRange(id, d.da, Math.max(d.da, r3(d.db - 0.001)), { pos: [...sc.stateAt(A, d.da).pos] as Vec3, vel: [0, 0, 0] });
     return clips;
   }
 
@@ -3202,7 +3112,6 @@ export class Theater {
         this.sceneEdit(from > run.a ? "Swap weapon" : "Weapon", [A.id], () => this.net.scene.fill(A.id, from, to, { weaponId: w.itemId, weaponSlot: w.slot, weapon: this.weaponNames.get(w.itemId) ?? w.label }));
         this.preloadArms([w.itemId]);
       };
-      // the guns this player holds in the demo first, any other from the list
       // a recorded skin the list folds into its twin is found by name
       const held = [...new Set(this.net.weaponsOf(A.id).flatMap((h) => this.weaponList.find((w) => String(w.itemId) === h.key) ?? this.weaponList.find((w) => w.label === (this.weaponNames.get(+h.key) ?? h.name)) ?? []))];
       const guns = (pick: (w: W) => void): MenuItem[] => [...held.map((w) => ({ label: w.label, on: w.itemId === cur, run: () => pick(w) })),
@@ -3246,12 +3155,12 @@ export class Theater {
   private moveDsKeys(dt: number | ((t: number) => number), what = "Move keys"): void {
     const A = this.selActor();
     if (!A) return;
-    const ms = (t: number) => Math.round(t * 1000) / 1000, s = typeof dt === "number" ? dt : 0, blocks = s ? this.liveBlocks(A) : [], clips: DeathMove[] = [];
+    const s = typeof dt === "number" ? dt : 0, blocks = s ? this.liveBlocks(A) : [], clips: DeathMove[] = [];
     this.sceneEdit(blocks.length && what === "Move keys" ? "Move" : what, [A.id], () => {
       const sc = this.net.scene;
       // the leading block first, so none lands on one still to move
-      for (const p of [...blocks].sort((x, y) => (y.a - x.a) * Math.sign(s))) clips.push(...this.placeBlock(A, { row: p.r, run: p, mode: "body", from: 0, da: ms(p.a + s), db: ms(p.b + s), copy: false }));
-      this.dsBlocks = blocks.map((p) => ({ r: p.r, a: ms(p.a + s), b: ms(p.b + s) }));
+      for (const p of [...blocks].sort((x, y) => (y.a - x.a) * Math.sign(s))) clips.push(...this.placeBlock(A, { row: p.r, run: p, mode: "body", from: 0, da: r3(p.a + s), db: r3(p.b + s), copy: false }));
+      this.dsBlocks = blocks.map((p) => ({ r: p.r, a: r3(p.a + s), b: r3(p.b + s) }));
       this.dsKeys = KEYROWS.flatMap((R, i) => {
         const os = this.dsKeys.filter((p) => p.r === KR + i).map((p) => p.o);
         return os.length ? sc.moveChans(A.id, os, R.chans, dt).map((o) => ({ r: KR + i, o })) : [];
@@ -3312,8 +3221,7 @@ export class Theater {
     if (R.c === "firing") this.clearFire(A.id, run.a, to);
   }
 
-  /** a recorded shot's "fire" action (a trigger-up tick) taken off where its block was: the torsoAction before it holds on
-   *  there, so a zoom or reload it sat in stays as it was */
+  /** back to the torsoAction before it, so a zoom or reload the shot sat in stays */
   private clearFire(id: string, a: number, b: number): void {
     this.net.scene.unsetRange(id, a, b - 1e-3, ["torsoAction"], (v) => v === "fire");
   }
@@ -3323,8 +3231,7 @@ export class Theater {
     return this.rightOf(this.net.scene.channelAt(A, "weaponId", t) as number | undefined)?.kind;
   }
 
-  /** what a weapon's right click does: a melee heavy attack, an extension (named), else a zoom (every other gun zooms or
-   *  scopes, WeaponSystem.pressZoom; on a grenade it does nothing) */
+  /** else a zoom: every other gun zooms or scopes (WeaponSystem.pressZoom) */
   private rightOf(wid: number | undefined): { kind: RightClick; name?: string } | undefined {
     const d = wid ? this.weaponDb?.def(wid) : undefined;
     if (!d) return undefined;
@@ -3334,8 +3241,7 @@ export class Theater {
     return ext ? { kind: "ext", name: ext } : { kind: "scope" };
   }
 
-  /** "Other weapon…": every weapon by slot, searchable, with its icon and its right-click mode; the player's own first; ↑ ↓ and
-   *  Enter pick from the search field */
+  /** "Other weapon…": a searchable list, the player's own weapons first */
   private weaponPicker(e: MouseEvent, cur: unknown, held: readonly Theater["weaponList"][number][], pick: (w: Theater["weaponList"][number]) => void): void {
     const L = this.weaponList, groups = [...new Set(L.map((w) => w.group))], items: MenuItem[] = [];
     const cap = (g: string) => g.charAt(0).toUpperCase() + g.slice(1);
@@ -3392,7 +3298,7 @@ export class Theater {
     const A = this.selActor(), R = DOPE[row];
     if (!A || !R?.make) return;
     if (R.right && this.weaponDb && R.right !== this.rightKind(A, t)) { this.toast(`The weapon in hand has no ${R.noun.replace(/^an? /, "")}`, 1200); return; }
-    const w = this.ds.clientWidth, a = this.magnetT(t, w, e, false), b = this.magnetT(Math.round((a + R.add) * 1000) / 1000, w, e, false), end = b > a ? b : a + R.add;
+    const w = this.ds.clientWidth, a = this.magnetT(t, w, e, false), b = this.magnetT(r3(a + R.add), w, e, false), end = b > a ? b : a + R.add;
     this.snapped = null;
     this.sceneEdit("Add block", [A.id], () => {
       this.net.scene.fill(A.id, a, end, structuredClone(R.make!));
@@ -3415,7 +3321,6 @@ export class Theater {
     if (this.snapped) lines.push(`<b>Snapped to ${esc(this.snapped)}</b> · hold Alt to move freely`);
     else if (hit.key >= 0) { const k = this.path.keys[hit.key]; lines.push(`Node ${hit.key + 1} · ${fmt(k.t)} · ${k.fov.toFixed(0)}°`); }
     else if (hit.edge) lines.push(`${hit.edge === "in" ? "In" : "Out"} point · drag to move it`);
-    else if (hit.lkey >= 0) lines.push(`Look key · ${fmt(this.lookKeys[hit.lkey].t)} · drag to move it, right-click to delete`);
     for (const k of hit.kills.slice(0, 3)) lines.push(`${fmt(k.t)} ${name(k.e.killerId)} ▸ ${name(k.e.victimId)} · ${esc(k.e.weapon)}${k.e.headshot ? " · Headshot" : ""}`);
     const html = lines.join("<br>");
     tip.style.display = "block";
@@ -3464,7 +3369,7 @@ export class Theater {
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     // repainted only when what it shows changes (a resize changes w / h / dpr, so the cleared canvas is always redrawn)
     const team = this.teamOf(), me = this.host.game.observedId;
-    const bar = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${this.inPt}|${this.outPt}|${this.sel}|${me}|${[...team.values()].join()}|${JSON.stringify(this.path.keys)}|${this.sceneVer}|${this.lookVer}|${JSON.stringify(this.markers)}|${this.actorSel}|${this.camBox ? `${this.camBox.t0},${this.camBox.t1}` : ""}|${[...this.camPicks].map((k) => `${this.path.keys.indexOf(k as CamKey)}.${this.lookKeys.indexOf(k as LookKey)}`).join()}`;
+    const bar = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${this.inPt}|${this.outPt}|${this.sel}|${me}|${[...team.values()].join()}|${JSON.stringify(this.path.keys)}|${this.sceneVer}|${JSON.stringify(this.markers)}|${this.actorSel}|${this.camBox ? `${this.camBox.t0},${this.camBox.t1}` : ""}|${[...this.camPicks].map((k) => this.path.keys.indexOf(k)).join()}`;
     this.drawDope();
     this.drawGraph();
     if (bar === this.barSig) return;
@@ -3524,10 +3429,7 @@ export class Theater {
       g.fillStyle = "rgba(90,160,255,.35)"; g.fillRect(X(this.path.start), R + 3, X(this.path.end) - X(this.path.start), 3);
       this.drawSpeed(g, w, h, X);
     }
-    // look keys: green squares under the nodes
-    g.fillStyle = "#58c46e";
     const P = this.camSet();
-    for (const k of this.lookKeys) { const x = X(k.t); g.fillStyle = "#58c46e"; g.fillRect(x - 3, k1 - 9, 6, 6); if (P.has(k)) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.strokeRect(x - 3.5, k1 - 9.5, 7, 7); } }
     if (this.camBox) { const b = this.camBox, x0 = X(Math.min(b.t0, b.t1)); selBox(g, x0, R, X(Math.max(b.t0, b.t1)) - x0, h - R); }
     this.path.keys.forEach((k, i) => {
       const x = X(k.t), y = (R + k1) / 2;
@@ -3589,7 +3491,7 @@ export class Theater {
     if (this.tab === "scene") {
       this.sceneSig = this.sceneSigNow();
       const sc = this.net.scene, roster = this.net.roster(), a = this.selActor();
-      if (!this.weaponList.length) void weaponChoices().then((w) => { this.weaponList = w.list; this.weaponNames = w.names; if (this.tab === "scene") this.drawSide(); }).catch(() => {});
+      if (!this.weaponList.length) void weaponChoices().then((w) => { this.weaponList = w.list; this.weaponNames = w.names; if (w.list.length && this.tab === "scene") this.drawSide(); }).catch(() => {});
       const outl = roster.map((r) => {
         const x = sc.actors.get(r.id), n = x?.keys.length ?? 0;
         return `<div class="item ${r.id === this.actorSel || this.actorMulti.includes(r.id) ? "on" : ""}" data-sa="${esc(r.id)}"><span class="dot" style="background:${TEAM[r.team ? 1 : 0].color}"></span><span class="who">${esc(r.name)}</span><span class="kc">${x ? this.actorStatus(x) : ""}${x?.made ? "added" : "recorded"} · ${n} key${n === 1 ? "" : "s"}</span>${x ? `<button class="eye${x.keys.some((k) => k.v.hidden) ? " on" : ""}" data-hide="${esc(r.id)}" title="${x.keys.some((k) => k.v.hidden) ? "Hidden for part or all of the scene: click to show it throughout" : "Hide it for the whole scene (the Hidden row hides it over a stretch)"}">${EYE}</button>` : ""}</div>`;
@@ -3622,8 +3524,6 @@ export class Theater {
       const opts = (k: keyof Look, list: [string | number, string][]) => `<select data-look="${k}" style="flex:1;min-width:0">${list.map(([v, t]) => `<option value="${v}" ${v === l[k] ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
       body.innerHTML = `<div class="row"><select name="looksel" style="flex:1;min-width:0">${(this.lookNames ?? []).map((n) => `<option ${n === this.lookName ? "selected" : ""}>${esc(n)}</option>`).join("") || "<option value=\"\">No saved looks</option>"}</select>${btn("lookLoad", "Load")}${btn("lookDel", "✕")}</div>
         <div class="row"><input name="lookname" placeholder="Look name" value="${esc(this.lookName)}" style="flex:1;min-width:0">${btn("lookSave", "Save")}${btn("lookReset", "Map default")}</div>
-        ${((here) => `<div class="sect">Animation<span class="hint">${this.lookKeys.length ? `${this.lookKeys.length} key${this.lookKeys.length > 1 ? "s" : ""}` : "not animated"}</span>${btn("lookKey", here ? "◆ Update key" : "◇ Key look")}${here ? btn("lookUnkey", "Delete key") : ""}${this.lookKeys.length ? btn("lookClear", "Clear") : ""}</div>
-        <div class="hint">${this.lookKeys.length ? "The look follows its keys (green on the Camera lane); every change keys the playhead." : "Key the look at two times to fade between them: light, fog, sky tint, occlusion."}</div>`)(this.lookKeys.some((k) => Math.abs(k.t - this.kt()) <= 1e-4))}
         ${head("World")}${row("Lit areas", color("worldLitColor") + slider("worldLit", 0, 3, 0.05))}
         ${row("Shade", color("worldShadeColor") + slider("worldShade", 0, 3, 0.05))}
         ${head("Players")}${row("Sun", color("sunColor") + slider("sunStrength", 0, 3, 0.05))}
@@ -3683,7 +3583,7 @@ export class Theater {
         ["Ctrl + ← / →", "Pause and step to the next key (the selected player's, else anyone's; hold to keep stepping)"], ["B / N", "Set in / out point"], ["O", "Loop the in / out range"],
         ["Wheel / middle drag", "Over the timeline, dope sheet or graph: zoom (Shift + wheel pans) / pan"], ["Timeline Shift + drag", "Set the in / out range (or drag its brackets)"],
         ["Kill (on the ruler)", "Click to jump to it, hover for who and how, right-click to remove the kill"],
-        ["Ruler", "Drag to scrub the playhead"], ["Camera lane", "Click a dolly node or look key (green) to pick it, Shift + click for more, drag over empty space to box-pick; drag to retime them all, right-click deletes one, Ctrl + A picks them all"],
+        ["Ruler", "Drag to scrub the playhead"], ["Camera lane", "Click a dolly node to pick it, Shift + click for more, drag over empty space to box-pick; drag to retime them all, right-click deletes one"],
         ["M", "Marker at the playhead: click it on the ruler to go there, double-click to rename, right-click to delete"],
         ["", "Camera"],
         ["F", "Free camera"], ["F2 / F3", "First / third person"], ["[ / ]", "Previous / next player"], ["W A S D", "Move (free camera)"], ["Q / E", "Down / up"],
@@ -3692,8 +3592,7 @@ export class Theater {
         ["K / L / J", "Add a dolly node / clear the nodes / play the dolly path"], ["Click node", "Select it (Shift + click: more); drag its handles to edit, and every picked node moves and turns with it"],
         ["", "Players (Scene tab)"],
         ["Click player", "Select it, in the viewport or the list (a hidden one where it stands)"], ["Shift + click", "Add it to the selection or drop it"], ["Drag in the viewport", "Box-select the players and dolly nodes in it (Shift adds)"],
-        ["Ctrl + A / Esc", "Select every player / back to the first; over the dope sheet or graph, Ctrl + A picks every key it shows (the graph: the shown curves' keys)"], ["R", "Move / rotate handles (the whole selection moves and turns together)"],
-        ["Ctrl + D", "Duplicate the selection"],
+        ["Esc", "Back to the first selected player"], ["R", "Move / rotate handles (the whole selection moves and turns together)"],
         ["Place stops", "Walk to: click the floor for each stop of a made player (Esc ends)"],
         ["Drag a number field", "Scrub the value sideways (Shift fine, Ctrl coarse); a click types in it"],
         ["", "Keys"],
@@ -3702,7 +3601,7 @@ export class Theater {
         ["Alt + ← / →", "Nudge the picked keys a frame at the render fps (Shift: ten)"], ["Alt + drag the first / last picked key", "Stretch the picked keys about the other end"], ["Ctrl + C / V", "Copy the picked keys / paste them at the playhead"],
         ["T", "Picked keys (or the one at the playhead) to the next blend: Bezier, Ease in / out, Linear, Constant"],
         ["F9", "Picked keys (or the one at the playhead) to Ease in / out (Easy Ease)"], ["Right-click a panel key button", "That row's blend at the playhead"],
-        ["Delete / Backspace", "Remove the picked keys and blocks, or the picked dolly nodes and look keys"], ["On a picked key", "With the playhead on a picked key, a handle drag or scrubbed number changes every picked key on its row by as much; a typed number sets them all to it (After Effects)"],
+        ["Delete / Backspace", "Remove the picked keys and blocks, or the picked dolly nodes"], ["On a picked key", "With the playhead on a picked key, a handle drag or scrubbed number changes every picked key on its row by as much; a typed number sets them all to it (After Effects)"],
         ["Action rows", "Drag a block (shot, reload, weapon, crouch, jump, hidden, death) to move it, its ends to retime it, Alt + drag to copy; double-click a row to add one. Only the rows the player uses show"],
         ["Right-click a block", "Delete it; on a death, pick its animation (a moved death keeps it)"],
         ["Right-click empty rows", "Add a position or aim key, shots, a reload, a crouch, a jump, a hidden stretch or a death there"],
@@ -3746,8 +3645,8 @@ export class Theater {
     const deg = (r: number) => (r * 180) / Math.PI;
     const victims = this.net.roster().filter((r) => r.id !== id), choice = this.choice;
     const team = TEAM[a.team ? 1 : 0];
-    if (!this.charas.length) void charaChoices().then((c) => { this.charas = c; if (this.tab === "scene") this.drawSide(); });
-    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h; if (this.tab === "scene") this.drawSide(); });
+    if (!this.charas.length) void charaChoices().then((c) => { this.charas = c; if (c.length && this.tab === "scene") this.drawSide(); });
+    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h; if (h.length && this.tab === "scene") this.drawSide(); });
     // the look: the whole demo's (the game sets it once a match), so no keys
     const nm = this.net.nameOf(id), ch = this.net.charaOf(id), hat = this.net.hatOf(id), worn = actorEquip(id);
     const recModel = ch.edited ? undefined : this.charas.find((c) => c.itemId === ch.chara)?.label;
@@ -3998,7 +3897,6 @@ export class Theater {
     try {
       this.looks.set(await readLook(n, this.looks.base));
       this.lookName = n;
-      if (this.lookKeys.length) this.keyLook();
       this.drawSide();
       this.toast(`Look "${n}" loaded`);
     } catch (e) {
@@ -4037,8 +3935,8 @@ export class Theater {
     if (this.tab === "scene") this.drawSide(); // the list's edit markers
   }
 
-  /** scene or player edits, or camera work / look keys, not in the file yet */
-  private unsaved(): boolean { return this.dirty || this.undoState() !== this.openState; }
+  /** scene or player edits, or camera work, not in the file yet */
+  private unsaved(): boolean { return this.dirty || JSON.stringify(this.stage()) !== this.openState; }
   private showSave(): void {
     const v = this.unsaved();
     for (const a of ["save", "discard"]) { const el = this.root.querySelector<HTMLElement>(`[data-a="${a}"]`); if (el) el.style.display = v ? "" : "none"; }
@@ -4055,9 +3953,9 @@ export class Theater {
     if (!this.selActor()) this.actorSel = null;
     this.actorMulti = this.actorMulti.filter((x) => this.net.scene.actors.has(x));
     this.keySel = []; this.dsBlocks = [];
-    // the camera work and look keys as saved
-    const st = JSON.parse(this.openState) as { keys: CamKey[]; in: number; out: number; looks: LookKey[]; track: string | null; markers?: Marker[] };
-    this.path.keys = st.keys; this.inPt = st.in; this.outPt = st.out; this.lookKeys = st.looks; this.camTrack = st.track; this.markers = st.markers ?? []; this.lookVer++; this.sel = -1;
+    // the camera work as saved
+    const st = JSON.parse(this.openState) as { keys: CamKey[]; track: string | null; markers: Marker[] };
+    this.path.keys = st.keys; this.camTrack = st.track; this.markers = st.markers; this.sel = -1;
     if (this.mode === "dolly" && this.path.keys.length < 2) this.leaveDolly();
     // undo steps from before the discard would bring its edits back half-way
     this.undoStack = []; this.redoStack = [];
@@ -4109,11 +4007,9 @@ export class Theater {
   private async save(): Promise<void> {
     try {
       // everything this save writes, taken now: the demo itself takes it only once the file is written (Discard goes back to the last file)
-      const d = this.net.demo, file = this.net.snapshot(), stage = this.undoState(), ver = this.sceneVer, len = this.net.scene.len;
-      // the camera work and look keys go with it; a whole-demo range and no keys are no stage
-      const full = this.inPt <= 1e-6 && this.outPt >= d.dur - 1e-6;
-      const st = this.path.keys.length || this.lookKeys.length || !full || this.camTrack || this.markers.length
-        ? { ...(this.path.keys.length ? { campath: this.path.keys } : {}), ...(full ? {} : { range: [this.inPt, this.outPt] as [number, number] }), ...(this.lookKeys.length ? { looks: this.lookKeys } : {}), ...(this.camTrack ? { track: this.camTrack } : {}), ...(this.markers.length ? { markers: this.markers } : {}) }
+      const d = this.net.demo, file = this.net.snapshot(), stage = JSON.stringify(this.stage()), ver = this.sceneVer, len = this.net.scene.len;
+      const st = this.path.keys.length || this.camTrack || this.markers.length
+        ? { ...(this.path.keys.length ? { campath: this.path.keys } : {}), ...(this.camTrack ? { track: this.camTrack } : {}), ...(this.markers.length ? { markers: this.markers } : {}) }
         : undefined;
       const out: Demo = { ...d, ...file, stage: st };
       const edits = demoEdits(out); // what this save writes, not an edit made while it runs
