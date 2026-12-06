@@ -168,6 +168,8 @@ export async function loadDemo(name: string): Promise<Demo> {
   for (const l of lines.slice(1)) { try { recs.push(JSON.parse(l) as DemoRecord); } catch { lost++; } }
   // demos recorded before PlayerState.silencer became ext
   for (const r of recs) if (r.k === "state" && "silencer" in r.s) r.s.ext = (r.s as { silencer?: boolean }).silencer;
+  // demos recorded before 2026-12-06 named a bot's weapon alone, and bots then only ever held the K-2 (103004)
+  for (const r of recs) if (r.k === "state" && r.s.bot && r.s.weaponId === undefined && r.s.weapon === "K-2") r.s.weaponId = 103004;
   return { ...head, name, dur: Math.max(head.len ?? 0, recs.length ? recs[recs.length - 1].t : 0), recs, ...(lost ? { lost } : {}), ...(cut ? { cut } : {}) };
 }
 

@@ -123,6 +123,8 @@ export interface PbWeaponBlock {
   dualId?: number;
   /** the single item whose Extension2 Dual points at this dual item (118001 -> 104013): the way back */
   dualOf?: number;
+  /** Weapon.pef ClassMeta: the client class the weapon is built as (WeaponShotGun3 = every M1887 and the WaterGun) */
+  classMeta?: string;
   damage?: number; damageMax?: number; fireDelay?: number; range?: number; dpdRate?: number;
   helmetPenetrate?: number; helmetPenetrateStr?: number; bulletWeight?: number;
   loadBullet?: number; maxBullet?: number; fireBulletCount?: number; fireDecBulletCount?: number;

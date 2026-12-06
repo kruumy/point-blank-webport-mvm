@@ -911,7 +911,7 @@ export class Viewmodel {
   private resumeShot(part: "arms" | "gun"): void {
     const s = this.lastShot, age = s ? this.t - s.t : 0;
     if (!s || s.tok !== this.token || age > 3) return;
-    // bolt / pump: LoadBullet follows the 1-frame Fire at once, so a shot that old is mid-cycle
+    // bolt / pump: a LoadBullet started after this shot (its fire phase over) is mid-cycle
     const b = this.lastBolt, boltAge = b ? this.t - b.t : 0;
     if (b && b.tok === this.token && b.t >= s.t && boltAge < b.dur) {
       if (part === "arms") { if (this.rigActive && this.rig!.loadBullet(b.dur)) this.rig!.ageShot(boltAge); }
@@ -957,6 +957,7 @@ export class Viewmodel {
       this.ejectL.position.set(0, 0, 0);
       (l.muzzle ?? l.object).add(this.muzzleL);
       (l.eject ?? l.object).add(this.ejectL);
+      this.hasEjectL = !!l.eject;
       void inst; // the right instance keeps the weapon animator (slide / magazine)
       // each blade plays its own Change clip (dual_left_change / dual_right_change): the flip of the draw; dual guns
       // (Uzi, Scorpion Vz61: LoadMag1PV_DualGun_Left / _Right, 3.87 s each) reload both guns with their own clip
@@ -975,6 +976,13 @@ export class Viewmodel {
     this.eject.position.set(0, 0, 0);
     (inst.muzzle ?? inst.object).add(this.muzzle);
     (inst.eject ?? inst.object).add(this.eject);
+    this.hasEject = !!inst.eject;
+  }
+  private hasEject = false;
+  private hasEjectL = false;
+  /** the firing gun's model has an EmptyCartridgeFXDummy: without one (revolvers, Cerberus) the client ejects nothing (0x611c70) */
+  get canEject(): boolean {
+    return this.dual && this.side === "L" ? this.hasEjectL : this.hasEject;
   }
 
   /** FXDummy of the hand that fires (dual: `side`) */
@@ -1027,8 +1035,12 @@ export class Viewmodel {
     this.rig!.melee(true);
     return this.rig!.stateDur("SecondaryAttack");
   }
-  /** bolt rifles: LoadBullet on the arms and on the weapon (bolt) over the LoadBulletTime cycle, scoped shots too */
-  loadBullet(): void {
+  /** a lever / bolt cycle waiting for its shot's fire phase to end; a newer shot or another weapon drops it */
+  private boltDue: { at: number; tok: number; shot: Viewmodel["lastShot"] } | null = null;
+  /** bolt rifles: LoadBullet on the arms and on the weapon (bolt) over the LoadBulletTime cycle, scoped shots too; `wait` s after the shot */
+  loadBullet(wait = 0): void {
+    if (wait > 0) { this.boltDue = { at: this.t + wait, tok: this.token, shot: this.lastShot }; return; }
+    this.boltDue = null;
     const t = (this.lastDef?.params.loadBulletTime ?? 0) / this.reloadScale;
     if (t <= 0) return;
     this.lastBolt = { t: this.t, dur: t, tok: this.token };
@@ -1093,6 +1105,8 @@ export class Viewmodel {
 
   update(dt: number, camera: THREE.Camera, speed: number, grounded: boolean, aiming: boolean): void {
     this.t += dt;
+    const due = this.boltDue;
+    if (due && this.t >= due.at) { this.boltDue = null; if (due.tok === this.token && due.shot === this.lastShot) this.loadBullet(); }
     if (this.raising && this.switchT < 0.999) this.raiseSeen = true;
     if (this.rigActive && this.rig) this.updateJump(dt, grounded);
     for (let i = 0; i < 2; i++) {

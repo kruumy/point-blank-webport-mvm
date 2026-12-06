@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { DIR8 } from "./charAnim";
-import { PB_CHARA } from "../gameplay/pbConfig";
+import { PB_CHARA, PB_FPS_CAMERA } from "../gameplay/pbConfig";
 import { bindWeaponAnim, bindWeaponAnimNow } from "./charAnimLib";
 import { actorHasHelmet, actorHeadgearOn, noteBotEquip } from "./charEquip";
 import { charaMaxHp } from "../gameplay/charaHp";
@@ -97,6 +97,8 @@ export class RemoteActor implements Actor {
   private yawV = 0;
   private targetYaw = 0;
   private crouch = false;
+  /** 0 stand .. 1 crouch: the eye sinks and rises over the local player's posture times, not in one frame */
+  private posture = 0;
   private pitchV = 0;
   private targetPitch = 0;
   private vel = new THREE.Vector3();
@@ -215,6 +217,7 @@ export class RemoteActor implements Actor {
     const key: string | number = s.weaponId || s.weapon;
     if (key && key !== this.weaponKey) {
       weaponChanged = true;
+      this.lastFireAt = -999; // the drawn weapon fires on its own cycle: a quick swap's shot is no repeat of the last gun's
       this.visual.setWeapon(key);
       // the weapon's own PB upper-body AI (reload/change/attack clips); Change plays once its clips are bound
       // [RECRIADO] a late bind starts the draw as far in as the swap is old; a new chara model's animator has another clock
@@ -283,6 +286,7 @@ export class RemoteActor implements Actor {
     this.moveDir = s.moveDir ?? 0;
 
     if (snap) {
+      this.posture = this.crouch ? 1 : 0;
       this.pos.copy(this.target);
       this.yawV = s.yaw;
       this.pitchV = this.targetPitch;
@@ -335,6 +339,7 @@ export class RemoteActor implements Actor {
     while (d < -Math.PI) d += Math.PI * 2;
     this.yawV += d * k;
     this.pitchV += (this.targetPitch - this.pitchV) * k;
+    this.posture = this.crouch ? Math.min(1, this.posture + dt / PB_FPS_CAMERA.postureTimeDown) : Math.max(0, this.posture - dt / PB_FPS_CAMERA.postureTimeUp);
     // replicated "firing" flag -> upper-body attack clip at ~10 Hz (exact shots come via playFire())
     this.fireAnimCd -= dt;
     // the sender stopped (match over / link closed) with "firing" in its last packet: no new state, no more shots
@@ -454,7 +459,7 @@ export class RemoteActor implements Actor {
     return out.copy(this.pos);
   }
   eye(out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(this.pos).setY(this.pos.y + (this.crouch ? 1.0 : 1.7));
+    return out.copy(this.pos).setY(this.pos.y + 1.7 - 0.7 * this.posture);
   }
   yaw(): number {
     return this.yawV;

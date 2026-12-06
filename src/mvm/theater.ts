@@ -4,7 +4,7 @@ import type { Game } from "../game/game";
 import type { KillEvent, PlayerState, Vec3 } from "../game/netAdapter";
 import type { HitZone, Team } from "../game/types";
 import { WORLD_ONLY_QUERY } from "../game/types";
-import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
+import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type Scene, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
 import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
 import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
 import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
@@ -105,6 +105,7 @@ const ICON = {
   back: '<path d="M19 5v14L9 12z" fill="currentColor"/><path d="M5 5v14"/>',
   fwd: '<path d="M5 5v14l10-7z" fill="currentColor"/><path d="M19 5v14"/>',
   magnet: '<path d="M6 15l-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"/><path d="M5 8l4 4"/><path d="M12 15l4 4"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   loop: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
 };
 const TABS = { camera: "Camera", scene: "Scene", visuals: "Visuals", render: "Render", controls: "Controls" };
@@ -119,9 +120,12 @@ export const THEATER_GRAPHICS: Partial<GameSettings> = {
   antialias: false, dynamicRes: false,
 };
 
-/** depth of field (post.ts), kept apart from the looks: mode 0 off, 1 manual distance, 2 under the mouse, 3 a player;
- * blur in % of the image height; near / far scale it in front of / behind the focus; speed = mouse focus easing (1/s) */
-const DOF_DEFAULT = { mode: 0, focus: 10, speed: 5, aperture: 1, maxBlur: 1, near: 1, far: 1 };
+/** depth of field (post.ts), kept apart from the looks: mode 0 off, 1 manual distance, 2 under the mouse, 3 a player, 4 the nearest
+ * player; blur from the f-stop and the FOV, capped at maxBlur (% of the image height); near / far scale it in front of / behind the
+ * focus; angle / stretch stretch it along a direction; speed = mouse focus easing (1/s) */
+const DOF_DEFAULT = { mode: 0, focus: 10, speed: 5, fstop: 1.4, maxBlur: 1, near: 1, far: 1, angle: 0, stretch: 1 };
+/** f-numbers offered: the lens' full stops, from the fastest cinema lenses */
+const FSTOPS = [0.7, 0.95, 1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22] as const;
 type Dof = typeof DOF_DEFAULT;
 const FREE_SPEED = 6; // m/s
 const LOOK = 0.0025; // rad per mouse px at 70 deg
@@ -149,6 +153,11 @@ const NUM_KEYS: readonly string[] = ["x", "y", "z", "yaw", "pitch"];
 const kdMark = (ip: Interp | null): string => {
   const d = ip === "bezier" ? "M5 1.2a3.8 3.8 0 1 1 0 7.6a3.8 3.8 0 1 1 0-7.6Z" : ip === "constant" ? "M1.8 1.8H8.2V8.2H1.8Z" : ip === "ease" ? "M1.8 1H8.2L5 5L8.2 9H1.8L5 5Z" : "M5 .8L9 5L5 9.2L1 5Z";
   return `<svg viewBox="0 0 10 10" width="11" height="11"><path d="${d}" ${ip ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="1.2"'}/></svg>`;
+};
+/** a panel key button's state: its key row (Position, Rotation, Health) keyed at the playhead, or animated somewhere */
+const kdState = (a: SceneActor, k: Key | undefined, c: Chan, sc: Scene): { ip: Interp | null; cls: string } => {
+  const R = KEYROWS.find((r) => r.chans.includes(c)), cs = R ? R.chans : [c], on = k && cs.find((x) => k.v[x] !== undefined), ip = on ? ipOf(k, on) : null;
+  return { ip, cls: `kd ${ip ? "here" : cs.some((x) => sc.animated(a, x)) ? "anim" : ""}` };
 };
 /** a dope row's line: the first row sharing its lane (a lane's rows draw and hit on one line) */
 const headOf = (i: number): number => { const l = DOPE[i]?.lane; return l ? DOPE.findIndex((r) => r.lane === l) : i; };
@@ -503,7 +512,7 @@ export class Theater {
   /** the selected player's motion path (Blender's motion paths): its line and its keys, rebuilt when its signature changes */
   private readonly motion = new THREE.Group();
   private motionSig = "";
-  /** moved players keep their feet on the floor under them (unless dragged up and down) */
+  /** a player grabbed standing keeps its feet on the floor as it moves across; one grabbed in the air keeps its height */
   private floorSnap = true;
   /** seconds either side of the playhead a move on a recorded run fades out over (0 = that tick alone) */
   private falloff = 1;
@@ -616,7 +625,7 @@ export class Theater {
     this.gizmo.addEventListener("dragging-changed", (e) => {
       if (this.gizmo.object === this.actorObj) {
         const o = this.actorObj;
-        if (e.value) this.dragFrom = { pos: [o.position.x, o.position.y, o.position.z], yaw: o.rotation.y, pitch: o.rotation.x };
+        if (e.value) { this.dragFrom = { pos: [o.position.x, o.position.y, o.position.z], yaw: o.rotation.y, pitch: o.rotation.x }; this.floorSnap = Math.abs(o.position.y - this.floorAt(o.position.x, o.position.y, o.position.z)) < 0.05; } // [RECRIADO] 5 cm
         else { this.gizmoDragEnd = performance.now(); this.commitActorDrag(); }
         return;
       }
@@ -980,17 +989,6 @@ export class Theater {
     return s.hidden ? "hidden · " : !s.alive ? "dead · " : "";
   }
 
-  /** the list's eye: hidden over the whole scene, or shown throughout again (a recording's ticks stay recorded) */
-  private hideAll(id: string): void {
-    const a = this.net.scene.actors.get(id);
-    if (!a) return;
-    if (!a.keys.length) return;
-    // from its first key, not 0: a key before it would make it stand there from the start
-    const on = !a.keys.some((k) => k.v.hidden), from = a.keys[0].t;
-    this.sceneEdit("Hide player", [id], () => this.net.scene.fill(id, from, Infinity, { hidden: on }));
-    this.toast(`${this.nameOf(id)} ${on ? "hidden for the whole scene" : "shown throughout"}`, 1200);
-  }
-
   /** . (Blender's View Selected): the free camera looks at the selected player from where it looks now, 4 m off */
   private viewSelected(): void {
     const a = this.selActor();
@@ -1186,12 +1184,12 @@ export class Theater {
       .then(() => { if (!this.ac.signal.aborted && !this.playing && !this.rendering) this.seek(this.time); });
   }
 
-  /** a channel's diamond: its key at the playhead goes, or it is keyed there with the value it has now */
+  /** a key row's diamond: its key at the playhead goes, or it is keyed there with the values it has now */
   private toggleChannelKey(c: Chan): void {
     const a = this.selActor();
     if (!a) return;
-    const id = a.id, sc = this.net.scene, t = this.kt(), i = sc.keyAt(a, t), group: Chan[] = c === "weaponId" ? ["weaponId", "weaponSlot", "weapon"] : [c];
-    if (i >= 0 && a.keys[i].v[c] !== undefined) { this.sceneEdit("Unkey channel", [id], () => sc.unsetKey(id, t, group)); return; }
+    const id = a.id, sc = this.net.scene, t = this.kt(), i = sc.keyAt(a, t), R = KEYROWS.find((r) => r.chans.includes(c)), group: Chan[] = c === "weaponId" ? ["weaponId", "weaponSlot", "weapon"] : R ? [...R.key] : [c];
+    if (i >= 0 && (R?.chans ?? group).some((x) => a.keys[i].v[x] !== undefined)) { this.sceneEdit("Unkey channel", [id], () => sc.unsetKey(id, t, R ? [...R.chans] : group)); return; }
     const st = sc.stateAt(a, this.time), vals = Object.assign({}, ...group.map((g) => { const v = chanOf(st, g); return one(g, Array.isArray(v) ? [...v] : v); })) as KeyVals;
     this.sceneEdit("Key channel", [id], () => sc.setKey(id, t, vals));
   }
@@ -1371,6 +1369,13 @@ export class Theater {
     this.toast(`Pasted at ${fmt(t0)}${ids.length > 1 ? ` on ${ids.length} players` : ""}`, 1200);
   }
 
+
+  /** the selected players go, after a confirm (undo brings them back) */
+  private deleteActors(): void {
+    const da = this.selActor(), ids = da ? [da.id, ...this.actorMulti] : [];
+    if (!da || !window.confirm(ids.length > 1 ? `Delete these ${ids.length} players? Undo brings them back.` : `Delete ${da.name}${da.made ? "" : " and everything recorded of it"}? Undo brings it back.`)) return;
+    this.sceneEdit("Delete player", ids, () => { this.actorSel = null; this.actorMulti = []; for (const id of ids) this.net.scene.removeActor(id); });
+  }
 
   /** a copy of each selected player a metre to the camera's right, as a player of the scene; the copies are selected */
   private duplicateActor(): void {
@@ -1642,6 +1647,8 @@ export class Theater {
     this.cancelRender = false;
     this.playing = false;
     this.root.classList.add("off", "rendering");
+    // the shown pass draws its own HUD when its file holds one; the next preview frame (drawViews) brings the page's back
+    document.getElementById("pbhud")?.style.setProperty("opacity", "0");
     void audio.suspend(); // sounds would play at the render's crawl
     renderer.setPixelRatio(1);
     // the viewport already has the output's shape: only the drawing buffer grows to it
@@ -1679,7 +1686,7 @@ export class Theater {
         if (i) this.advance(step);
         else { this.host.simulate(0); this.updateCamera(0); }
         // every pass from this one simulated frame: the files line up exactly
-        // on screen: the previewed pass when it is recorded, else the first one (1 - 7 switch it while it renders)
+        // on screen: the previewed pass when it is recorded, else the first one (the digits switch it while it renders)
         const want = this.passOf(this.preview), shown = passes.includes(want) ? want : passes[0];
         const hud = hudRoot ? await this.hudCap.capture(hudRoot, w, h) : null;
         renderPbShadows(this.host.renderer, this.host.game.scene, this.host.camera);
@@ -1793,7 +1800,7 @@ export class Theater {
       e.stopImmediatePropagation();
       e.preventDefault();
       if (e.code === "Escape" && this.menuItems.length) { this.closeMenu(); return; }
-      if (this.rendering && e.code !== "Escape" && !/^Digit[1-7]$/.test(e.code)) return; // the clock and camera stay the render's
+      if (this.rendering && e.code !== "Escape" && !e.code.startsWith("Digit")) return; // the clock and camera stay the render's
       this.held.add(e.code);
       if (!e.repeat) this.key(e);
     }, { capture: true, ...sig });
@@ -1875,7 +1882,7 @@ export class Theater {
     }, sig);
 
     this.root.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a],[data-tab],[data-key],[data-del],[data-eye],[data-join],[data-pass],[data-speed],[data-hide],[data-sa],[data-kd]");
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a],[data-tab],[data-key],[data-del],[data-eye],[data-join],[data-pass],[data-speed],[data-dupa],[data-dela],[data-sa],[data-kd]");
       if (!b) return;
       if (b.dataset.speed) { this.speedIdx = +b.dataset.speed; this.drawBar(); return; }
       if (b.dataset.eye) { this.setPreview(b.dataset.eye as PassName); return; }
@@ -1895,7 +1902,13 @@ export class Theater {
         return;
       }
       if (b.dataset.tab) { this.tab = b.dataset.tab; this.drawSide(); return; }
-      if (b.dataset.hide !== undefined) { this.hideAll(b.dataset.hide); return; }
+      const rowAct = b.dataset.dupa ?? b.dataset.dela;
+      if (rowAct !== undefined) {
+        // a row in the selection acts on the whole selection, another row on itself alone
+        if (rowAct !== this.actorSel && !this.actorMulti.includes(rowAct)) this.selectActor(rowAct);
+        if (b.dataset.dupa !== undefined) this.duplicateActor(); else this.deleteActors();
+        return;
+      }
       if (b.dataset.sa !== undefined) { this.selectActor(b.dataset.sa, (e as MouseEvent).shiftKey); return; }
       if (b.dataset.kd) { this.toggleChannelKey(b.dataset.kd as Chan); return; }
       if (b.dataset.key) { const k = this.path.keys[+b.dataset.key]; this.sel = +b.dataset.key; this.camPicks.clear(); if (k) { this.seek(k.t); this.free = { ...k, pos: [...k.pos] as CamKey["pos"] }; } this.drawSide(); return; }
@@ -1937,7 +1950,6 @@ export class Theater {
       if (t.name === "sc-burst") { this.burstN = Math.max(1, Math.min(60, Math.round(+t.value) || 1)); t.value = String(this.burstN); return; }
       if (t.name === "sc-bkill") { this.burstKill = (t as HTMLInputElement).checked; return; }
       if (t.name === "sc-falloff") { this.falloff = Math.max(0, Math.min(30, +t.value || 0)); t.value = String(this.falloff); return; }
-      if (t.name === "sc-floor") { this.floorSnap = (t as HTMLInputElement).checked; return; }
       if (t.name === "sc-len") { const v = Math.max(1, Math.min(3600, Math.round(+t.value) || 1)); this.sceneEdit("Scene length", [], () => { this.net.scene.len = v; }); return; }
       if ((t.name === "sc-aname" || t.name === "sc-team") && this.actorSel) {
         const id = this.actorSel, name = t.value.trim();
@@ -1995,8 +2007,9 @@ export class Theater {
       if (kb && A) {
         e.preventDefault();
         const i = this.net.scene.keyAt(A, this.kt()), R = KEYROWS.find((r) => r.chans.includes(kb.dataset.kd as Chan));
-        if (i < 0 || !R || A.keys[i].v[kb.dataset.kd as Chan] === undefined) { this.toast("No key here: click to key it first", 1200); return; }
-        const cur = ipOf(A.keys[i], kb.dataset.kd as Chan);
+        const c = R?.chans.find((x) => i >= 0 && A.keys[i].v[x] !== undefined);
+        if (!R || !c) { this.toast("No key here: click to key it first", 1200); return; }
+        const cur = ipOf(A.keys[i], c);
         this.menu(e, [`${R.noun[0].toUpperCase()}${R.noun.slice(1)} at ${fmt(A.keys[i].t)}`, ...IPS.map((ip) => ({ label: IP_LABEL[ip], on: ip === cur, run: () => this.setBlend(ip, R.chans) }))]);
         return;
       }
@@ -2087,40 +2100,26 @@ export class Theater {
       case "zoomReset": this.setZoom(1); break;
       case "addRed": void this.addActor(0); break;
       case "addBlue": void this.addActor(1); break;
-      case "insertKey": this.insertKey(); break;
-      case "deleteKey": if (this.dsKeys.length || this.dsBlocks.length) this.deleteDsKeys(); else this.deleteKeyHere(); break; // as the Delete key: the picks, else the playhead's key
       case "addKill": this.addKill(); break;
-      case "dupActor": this.duplicateActor(); break;
       case "aimAt": this.aimAt(); break;
       case "graph": this.graphOn = !this.graphOn; this.dsSig = this.gSig = ""; if (this.graphOn && !this.selActor()) this.toast("Select a player to see its curves", 1400); this.drawBar(); break;
       case "trackAim": this.trackAim(); break;
       case "burst": void this.burst(); break;
       case "walkTo": this.walkTo = this.walkTo ? null : { pace: this.walkPace }; this.toast(this.walkTo ? "Walk to: click the floor for each stop (Esc ends)" : "Walk to: off", 1600); this.drawSide(); break;
       case "addHit": this.addHit(); break;
-      case "copyKeys": this.copyKeys(); break;
-      case "pasteKeys": this.pasteKeys(); break;
       case "dropFloor": this.dropToFloor(); break;
-      case "simplify": case "clearRange": {
-        const simp = a === "simplify", sa = this.selActor(), sc = this.net.scene;
+      case "simplify": {
+        const sa = this.selActor(), sc = this.net.scene;
         if (!sa) break;
         // the in / out range
         const from = this.inPt, to = this.outPt, group = [sa, ...this.actorMulti.flatMap((x) => sc.actors.get(x) ?? [])];
         if (from >= to) { this.toast("Set an in / out range first (B / N)"); break; }
         let n = 0;
-        this.sceneEdit(simp ? "Decimate" : "Delete keys", group.map((g) => g.id), () => {
+        this.sceneEdit("Decimate", group.map((g) => g.id), () => {
           this.keySel = [];
-          for (const g of group) {
-            if (simp) n += sc.simplify(g.id, from, to);
-            else { const idx = g.keys.flatMap((k, i) => (k.t >= from - 1e-6 && k.t <= to + 1e-6 ? [i] : [])); n += idx.length; sc.removeKeys(g.id, idx); }
-          }
+          for (const g of group) n += sc.simplify(g.id, from, to);
         });
-        this.toast(`${n} key${n === 1 ? "" : "s"} ${simp ? "simplified away" : "deleted"}`, 1500);
-        break;
-      }
-      case "delActor": {
-        const da = this.selActor(), ids = da ? [da.id, ...this.actorMulti] : [];
-        if (!da || !window.confirm(ids.length > 1 ? `Delete these ${ids.length} players? Undo brings them back.` : `Delete ${da.name}${da.made ? "" : " and everything recorded of it"}? Undo brings it back.`)) break;
-        this.sceneEdit("Delete player", ids, () => { this.actorSel = null; this.actorMulti = []; for (const id of ids) this.net.scene.removeActor(id); });
+        this.toast(`${n} key${n === 1 ? "" : "s"} simplified away`, 1500);
         break;
       }
       case "resetActor": {
@@ -2713,7 +2712,8 @@ export class Theater {
     if (off) return;
     const rows = this.dopeRuns(A), keys = this.dopeKeys(A);
     // the key rows, then the rows the player has something on (Blender's dope sheet; right-click adds the others)
-    const vis = [...KEYROWS.flatMap((_, i) => (keys[i].length ? [KR + i] : [])), ...[...new Set(DOPE.flatMap((_, i) => (rows[i].length ? [headOf(i)] : [])))].sort((x, y) => x - y)];
+    // the Weapon row always: a player who never swaps can still be given another gun
+    const vis = [...KEYROWS.flatMap((_, i) => (keys[i].length ? [KR + i] : [])), ...[...new Set(DOPE.flatMap((r, i) => (rows[i].length || r.c === "weaponId" ? [headOf(i)] : [])))].sort((x, y) => x - y)];
     if (vis.join() !== this.dsVisSig) {
       this.dsVisSig = vis.join();
       this.dsVis = vis;
@@ -3494,7 +3494,7 @@ export class Theater {
       if (!this.weaponList.length) void weaponChoices().then((w) => { this.weaponList = w.list; this.weaponNames = w.names; if (w.list.length && this.tab === "scene") this.drawSide(); }).catch(() => {});
       const outl = roster.map((r) => {
         const x = sc.actors.get(r.id), n = x?.keys.length ?? 0;
-        return `<div class="item ${r.id === this.actorSel || this.actorMulti.includes(r.id) ? "on" : ""}" data-sa="${esc(r.id)}"><span class="dot" style="background:${TEAM[r.team ? 1 : 0].color}"></span><span class="who">${esc(r.name)}</span><span class="kc">${x ? this.actorStatus(x) : ""}${x?.made ? "added" : "recorded"} · ${n} key${n === 1 ? "" : "s"}</span>${x ? `<button class="eye${x.keys.some((k) => k.v.hidden) ? " on" : ""}" data-hide="${esc(r.id)}" title="${x.keys.some((k) => k.v.hidden) ? "Hidden for part or all of the scene: click to show it throughout" : "Hide it for the whole scene (the Hidden row hides it over a stretch)"}">${EYE}</button>` : ""}</div>`;
+        return `<div class="item ${r.id === this.actorSel || this.actorMulti.includes(r.id) ? "on" : ""}" data-sa="${esc(r.id)}"><span class="dot" style="background:${TEAM[r.team ? 1 : 0].color}"></span><span class="who">${esc(r.name)}</span><span class="kc">${x ? this.actorStatus(x) : ""}${x?.made ? "added" : "recorded"} · ${n} key${n === 1 ? "" : "s"}</span>${x ? `<button class="eye" data-dupa="${esc(r.id)}" title="Duplicate (the whole selection, when it is in it)">${icon("copy")}</button><button class="eye" data-dela="${esc(r.id)}" title="Delete (the whole selection, when it is in it)">✕</button>` : ""}</div>`;
       }).join("");
       body.innerHTML = `<div class="row"><label>Length</label><input name="sc-len" type="number" min="1" step="1" value="${Math.round(sc.len || this.net.demo.dur)}" style="width:70px"><span class="hint">s</span></div>
         <div class="row">${btn("addRed", "+ Red player")}${btn("addBlue", "+ Blue player")}</div>
@@ -3542,11 +3542,15 @@ export class Theater {
         ${row("Background", color("background"))}
         ${head("Effects")}${row("Occlusion", slider("aoStrength", 0, 1, 0.05))}
         ${row("AO radius", slider("aoRadius", 0.1, 3, 0.05))}
-        ${head("Depth of field")}${row("Focus", `<select data-dof="mode" style="flex:1;min-width:0">${([[0, "Off"], [1, "Manual"], [2, "Mouse"], [3, "Player"]] as const).map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
+        ${head("Depth of field")}${row("Focus", `<select data-dof="mode" style="flex:1;min-width:0">${([[0, "Off"], [1, "Manual"], [2, "Mouse"], [3, "Player"], [4, "Nearest player"]] as const).map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
         ${d.mode === 1 ? row("Distance", slider("focus", 0.2, 100, 0.1, "dof")) : ""}
-        ${d.mode === 2 ? row("Speed", slider("speed", 0.5, 30, 0.5, "dof")) + `<div class="hint">Focuses on what is under the cursor, also while rendering. Speed: how fast it follows.</div>` : ""}
+        ${d.mode === 2 ? row("Speed", slider("speed", 0.5, 30, 0.5, "dof")) + `<div class="hint">Focuses on what is under the cursor. Speed: how fast it follows.</div>` : ""}
+        ${d.mode === 4 ? `<div class="hint">Focuses on the closest living player in the frame.</div>` : ""}
         ${d.mode === 3 ? row("Player", `<select name="dofactor" style="flex:1;min-width:0">${this.net.roster().map((a) => `<option value="${esc(a.id)}" ${a.id === this.dofTarget() ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`) : ""}
-        ${d.mode ? row("Aperture", slider("aperture", 0, 5, 0.05, "dof")) + row("Near blur", slider("near", 0, 3, 0.05, "dof")) + row("Far blur", slider("far", 0, 3, 0.05, "dof")) + row("Max blur", slider("maxBlur", 0, 5, 0.05, "dof")) : ""}`;
+        ${d.mode ? row("f-stop", `<select data-dof="fstop" style="flex:1;min-width:0">${FSTOPS.map((v) => `<option value="${v}" ${v === d.fstop ? "selected" : ""}>f/${v}</option>`).join("")}</select>`)
+          + row("Near blur", slider("near", 0, 3, 0.05, "dof")) + row("Far blur", slider("far", 0, 3, 0.05, "dof")) + row("Max blur", slider("maxBlur", 0, 5, 0.05, "dof"))
+          + row("Direction", slider("angle", -90, 90, 1, "dof")) + row("Stretch", slider("stretch", 1, 4, 0.05, "dof"))
+          + `<div class="hint">A full-frame lens: lower f-stops blur more, and so does a narrower FOV, as zooming a real lens does. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
     } else if (this.tab === "render") {
       const alpha = this.alphaFormat(), on = this.recorded(), name = this.movieName();
       const span = Math.max(0, this.outPt - this.inPt), frames = Math.round(span * o.fps);
@@ -3602,7 +3606,7 @@ export class Theater {
         ["T", "Picked keys (or the one at the playhead) to the next blend: Bezier, Ease in / out, Linear, Constant"],
         ["F9", "Picked keys (or the one at the playhead) to Ease in / out (Easy Ease)"], ["Right-click a panel key button", "That row's blend at the playhead"],
         ["Delete / Backspace", "Remove the picked keys and blocks, or the picked dolly nodes"], ["On a picked key", "With the playhead on a picked key, a handle drag or scrubbed number changes every picked key on its row by as much; a typed number sets them all to it (After Effects)"],
-        ["Action rows", "Drag a block (shot, reload, weapon, crouch, jump, hidden, death) to move it, its ends to retime it, Alt + drag to copy; double-click a row to add one. Only the rows the player uses show"],
+        ["Action rows", "Drag a block (shot, reload, weapon, crouch, jump, hidden, death) to move it, its ends to retime it, Alt + drag to copy; double-click a row to add one. Only the rows the player uses show, and the Weapon row always"],
         ["Right-click a block", "Delete it; on a death, pick its animation (a moved death keeps it)"],
         ["Right-click empty rows", "Add a position or aim key, shots, a reload, a crouch, a jump, a hidden stretch or a death there"],
         ["G / Graph", "Graph editor: drag a key to change and retime it (Shift: one direction only); Shift + click picks more; drag over empty space to box-pick (Shift adds); click empty space to let go; double-click keys, right-click deletes"],
@@ -3625,7 +3629,7 @@ export class Theater {
       if (v !== undefined && el.value !== String(+v.toFixed(3))) el.value = String(+v.toFixed(3));
     }
     for (const b of side.querySelectorAll<HTMLElement>("[data-kd]")) {
-      const c = b.dataset.kd as Chan, ip = k?.v[c] !== undefined ? ipOf(k, c) : null, cls = `kd ${ip ? "here" : sc.animated(a, c) ? "anim" : ""}`;
+      const { ip, cls } = kdState(a, k, b.dataset.kd as Chan, sc);
       if (b.className !== cls || b.dataset.ip !== (ip ?? "")) { b.className = cls; b.dataset.ip = ip ?? ""; b.innerHTML = kdMark(ip); }
     }
     const kt = side.querySelector(".kt");
@@ -3636,8 +3640,8 @@ export class Theater {
     const sc = this.net.scene, t = this.kt(), s = sc.stateAt(a, this.time), k = a.keys[sc.keyAt(a, t)], id = a.id, d = this.net.demo;
     const btn = (act: string, label: string, title = "") => `<button data-a="${act}"${title ? ` title="${title}"` : ""}>${label}</button>`;
     const dia = (c: Chan) => {
-      const ip = k?.v[c] !== undefined ? ipOf(k, c) : null;
-      return `<button class="kd ${ip ? "here" : sc.animated(a, c) ? "anim" : ""}" data-kd="${c}" data-ip="${ip ?? ""}" title="${ip ? `${IP_LABEL[ip]} key here: click to delete it, right-click for its blend` : "Key it here"}">${kdMark(ip)}</button>`;
+      const { ip, cls } = kdState(a, k, c, sc);
+      return `<button class="${cls}" data-kd="${c}" data-ip="${ip ?? ""}" title="${ip ? `${IP_LABEL[ip]} key here: click to delete it, right-click for its blend` : "Key it here"}">${kdMark(ip)}</button>`;
     };
     const row = (label: string, c: Chan, ctl: string) => `<div class="chr"><label>${label}</label><div class="v">${ctl}</div>${dia(c)}</div>`;
     const num = (c: Chan, v: number, step: number) => `<input type="number" data-ch="${c}" step="${step}" value="${+v.toFixed(3)}">`;
@@ -3663,13 +3667,10 @@ export class Theater {
       <div class="row"><label>Hat</label>${hats}</div>
       ${looks ? `<div class="row"><label></label>${btn("resetActor", "Reset look")}</div>` : ""}
       <div class="sect">Keys<span class="hint kt">${fmt(t)}</span></div>
-      ${AXES.map((c, i) => row(`${c.toUpperCase()} m`, c, num(c, +s.pos[i].toFixed(2), 0.05))).join("")}
-      ${row("Yaw °", "yaw", num("yaw", deg(s.yaw), 1))}
-      ${row("Pitch °", "pitch", num("pitch", deg(s.pitch), 1).replace("<input", '<input min="-89" max="89"'))}
+      ${row("Position m", "x", AXES.map((c, i) => num(c, +s.pos[i].toFixed(2), 0.05).replace("<input", `<input title="${c.toUpperCase()}"`)).join(""))}
+      ${row("Yaw, pitch °", "yaw", num("yaw", deg(s.yaw), 1).replace("<input", '<input title="Yaw"') + num("pitch", deg(s.pitch), 1).replace("<input", '<input title="Pitch" min="-89" max="89"'))}
       ${row("Health", "hp", num("hp", s.hp, 1).replace("<input", '<input min="0" max="100"'))}
-      <div class="row">${btn("insertKey", "Key pose (I)", "Key position and rotation at the playhead")}${btn("deleteKey", "Delete")}${btn("copyKeys", "Copy")}${btn("pasteKeys", "Paste")}</div>
       ${a.made ? "" : `<div class="row" title="A move at the playhead bends the recorded motion this far either side, fading out (proportional editing)"><label>Falloff</label><input name="sc-falloff" type="number" min="0" max="30" step="0.25" value="${this.falloff}" style="width:70px"><span class="hint">s</span></div>`}
-      <div class="row"><label>On floor</label><input type="checkbox" name="sc-floor" ${this.floorSnap ? "checked" : ""}></div>
       <div class="sect">Movement</div>
       <div class="row"><label>Walk to</label><select name="sc-pace" style="flex:1;min-width:0">${opt("walk", "Walk", this.walkPace === "walk")}${opt("run", "Run", this.walkPace === "run")}${opt("crouch", "Crouch walk", this.walkPace === "crouch")}</select><button data-a="walkTo" class="${this.walkTo ? "on" : ""}" title="Click the floor for each stop; Esc ends">${this.walkTo ? "Done" : "Place stops"}</button></div>
       ${victims.length ? `<div class="row"><label>Aim at</label><select name="sc-aim" style="flex:1;min-width:0">${victims.map((r) => opt(esc(r.id), r.name, r.id === choice["sc-aim"])).join("")}</select>${btn("aimAt", "Aim")}${btn("trackAim", "Track", "Keep aiming at them from the in to the out point")}</div>` : ""}
@@ -3679,8 +3680,7 @@ export class Theater {
       <div class="row"><label>Burst</label><input name="sc-burst" type="number" min="1" max="60" value="${this.burstN}" style="width:52px"><span><input type="checkbox" name="sc-bkill" ${this.burstKill ? "checked" : ""}> kills</span>${btn("burst", "Fire", "Shots at the weapon's fire rate from the playhead, each a hit on the target")}</div>
 ` : ""}
       <div class="sect">In / out range<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)}</span></div>
-      <div class="row">${btn("simplify", "Decimate", "Thin each key row on its own: the fewest position and rotation keys within 10 cm and 1°, a health key only where it changes")}${btn("dropFloor", "To floor", "Put every position key in range on the ground")}${btn("clearRange", "Delete keys")}</div>
-      <div class="row" style="margin-top:6px">${btn("dupActor", "Duplicate")}${btn("delActor", this.actorMulti.length ? `Delete ${this.actorMulti.length + 1}` : "Delete player")}</div>`;
+      <div class="row">${btn("simplify", "Decimate", "Thin each key row on its own: the fewest position and rotation keys within 10 cm and 1°, a health key only where it changes")}${btn("dropFloor", "To floor", "Put every position key in range on the ground")}</div>`;
   }
 
 
@@ -3765,7 +3765,8 @@ export class Theater {
     const d = this.dof, l = this.looks.current, fx = aoOn(l);
     if (!d.mode && !fx) { this.host.render(); return; }
     this.post ??= new Post(this.host.renderer);
-    if (d.mode === 3) this.dofZ = this.actorDepth(this.dofTarget()) ?? this.dofZ; // held while the player is gone
+    // held while the player is gone
+    if (d.mode === 3 || d.mode === 4) this.dofZ = (d.mode === 3 ? this.actorDepth(this.dofTarget()) : this.nearestDepth()) ?? this.dofZ;
     this.post.render(this.host.game.scene, this.host.camera, d.mode ? this.dofParams(dt) : null, [...this.host.camera.children, this.pathViz], fx ? l : null);
   }
 
@@ -3780,7 +3781,7 @@ export class Theater {
     const d = this.dof;
     return {
       focus: d.mode === 1 ? d.focus : this.dofZ, focusUv: d.mode === 2 ? this.focusUv() : null, focusLerp: 1 - Math.exp(-d.speed * dt),
-      aperture: d.aperture / 100, maxBlur: d.maxBlur / 100, near: d.near, far: d.far,
+      fstop: d.fstop, maxBlur: d.maxBlur / 100, near: d.near, far: d.far, angle: THREE.MathUtils.degToRad(d.angle), stretch: d.stretch,
     };
   }
 
@@ -3870,6 +3871,23 @@ export class Theater {
   /** the focused player: the one picked, else the watched one */
   private dofTarget(): string | null {
     return this.dofActor ?? this.host.game.observedId;
+  }
+
+  /** [RECRIADO] view distance to the closest living player whose chest is in the frame; not the one the first-person view looks through */
+  private nearestDepth(): number | null {
+    const g = this.host.game, cam = this.host.camera, p = new THREE.Vector3(), q = new THREE.Vector3();
+    cam.updateMatrixWorld(); // this frame's pose, not the last render's
+    let best: number | null = null;
+    for (const [id, r] of g.remotes) {
+      const v = r.charVisual;
+      if (!v || !r.alive || (this.mode === "pov" && id === g.observedId) || !r.visualRoot.parent || !r.visualRoot.visible) continue;
+      const at = v.boneWorld("Spine3", p) ?? v.root.getWorldPosition(p).add(new THREE.Vector3(0, 1.2, 0));
+      const z = -q.copy(at).applyMatrix4(cam.matrixWorldInverse).z;
+      if (z <= cam.near || (best !== null && z >= best)) continue;
+      const n = at.project(cam);
+      if (Math.abs(n.x) <= 1 && Math.abs(n.y) <= 1) best = z;
+    }
+    return best;
   }
 
   /** view distance to a player's chest (Spine3), alive or ragdolled */
@@ -4058,6 +4076,19 @@ export class Theater {
   }
 }
 
+const SORT_KEY = "mvm.demoSort";
+const DEMO_SORTS = [["new", "Date modified"], ["played", "Recently played"], ["name", "Name"], ["map", "Map"], ["size", "Size"]] as const;
+/** when each demo was last opened in the theater (this browser's own record): name -> ms */
+const PLAYED_KEY = "mvm.demoPlayed";
+function playedTimes(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(PLAYED_KEY) ?? "{}") as Record<string, number>; } catch { return {}; }
+}
+function setPlayed(edit: (m: Record<string, number>) => void): void {
+  const m = playedTimes();
+  edit(m);
+  try { localStorage.setItem(PLAYED_KEY, JSON.stringify(m)); } catch { /* private mode: not kept */ }
+}
+
 /** demo browser: resolves with the picked demo, or null on close */
 export function pickDemo(): Promise<string | null> {
   return new Promise((done) => {
@@ -4066,16 +4097,27 @@ export function pickDemo(): Promise<string | null> {
     root.id = "mvm";
     root.innerHTML = `<div class="p" style="position:absolute;left:50%;top:8%;transform:translateX(-50%);width:min(720px,94vw);max-height:84%;display:flex;flex-direction:column">
       <div class="row" style="padding:10px 12px;border-bottom:1px solid #333"><b style="flex:1;font-size:14px">Theater · demos</b><button data-a="new" class="on" title="An empty scene on a map, to animate from scratch">New scene</button><button data-a="close">Close</button></div>
-      <div class="row" style="padding:8px 12px 0"><input class="search" placeholder="Search by name, map or player" style="flex:1"></div>
+      <div class="row" style="padding:8px 12px 0"><input class="search" placeholder="Search by name, map or player" style="flex:1"><select class="sort" title="Sort the demos">${DEMO_SORTS.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</select></div>
       <div class="body list"><div class="hint">Loading…</div></div>
       <div class="hint" style="padding:0 12px 8px">Right-click a demo to rename or delete it.</div></div>
       <div class="p menu" style="position:fixed;display:none;flex-direction:column;padding:3px;min-width:110px">
         <button data-a="rename" style="border:0;text-align:left">Rename</button><button data-a="delete" style="border:0;text-align:left">Delete</button></div>`;
     document.body.appendChild(root);
     const list = root.querySelector(".body")!, search = root.querySelector<HTMLInputElement>(".search")!, menu = root.querySelector<HTMLElement>(".menu")!;
+    const sort = root.querySelector<HTMLSelectElement>(".sort")!;
+    try { const v = localStorage.getItem(SORT_KEY); if (v && DEMO_SORTS.some(([k]) => k === v)) sort.value = v; } catch { /* no storage: newest first */ }
     let demos: DemoListing[] = [], target = "";
     const infos = new Map<string, DemoInfo | null>();
-    const finish = (v: string | null) => { root.remove(); done(v); };
+    // a rebuild between a press and its release swallows the click: a reorder waits for the release
+    let held = false, stale = false;
+    const up = () => { held = false; if (stale) { stale = false; setTimeout(draw); } }; // after the click lands
+    document.addEventListener("pointerup", up);
+    const finish = (v: string | null) => {
+      if (v) setPlayed((m) => { m[v] = Date.now(); });
+      document.removeEventListener("pointerup", up);
+      root.remove();
+      done(v);
+    };
     const mapLabel = (id: string) => mapIndexEntry(id)?.name ?? id;
     const draw = () => {
       const q = search.value.trim().toLowerCase();
@@ -4083,6 +4125,10 @@ export function pickDemo(): Promise<string | null> {
         const i = infos.get(d.name);
         return [d.name, i && mapLabel(i.map), i?.map, ...(i?.players.map((p) => p.name) ?? [])].some((s) => s?.toLowerCase().includes(q));
       });
+      // a demo never opened goes after the played ones, and one not read yet after the others on its map; ties newest first
+      const by = sort.value, played = by === "played" ? playedTimes() : {}, map = (d: DemoListing) => { const i = infos.get(d.name); return i ? mapLabel(i.map) : "\uffff"; };
+      shown.sort((a, b) => (by === "played" ? (played[b.name] ?? 0) - (played[a.name] ?? 0) : by === "name" ? a.name.localeCompare(b.name, undefined, { numeric: true })
+        : by === "map" ? map(a).localeCompare(map(b)) : by === "size" ? b.size - a.size : 0) || b.mtime - a.mtime);
       list.innerHTML = shown.length
         ? shown.map((d) => demoRow(d, infos.get(d.name), mapLabel)).join("")
         : `<div class="hint">${demos.length ? "No demo matches." : "No demos yet. Every match you play is recorded to point-blank-webport/mvm/demos."}</div>`;
@@ -4095,7 +4141,7 @@ export function pickDemo(): Promise<string | null> {
         infos.set(n, await demoInfo(n).catch(() => null));
         // only the arriving row: rebuilding the list between a press and its release swallows the click
         const row = list.querySelector(`[data-demo="${window.CSS.escape(n)}"]`);
-        if (search.value.trim()) draw();
+        if (search.value.trim() || sort.value === "map") { if (held) stale = true; else draw(); } // the row may move
         else if (row) row.outerHTML = demoRow(demos.find((d) => d.name === n)!, infos.get(n), mapLabel);
         return next();
       };
@@ -4106,8 +4152,13 @@ export function pickDemo(): Promise<string | null> {
       draw();
       void fill(ds.map((d) => d.name).filter((n) => !infos.has(n)));
     }).catch((e) => { list.innerHTML = `<div class="hint">Could not list demos: ${esc(String(e))}</div>`; });
+    list.addEventListener("pointerdown", () => { held = true; });
     search.addEventListener("input", draw);
-    search.addEventListener("keydown", (e) => e.stopPropagation()); // the lobby's own keys stay out of the search
+    sort.addEventListener("change", () => {
+      try { localStorage.setItem(SORT_KEY, sort.value); } catch { /* private mode: this session only */ }
+      draw();
+    });
+    for (const el of [search, sort]) el.addEventListener("keydown", (e) => e.stopPropagation()); // the lobby's own keys stay out of the search
     root.addEventListener("contextmenu", (e) => {
       const it = (e.target as HTMLElement).closest<HTMLElement>("[data-demo]");
       e.preventDefault();
@@ -4146,10 +4197,12 @@ export function pickDemo(): Promise<string | null> {
         if (!to || `${to}.pbdemo` === target) return;
         const err = await renameDemo(target, `${to}.pbdemo`);
         if (err) window.alert(`Could not rename: ${err}`);
+        else setPlayed((m) => { if (m[target]) m[`${to}.pbdemo`] = m[target]; delete m[target]; });
         void load();
       } else if (b?.dataset.a === "delete") {
         if (!window.confirm(`Delete ${target}? This cannot be undone.`)) return;
         if (!(await deleteDemo(target))) window.alert("Could not delete the demo.");
+        else setPlayed((m) => { delete m[target]; });
         void load();
       }
     });

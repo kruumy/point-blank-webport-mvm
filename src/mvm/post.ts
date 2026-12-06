@@ -5,12 +5,15 @@ import { LookFx, aoOn, type LookFxParams } from "./lookFx";
 
 /**
  * focus = view-space distance (m), or with focusUv the depth under that point of the image (0..1, origin bottom left),
- * eased towards by focusLerp per frame (1 = at once); aperture = blur at infinity and maxBlur = largest blur, both fractions
- * of the image height; near / far scale the blur in front of / behind the focus
+ * eased towards by focusLerp per frame (1 = at once); maxBlur = largest blur, a fraction of the image height;
+ * near / far scale the blur in front of / behind the focus
  */
 export interface DofParams {
   focus: number; focusUv: THREE.Vector2 | null; focusLerp: number;
-  aperture: number; maxBlur: number; near: number; far: number;
+  /** `fstop`: the lens' f-number on a full-frame sensor, its focal length from the camera's FOV */
+  fstop: number; maxBlur: number; near: number; far: number;
+  /** `angle` rad turns the blur, `stretch` widens it along that way (1 round; more is the anamorphic look) */
+  angle: number; stretch: number;
 }
 
 export const QUAD_VS = "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
@@ -35,12 +38,12 @@ const DOF_FS = /* glsl */ `
 #include <packing>
 uniform sampler2D tColor, tDepth, tFocus;
 uniform vec2 texel;
-uniform float near, far, focus, autoFocus, aperture, maxBlur, nearBlur, farBlur, matte;
+uniform float near, far, focus, autoFocus, aperture, focal, maxBlur, nearBlur, farBlur, matte, angle, stretch;
 float F;
 varying vec2 vUv;
 float viewZ(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, near, far); }
-// blur radius in pixels: thin lens, |z - focus| / z
-float coc(float z) { return min(maxBlur, aperture * abs(z - F) / max(z, 1e-3) * (z < F ? nearBlur : farBlur)); }
+// blur radius in pixels: the thin lens' circle of confusion, f^2 / (N (F - f)) |z - F| / z (aperture = f^2 / N in pixels)
+float coc(float z) { return min(maxBlur, aperture * abs(z - F) / (max(z, 1e-3) * max(F - focal, 1e-3)) * (z < F ? nearBlur : farBlur)); }
 // matte (passes.ts Matte): 1 = premultiplied coverage: the colour itself goes linear, weighted by its coverage; 2 = light
 // (effects) that adds with no coverage, so it cannot be divided out: it goes linear as it is
 vec4 lin(vec2 uv) {
@@ -55,9 +58,13 @@ void main() {
   vec4 acc = lin(vUv);
   float tot = 1.0;
   float spacing = maxBlur * sqrt(3.14159 / ${N}.0);
+  vec2 ax = vec2(cos(angle), sin(angle));
   for (int i = 0; i < ${N}; i++) {
     float r = maxBlur * sqrt((float(i) + 0.5) / ${N}.0), a = float(i) * 2.39996323;
-    vec2 uv = vUv + vec2(cos(a), sin(a)) * r * texel;
+    // the disk's point stretched along the blur direction: r stays its distance in blur terms
+    vec2 d = vec2(cos(a), sin(a)) * r;
+    d += ax * dot(d, ax) * (stretch - 1.0);
+    vec2 uv = vUv + d * texel;
     float z = viewZ(uv), c = coc(z);
     if (z > zc) c = min(c, cc * 2.0);
     float m = smoothstep(r, r + spacing, c);
@@ -88,7 +95,9 @@ export function canvasTarget(r: THREE.WebGLRenderer, stencil = false): THREE.Web
 }
 
 /** a plain copy: blur() with no blur */
-const NO_DOF: DofParams = { focus: 1, focusUv: null, focusLerp: 1, aperture: 0, maxBlur: 0, near: 1, far: 1 };
+const NO_DOF: DofParams = { focus: 1, focusUv: null, focusLerp: 1, fstop: 0, maxBlur: 0, near: 1, far: 1, angle: 0, stretch: 1 };
+/** full-frame sensor height (m) */
+const SENSOR_H = 0.024;
 
 const focusTarget = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 
@@ -104,6 +113,7 @@ export class Post {
       tColor: { value: null }, tDepth: { value: null }, tFocus: { value: null }, texel: { value: new THREE.Vector2() },
       near: { value: 0.1 }, far: { value: 1000 }, focus: { value: 10 }, autoFocus: { value: 0 },
       aperture: { value: 1 }, maxBlur: { value: 1 }, nearBlur: { value: 1 }, farBlur: { value: 1 }, matte: { value: 0 },
+      focal: { value: 0.035 }, angle: { value: 0 }, stretch: { value: 1 },
     },
     depthTest: false, depthWrite: false,
   });
@@ -182,11 +192,16 @@ export class Post {
     u.far.value = camera.far;
     u.focus.value = dof.focus;
     u.autoFocus.value = dof.focusUv ? 1 : 0;
-    // both in pixels of this image: the same look at any render size
-    u.aperture.value = dof.aperture * this.size.y;
+    // a full-frame sensor (24 mm high) behind a lens whose focal length gives the camera's FOV: narrower blurs more, as a real zoom
+    // [RECRIADO]; both in pixels of this image: the same look at any render size
+    const f = SENSOR_H / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    u.focal.value = f;
+    u.aperture.value = dof.fstop > 0 ? (f * f) / (dof.fstop * SENSOR_H) * this.size.y : 0;
     u.maxBlur.value = dof.maxBlur * this.size.y;
     u.nearBlur.value = dof.near;
     u.farBlur.value = dof.far;
+    u.angle.value = dof.angle;
+    u.stretch.value = dof.stretch;
     r.render(this.quad, this.cam);
   }
 

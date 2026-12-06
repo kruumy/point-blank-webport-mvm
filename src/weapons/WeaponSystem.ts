@@ -159,6 +159,14 @@ const MELEE_REACH_MAX = 3;
  * fires the blade like the Kunai throw. The blades are not reloadable: when the last one is gone the slot goes back to the default
  * knife (M-7). [INFERIDO: blade count = the main item's LoadBullet; the exe's rule is not decoded]
  */
+/**
+ * LoadBullet (state 7) is entered only from WeaponBase::_OnProcessFireEndAnim 0x611880, never on the shot, and the M1887's
+ * WeaponShotGun3 keeps that handler (vtable 0xb6bc24 +0x134). [INFERIDO] the fire phase lasts FireDelay - LoadBulletTime, so the
+ * cycle still ends at FireDelay: 0.3 s for the M1887 / Cerberus (Attack_A's recoil is 0 - 0.3 s), 0 for every bolt / pump gun else
+ */
+const firePhase = (fireDelay: number, loadBulletTime: number): number => Math.max(0, fireDelay - loadBulletTime);
+/** pump / bolt casing: WeaponShotGun3::_OnProcessFireMiddleAnim 0x61fc20 ejects once the fire anim passes 0.6 s (double 0xb6bef0); 0.45 for the rest [RECRIADO] */
+const shellDelay = (def: WeaponDef): number => (def.pb?.classMeta === "WeaponShotGun3" ? 0.6 : 0.45);
 const isBallisticKnife = (d: WeaponDef): boolean => d.family === "KNIFE" && !!d.pb?.needToLoadBullet && (d.pb?.loadBullet ?? 0) > 0;
 /** Kunai throw: ext item 301107 Range 70; blade length to the tip of Kunai_Dual (EdgeTraceEnd 0.284 m) */
 const KUNAI_RANGE = 70, KUNAI_TIP = 0.284, KUNAI_STICK_DEPTH = 0.06, KUNAI_SPEED = 45, KUNAI_STUCK_LIFE = 20;
@@ -448,7 +456,7 @@ export class WeaponSystem {
       this.viewmodel.observing = true;
       this.viewmodel.reloadScale = 1; // not the spectator's own Quick Change Reload from an earlier life
       this.obsDef = def;
-      if (swap) { this.obsExt = undefined; this.obsBoltUntil = 0; this.obsThrowT = -1; this.viewmodel.throwT = -1; this.viewmodel.throwReady = false; this.xhCur = 0; this.xhTarget = -1; this.obsNextRound = 0; } // a cut throw / pin does not follow the swap
+      if (swap) { this.obsExt = undefined; this.obsBoltUntil = 0; this.obsThrowT = -1; this.viewmodel.throwT = -1; this.viewmodel.throwReady = false; this.xhCur = 0; this.xhTarget = -1; this.obsNextRound = 0; this.obsNextFire = 0; } // a cut throw / pin, or the last gun's fire cycle, does not follow the swap
       // the same weapon stays mounted: a remount loads async and would land after a theater seek's replay, dropping its shots
       if (swap) this.viewmodel.setWeapon(def, true, !opts.swap); // no Change clip on mount unless HE swapped
       else this.viewmodel.lastShot = null; // another player with the same gun: the last shot was not his
@@ -562,9 +570,14 @@ export class WeaponSystem {
     for (const side of both ? ["R", "L"] as const : ["R"] as const) {
       if (both) vm.side = side; // crossed: a flash at each gun, as our own shot
       this.effects.muzzleFlash(vm.muzzleNode, vm.muzzleWorld(), undefined, tint);
+      if (def.fireMode !== "pump" && def.fireMode !== "bolt") this.ejectShell(def);
     }
     if (both) vm.side = "R";
-    if (!flashOnly && def.params.loadBulletTime !== undefined) vm.loadBullet();
+    if (!flashOnly && def.params.loadBulletTime !== undefined) vm.loadBullet(firePhase(def.fireDelay, def.params.loadBulletTime));
+    if (!flashOnly && (def.fireMode === "pump" || def.fireMode === "bolt")) {
+      const shot = vm.lastShot; // a swap, another target or a seek's replayed shot drops it
+      this.later(shellDelay(def), () => { if (this.obsDef === def && vm.lastShot === shot) this.ejectShell(def); });
+    }
   }
 
   /** put any weapon id in its slot (by weapons.json slot: 1..4 -> index 0..3) */
@@ -1499,10 +1512,11 @@ export class WeaponSystem {
     }
     // bolt rifles chamber the next round (LoadBullet state, arms + bolt) whenever a round is left, scoped or not
     if (p.loadBulletTime !== undefined && s.ammo > 0) {
-      this.viewmodel?.loadBullet();
-      this.stateSounds("loadBullet", p.loadBulletTime / pbReloadScale(this.itemFx), () => this.slots[this.cur] === s); // ReLoadC
+      const lever = p.loadBulletTime / pbReloadScale(this.itemFx), wait = cycle - lever; // see firePhase
+      this.viewmodel?.loadBullet(wait);
+      this.stateSounds("loadBullet", lever, () => this.slots[this.cur] === s, wait); // ReLoadC
     }
-    if (def.fireMode === "pump" || def.fireMode === "bolt") this.later(0.45, () => this.ejectShell());
+    if (def.fireMode === "pump" || def.fireMode === "bolt") this.later(shellDelay(def), () => this.ejectShell());
     if (def.fireMode === "bolt" && this.scoped) this.boltUntil = this.time + cycle;
     // NeedToLoadBullet guns chamber after the shot: _OnProcessFireEndAnim 0x6177c0 -> state 7 -> OnLoadBullet 0xa14ef0
     // drops zoom (_Idle_Camera); it does not come back by itself
@@ -1512,15 +1526,16 @@ export class WeaponSystem {
     this.emit(this.fireL, { weapon: def, slot: this.cur, kind: "bullet", origin, direction: fwd, ammo: s.ammo, reserve: s.reserve });
   }
 
-  private ejectShell() {
-    if (!this.viewmodel) return;
+  /** the shot's casing from the viewmodel's eject node: our own weapon, or the watched player's (`def`) */
+  private ejectShell(def = this.slots[this.cur]?.def) {
+    if (!this.viewmodel?.canEject) return; // no casing and no casing sound either
+    if (def) this.effects.setWeapon(def.id, def.family); // a pump's casing comes late: another player's shot may have set the effects' weapon since
     const cam = this.ctx.camera;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
     this.effects.shell(this.viewmodel.ejectWorld(), right, new THREE.Vector3(0, 1, 0), this.viewmodel.ejectNode);
     // _OnProcessFireEndAnim 0x617bb0 -> 0x610200: one WM_Bullet_<terrain> 0.7 s after the shot (no random roll; G11 / Jackhammer
     // excluded); WeaponBase::OnUpdate 0x6103c0 plays it when the timer runs out. Terrain = the surface under the shooter, read at
     // the shot (the exe reads the owner's +0x200) [INFERIDO]. Bolt / pump: the delay counts from the eject call [INFERIDO]
-    const def = this.slots[this.cur]?.def;
     if (!def || /g11|jackhammer/i.test(def.name)) return;
     const down = this.castNormal(cam.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, -1, 0), 3);
     const terrain = soundTerrainOf(down?.collider.handle);
