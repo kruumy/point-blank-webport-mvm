@@ -56,6 +56,8 @@ export const GRAPH: readonly GraphDef[] = [
   { k: "pitch", label: "Pitch", col: "#c070e0", ch: "pitch", on: false, min: 5, fmt: (n) => `${n.toFixed(0)}°`, of: (v) => (v as number) * DEG, to: (n) => ({ pitch: Math.max(-89, Math.min(89, n)) / DEG }) },
   { k: "hp", label: "Health", col: "#60c0c0", ch: "hp", on: false, min: 5, fmt: (n) => n.toFixed(0), of: (v) => v as number, to: (n) => ({ hp: Math.max(0, Math.min(100, Math.round(n))) }) },
 ];
+/** the key row a curve's keys are picked on (Position, Rotation, Health) */
+export const graphRow = (c: GraphDef): number => KR + KEYROWS.findIndex((R) => R.chans.includes(c.ch));
 
 /** the first block ending at or after t (blocks in time order) */
 export function runFrom(R: readonly { b: number }[], t: number): number {

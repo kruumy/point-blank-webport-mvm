@@ -442,18 +442,25 @@ export class Scene {
 
   /** [RECRIADO] the keys `os` (order numbers) moved by dt (or to `dt(t)`) on `chans` alone; returns the keys they landed in */
   moveChans(id: string, os: readonly number[], chans: readonly Chan[], dt: number | ((t: number) => number)): number[] {
+    return this.moveGroups(id, [{ os, chans }], dt)[0];
+  }
+
+  /** moveChans for several groups (a key in one group only) at once: every group's channels come off before any lands, so none lands on another's before it moves */
+  moveGroups(id: string, groups: readonly { os: readonly number[]; chans: readonly Chan[] }[], dt: number | ((t: number) => number)): number[][] {
     const a = this.actors.get(id);
-    if (!a) return [];
-    const pick = new Set(os), mine = (k: Key) => k.o !== undefined && pick.has(k.o);
+    if (!a) return groups.map(() => []);
+    const own = new Map<number, number>(); // order number -> its group
+    groups.forEach((g, i) => { for (const o of g.os) own.set(o, i); });
     const to = typeof dt === "number" ? (t: number) => t + dt : dt;
-    const moved = a.keys.filter(mine).map((k) => ({ t: Math.max(0, r3(to(k.t))), ips: ipsOf(k, chans), v: Object.fromEntries(chans.flatMap((c) => (k.v[c] !== undefined ? [[c, k.v[c]]] : []))) as KeyVals }));
+    const moved = groups.map(({ chans }, i) => a.keys.filter((k) => k.o !== undefined && own.get(k.o) === i)
+      .map((k) => ({ t: Math.max(0, r3(to(k.t))), ips: ipsOf(k, chans), v: Object.fromEntries(chans.flatMap((c) => (k.v[c] !== undefined ? [[c, k.v[c]]] : []))) as KeyVals })));
     a.keys = a.keys.flatMap((k) => {
-      if (!mine(k)) return [k];
-      return without(k.rec ? strip(k) : k, chans);
+      const i = k.o === undefined ? undefined : own.get(k.o);
+      return i === undefined ? [k] : without(k.rec ? strip(k) : k, groups[i].chans);
     });
     this.touch(id);
-    for (const m of moved) this.setKey(id, m.t, m.v, undefined, m.ips);
-    return moved.flatMap((m) => a.keys[this.keyAt(a, m.t)]?.o ?? []);
+    for (const ms of moved) for (const m of ms) this.setKey(id, m.t, m.v, undefined, m.ips);
+    return moved.map((ms) => ms.flatMap((m) => a.keys[this.keyAt(a, m.t)]?.o ?? []));
   }
 
   /** the keys' blend, on `chans` (a key row's) of each that it sets; all its blended channels by default */

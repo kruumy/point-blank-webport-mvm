@@ -5,7 +5,7 @@ import type { KillEvent, PlayerState, Vec3 } from "../game/netAdapter";
 import type { HitZone, Team } from "../game/types";
 import { WORLD_ONLY_QUERY } from "../game/types";
 import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type Scene, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
-import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
+import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, graphRow, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
 import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
 import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
 import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../lobby/screensCross/crossMap";
@@ -55,7 +55,7 @@ const TEAM_CSS = ["#e0503f", "#4a8ef0", "#9a9a9a"];
 /** a right-click menu line: an action, "-" a rule, any other text a heading */
 type MenuItem = { label: string; on?: boolean; run: () => void } | string;
 /** the selection, kept with each undo step (Blender); cam: indices into that step's nodes */
-type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[] };
+type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[]; graph?: GPick[] };
 type Snap = SceneSnap & { edits: string; io: [number, number]; label?: string; pick?: Picks };
 /** a campath / range undo step: its state as JSON (compared to tell a no-op) and the selection then */
 type CamStep = { cam: string; pick: Picks };
@@ -147,6 +147,8 @@ const selBox = (g: CanvasRenderingContext2D, x: number, y: number, w: number, h:
   g.fillStyle = "rgba(255,255,255,.1)"; g.fillRect(x, y, w, h);
   g.save(); g.setLineDash([4, 3]); g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1; g.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w) - 1, Math.round(h) - 1); g.restore();
 };
+/** a key picked in the graph, on one curve */
+type GPick = { o: number; c: GraphCh };
 /** the channels a move or turn sets (the rest held) */
 const NUM_KEYS: readonly string[] = ["x", "y", "z", "yaw", "pitch"];
 /** a panel key button's mark: the key's blend by shape, as on the dope sheet (hollow: no key here) */
@@ -292,7 +294,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .rail button:hover{background:var(--bg2);color:var(--tx)}#mvm .rail button.on{background:var(--amd);color:var(--am)}
 #mvm .shell>.dock{grid-area:dock;position:relative;border-top:1px solid var(--ln);padding:7px 14px 12px;display:flex;flex-direction:column;gap:7px}
 #mvm .ctl{display:flex;align-items:center;gap:5px}
-#mvm .tp{width:30px;height:28px;padding:0;display:grid;place-items:center}#mvm .tp.play{width:40px}
+#mvm .tp{width:30px;height:28px;padding:0;display:grid;place-items:center}#mvm .tp[disabled]{opacity:.4;cursor:default}#mvm .tp.play{width:40px}
 #mvm .tc{font-size:20px;font-weight:600;margin-left:10px;min-width:84px}
 #mvm .spd{position:relative;margin-left:10px}#mvm .speed{width:54px;padding:1px 0;text-align:center;border-radius:9px;background:none;color:var(--mu)}#mvm .speed.on{color:var(--am);border-color:var(--am);background:none}
 #mvm .spop{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);width:250px;padding:10px 12px 9px;display:flex;flex-direction:column;gap:6px;z-index:2;box-shadow:0 10px 28px rgba(0,0,0,.5)}
@@ -498,13 +500,17 @@ export class Theater {
   private ge!: HTMLCanvasElement;
   /** a box being dragged over the graph's empty space (Shift: adds to the pick) */
   private gBox: { x0: number; y0: number; x1: number; y1: number; add: boolean } | null = null;
-  private gShow = new Set(GRAPH.filter((c) => c.on).map((c) => c.k));
+  private gShow = new Set<string>(GRAPH.filter((c) => c.on).map((c) => c.k));
+  /** the graph's own picks, by curve; they hold while dsKeys is the list made from them (a pick elsewhere replaces it) */
+  private gPicks: { picks: GPick[]; of: unknown } | null = null;
   /** the picked keys under a drag, by order number (an edit replaces the key objects and a move their indices), with where each started */
-  private gDrag: { c: GraphCh; lead: number; picks: { o: number; t0: number; v0: number }[]; x0: number; y0: number; lo: number; hi: number; tOn: boolean; vOn: boolean; moved: boolean;
-    /** the keys as the drag found them (each move starts again from them) and the picked keys' order numbers now */
-    keys0: Key[]; now: number[] } | null = null;
+  private gDrag: { lead: number; picks: { o: number; c: GraphDef; t0: number; v0: number }[]; x0: number; y0: number; ranges: Map<GraphCh, [number, number]>; tOn: boolean; vOn: boolean; moved: boolean;
+    /** the keys as the drag found them (each move starts again from them), the picks by curve now, and the picks the drag leaves alone (hidden curves) */
+    keys0: Key[]; now: GPick[]; rest: GPick[] } | null = null;
   private gSig = "";
   private gVer = 0;
+  /** the picks by curve as "curve|order", rebuilt only when dsKeys is replaced (it is read on every repaint) */
+  private gPickSet: { of: unknown; set: Set<string>; ver: number } = { of: null, set: new Set(), ver: 0 };
   private dsRuns: { sig: string; rows: { a: number; b: number; v: unknown }[][]; keys: { t: number; o: number; ip: Interp }[][] } = { sig: "", rows: [], keys: [] };
   /** the selected actor's stand-in for the move / turn handles */
   private readonly actorObj = new THREE.Object3D();
@@ -834,7 +840,7 @@ export class Theater {
   /** the selection now, for an undo step */
   private picksNow(): Picks {
     return { actor: this.actorSel, multi: [...this.actorMulti], keys: [...this.dsKeys], blocks: [...this.dsBlocks], sel: this.sel,
-      cam: this.path.keys.flatMap((k, i) => (this.camPicks.has(k) ? [i] : [])) };
+      cam: this.path.keys.flatMap((k, i) => (this.camPicks.has(k) ? [i] : [])), graph: this.gPicks?.of === this.dsKeys ? this.gPicks.picks : undefined };
   }
   /** an undo step's selection back, on the lists as that step left them */
   private setPicks(p: Picks): void {
@@ -842,6 +848,7 @@ export class Theater {
     this.actorSel = p.actor && sc.actors.has(p.actor) ? p.actor : null;
     this.actorMulti = this.actorSel ? p.multi.filter((x) => sc.actors.has(x)) : [];
     this.dsKeys = this.actorSel ? [...p.keys] : []; this.dsBlocks = this.actorSel ? [...p.blocks] : [];
+    if (this.actorSel && p.graph) this.setGPicks(p.graph); // the same keys, by curve
     this.sel = p.sel < this.path.keys.length ? p.sel : -1;
     this.camPicks = new Set(p.cam.flatMap((i) => this.path.keys[i] ?? []));
     this.setOutline(this.actorSel);
@@ -889,6 +896,21 @@ export class Theater {
   private dropCamPick(): void {
     this.camPicks.clear();
     if (this.sel >= 0) { this.sel = -1; if (this.tab === "camera") this.drawSide(); }
+  }
+
+  /** a click on node i in the Camera lane: Shift picks it or lets it go; else it is picked alone (a picked one keeps the pick, to drag them all). True: a drag may start */
+  private clickNode(i: number, add: boolean): boolean {
+    const item = this.path.keys[i];
+    if (add) { if (this.camPicks.has(item) || i === this.sel) { this.camPicks.delete(item); if (i === this.sel) this.sel = -1; } else this.camPicks.add(item); return false; }
+    if (!this.camSet().has(item)) { this.camPicks = new Set([item]); this.dsKeys = []; this.dsBlocks = []; }
+    this.sel = i;
+    return true;
+  }
+  /** dragged nodes let go: those they were dropped on are replaced, as keying there would */
+  private landNodes(moved: ReadonlySet<CamKey>, lead: CamKey | undefined): void {
+    this.path.keys = this.path.keys.filter((k) => moved.has(k) || ![...moved].some((m) => Math.abs(m.t - k.t) < 1e-3)); this.path.unwrapAll();
+    this.sel = lead ? this.path.keys.indexOf(lead) : -1;
+    this.keyDrag = false; this.snapEnd(); this.drawSide();
   }
 
   /** the picked blocks as the rows hold them now (by row and start): an edit since may have retimed or removed one */
@@ -1057,7 +1079,10 @@ export class Theater {
     const a = this.selActor();
     if (!a) this.actorSel = null;
     // picks of keys the edit took out go
-    if (this.dsKeys.length) { const os = new Set(a?.keys.map((k) => k.o)); this.dsKeys = this.dsKeys.filter((p) => os.has(p.o)); }
+    if (this.dsKeys.length) {
+      const os = new Set(a?.keys.map((k) => k.o)), g = this.gPicks?.of === this.dsKeys ? this.gPicks.picks : null;
+      if (g) this.setGPicks(g.filter((p) => os.has(p.o))); else this.dsKeys = this.dsKeys.filter((p) => os.has(p.o));
+    }
     this.refreshDemo();
     this.setDirty(true);
     this.seek(this.time);
@@ -1943,7 +1968,7 @@ export class Theater {
       const o = this.renderOpts;
       // the scene panel: every change keys the playhead
       if (t.dataset.ch && this.actorSel) { this.setChannel(t.dataset.ch as Chan, t as HTMLInputElement, (e as CustomEvent).detail === "scrub"); return; }
-      if (t.dataset.gch) { const k = t.dataset.gch as GraphCh; if ((t as HTMLInputElement).checked) this.gShow.add(k); else this.gShow.delete(k); this.gSig = ""; this.drawGraph(); return; }
+      if (t.dataset.gch) { const k = t.dataset.gch; if ((t as HTMLInputElement).checked) this.gShow.add(k); else this.gShow.delete(k); this.gSig = ""; this.drawGraph(); return; }
       if (t.name.startsWith("sc-")) t.blur(); // focus kept would swallow the theater's keys
       if (t.name in this.choice) { this.choice[t.name] = t.type === "checkbox" ? String((t as HTMLInputElement).checked) : t.value; return; }
       if (t.name === "sc-pace") { this.walkPace = t.value as "walk" | "run" | "crouch"; if (this.walkTo) this.walkTo.pace = this.walkPace; return; }
@@ -2102,7 +2127,7 @@ export class Theater {
       case "addBlue": void this.addActor(1); break;
       case "addKill": this.addKill(); break;
       case "aimAt": this.aimAt(); break;
-      case "graph": this.graphOn = !this.graphOn; this.dsSig = this.gSig = ""; if (this.graphOn && !this.selActor()) this.toast("Select a player to see its curves", 1400); this.drawBar(); break;
+      case "graph": if (!this.selActor()?.keys.length) { this.toast("Select a player to see its curves", 1400); break; } this.graphOn = !this.graphOn; this.dsSig = this.gSig = ""; this.drawBar(); break;
       case "trackAim": this.trackAim(); break;
       case "burst": void this.burst(); break;
       case "walkTo": this.walkTo = this.walkTo ? null : { pace: this.walkPace }; this.toast(this.walkTo ? "Walk to: click the floor for each stop (Esc ends)" : "Walk to: off", 1600); this.drawSide(); break;
@@ -2244,17 +2269,14 @@ export class Theater {
       }
       if (e.button !== 0) return;
       const item = this.path.keys[hit.key];
-      if (item && !e.shiftKey) {
-        // a click on an unpicked item picks it alone (a picked one keeps the pick, to drag them all)
-        if (!this.camSet().has(item)) { this.camPicks = new Set([item]); this.dsKeys = []; this.dsBlocks = []; }
-        this.sel = hit.key;
+      if (item && this.clickNode(hit.key, e.shiftKey)) {
         const P = this.camSet();
         this.snap(); this.keyDrag = true;
         drag = { kind: "cam", from: tAt(p.x), lead: item, t0: new Map([...P].map((x) => [x, x.t])) };
         this.drawSide(); this.drawBar();
         return;
       }
-      if (item) { if (this.camPicks.has(item) || hit.key === this.sel) { this.camPicks.delete(item); if (hit.key === this.sel) this.sel = -1; } else this.camPicks.add(item); this.drawSide(); this.drawBar(); return; }
+      if (item) { this.drawSide(); this.drawBar(); return; }
       if (e.shiftKey && p.y >= TL_RULER) { const t = this.magnetT(tAt(p.x), cv.clientWidth, e, false); this.snap(); this.rangeDrag = true; drag = { kind: "range", from: t, view: this.view }; this.inPt = this.outPt = t; this.drawBar(); return; }
       if (hit.edge) { this.snap(); this.rangeDrag = true; drag = { kind: hit.edge, from: p.x, view: this.view }; return; }
       if (hit.kills.length) { this.seek(hit.kills[0].t); this.drawBar(); return; } // a kill marker: jump to it
@@ -2320,13 +2342,7 @@ export class Theater {
     };
     window.addEventListener("mouseup", (e) => {
       this.tlFlush(); // the release lands where the last move went
-      if (drag?.kind === "cam") {
-        // dropped on others: they are replaced, as keying there would
-        const moved = new Set(drag.t0.keys()), lead = this.path.keys[this.sel];
-        this.path.keys = this.path.keys.filter((k) => moved.has(k) || ![...moved].some((m) => Math.abs(m.t - k.t) < 1e-3)); this.path.unwrapAll();
-        this.sel = lead ? this.path.keys.indexOf(lead) : -1;
-        this.keyDrag = false; this.snapEnd(); this.drawSide();
-      }
+      if (drag?.kind === "cam") this.landNodes(new Set(drag.t0.keys()), this.path.keys[this.sel]);
       else if (drag?.kind === "box") {
         const b = this.camBox!;
         this.camBox = null;
@@ -2451,13 +2467,40 @@ export class Theater {
     const v = this.net.scene.channelAt(A, c.ch, t);
     return v === undefined ? undefined : c.of(v);
   }
+  /** the graph shows: on, and a selected player with keys to show */
+  private graphShown(): boolean { return this.graphOn && !!this.selActor()?.keys.length; }
 
-  /** each shown curve's value range in view (fixed while a key is dragged, or the curve would slide under the cursor) */
+  /** the picked keys by curve: the graph's own picks while the dope sheet's are still made from them, else each picked row key on every curve of its row */
+  private gPickList(): GPick[] {
+    const g = this.gPicks;
+    if (g && g.of === this.dsKeys) return g.picks;
+    return this.dsKeys.flatMap((p) => GRAPH.filter((c) => graphRow(c) === p.r).map((c) => ({ o: p.o, c: c.k })));
+  }
+  /** sets the graph's picks, and the dope sheet's (one per key and row) from them */
+  private setGPicks(picks: GPick[]): void {
+    const rows = new Map<string, { r: number; o: number }>();
+    for (const p of picks) { const r = graphRow(GRAPH.find((c) => c.k === p.c)!); rows.set(`${r}|${p.o}`, { r, o: p.o }); }
+    this.dsKeys = [...rows.values()];
+    this.gPicks = { picks, of: this.dsKeys };
+  }
+
+  /** picked keys' channels moved in time by dt (a key's picked channels together); their picks where they land */
+  private moveCurves(A: SceneActor, picks: readonly { o: number; c: GraphDef }[], dt: number): GPick[] {
+    const byO = new Map<number, GraphDef[]>(), groups = new Map<string, { os: number[]; cs: GraphDef[] }>(), out: GPick[] = [];
+    for (const p of picks) byO.set(p.o, [...(byO.get(p.o) ?? []), p.c]);
+    for (const [o, cs] of byO) { const id = cs.map((c) => c.k).sort().join(), g = groups.get(id) ?? { os: [], cs }; g.os.push(o); groups.set(id, g); }
+    const G = [...groups.values()], landed = this.net.scene.moveGroups(A.id, G.map((g) => ({ os: g.os, chans: g.cs.map((c) => c.ch) })), dt);
+    G.forEach((g, i) => { for (const o of landed[i]) out.push(...g.cs.map((c) => ({ o, c: c.k }))); });
+    return out;
+  }
+
+  /** each shown curve's value range in view (fixed while keys are dragged, or the curves would slide under the cursor) */
   private graphRanges(A: SceneActor, w: number): Map<GraphCh, [number, number]> {
     const out = new Map<GraphCh, [number, number]>();
     for (const c of GRAPH) {
       if (!this.gShow.has(c.k)) continue;
-      if (this.gDrag?.c === c.k) { out.set(c.k, [this.gDrag.lo, this.gDrag.hi]); continue; }
+      const fixed = this.gDrag?.ranges.get(c.k);
+      if (fixed) { out.set(c.k, fixed); continue; }
       let lo = Infinity, hi = -Infinity;
       for (let x = 0; x <= w; x += 3) { const v = this.graphVal(A, c, this.tlT(x, w)); if (v !== undefined) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
       if (lo > hi) continue;
@@ -2468,12 +2511,14 @@ export class Theater {
   }
 
   private drawGraph(): void {
-    const A = this.selActor(), wrap = this.ge.closest<HTMLElement>(".graph")!, on = !!A && this.graphOn;
+    const A = this.selActor(), wrap = this.ge.closest<HTMLElement>(".graph")!, on = this.graphShown();
     if (wrap.hidden !== !on) wrap.hidden = !on;
     if (!A || !on) return;
     const cv = this.ge, w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
     if (!w) return;
-    const sig = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${A.id}|${this.sceneVer}|${this.gVer}|${[...this.gShow].join()}|${this.keySel.join()}`;
+    const ps = this.gPickSet;
+    if (ps.of !== this.dsKeys) { ps.of = this.dsKeys; ps.set = new Set(this.gPickList().map((p) => `${p.c}|${p.o}`)); ps.ver++; }
+    const picked = ps.set, sig = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${A.id}|${this.sceneVer}|${this.gVer}|${[...this.gShow].join()}|${ps.ver}`;
     if (sig === this.gSig) return;
     this.gSig = sig;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
@@ -2493,12 +2538,12 @@ export class Theater {
       }
       g.stroke();
       // its keys (a recorded tick one each) as handles; where they crowd, dots (zoom in to grab one)
-      const K = A.keys, picked = new Set(this.keySel);
+      const K = A.keys;
       let last = -Infinity;
       for (let i = keyFrom(K, this.view.a - 1); i < K.length && K[i].t <= this.view.b + 1; i++) {
         const k = K[i];
         if (k.v[c.ch] === undefined) continue;
-        const x = this.tlX(k.t, w), y = Y(c.of(k.v[c.ch]), r), sel = picked.has(i);
+        const x = this.tlX(k.t, w), y = Y(c.of(k.v[c.ch]), r), sel = picked.has(`${c.k}|${k.o}`);
         let nx = Infinity;
         for (let j = i + 1; j < K.length; j++) if (K[j].v[c.ch] !== undefined) { nx = this.tlX(K[j].t, w); break; }
         const s = Math.min(x - last, nx - x) >= 9 ? 3.5 : 1.5;
@@ -2552,41 +2597,51 @@ export class Theater {
       this.dropCamPick();
       // empty space: a box picks the shown curves' keys in it (Shift adds); a click without a drag lets them go and moves the playhead
       if (!hit) { this.gBox = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey }; return; }
-      // Shift + click picks more (or drops one); a drag moves every picked key on this curve
-      if (e.shiftKey) { this.keySel = this.keySel.includes(hit.idx) ? this.keySel.filter((i) => i !== hit.idx) : [...this.keySel, hit.idx]; this.gVer++; this.drawGraph(); this.drawBar(); return; }
-      if (!this.keySel.includes(hit.idx)) this.keySel = [hit.idx];
-      const c = GRAPH.find((x) => x.k === hit.c)!, r = this.graphRanges(A, cv.clientWidth).get(hit.c)!;
-      const picks = this.keySel.map((i) => A.keys[i]).filter((k) => k && k.v[c.ch] !== undefined && k.o !== undefined).map((k) => ({ o: k.o!, t0: k.t, v0: c.of(k.v[c.ch]) }));
+      const o = A.keys[hit.idx].o;
+      if (o === undefined) return;
+      // a pick is a key on one curve: Shift + click picks more (or drops one), on any curves; a drag moves every picked key
+      const list = this.gPickList(), has = list.some((q) => q.o === o && q.c === hit.c);
+      if (e.shiftKey) { this.setGPicks(has ? list.filter((q) => q.o !== o || q.c !== hit.c) : [...list, { o, c: hit.c }]); this.gVer++; this.drawGraph(); this.drawBar(); return; }
+      if (!has) this.setGPicks([{ o, c: hit.c }]);
+      const byO = new Map(A.keys.map((k) => [k.o, k])), all = this.gPickList();
+      const picks = all.flatMap((q) => {
+        const k = byO.get(q.o), c = GRAPH.find((x) => x.k === q.c)!;
+        return k && this.gShow.has(q.c) && k.v[c.ch] !== undefined ? [{ o: q.o, c, t0: k.t, v0: c.of(k.v[c.ch]) }] : [];
+      });
       // one undo step for the whole drag, taken before it starts
-      this.undoStack.push(this.snapNow([A.id], picks.length > 1 ? `Graph edit (${picks.length} keys)` : "Graph edit"));
+      const nk = new Set(picks.map((pk) => pk.o)).size;
+      this.undoStack.push(this.snapNow([A.id], nk > 1 ? `Graph edit (${nk} keys)` : "Graph edit"));
       this.keyDrag = true;
-      this.gDrag = { c: hit.c, lead: A.keys[hit.idx].o!, picks, x0: p.x, y0: p.y, lo: r[0], hi: r[1], tOn: false, vOn: false, moved: false, keys0: A.keys.slice(), now: picks.map((pk) => pk.o) };
+      this.gDrag = { lead: o, picks, x0: p.x, y0: p.y, ranges: this.graphRanges(A, cv.clientWidth), tOn: false, vOn: false, moved: false, keys0: A.keys.slice(), now: picks.map((pk) => ({ o: pk.o, c: pk.c.k })), rest: ((on) => all.filter((q) => !on.has(`${q.c}|${q.o}`)))(new Set(picks.map((pk) => `${pk.c.k}|${pk.o}`))) };
       this.gVer++; this.drawGraph();
     }, sig);
     window.addEventListener("mousemove", (e) => {
       if (this.gBox) { const p = at(e); this.gBox = { ...this.gBox, x1: p.x, y1: p.y }; this.gSig = ""; this.drawGraph(); return; }
       const d = this.gDrag, A = this.selActor();
       if (!d || !A) return;
-      const p = at(e), dx = p.x - d.x0, dy = p.y - d.y0, c = GRAPH.find((x) => x.k === d.c)!, sc = this.net.scene;
+      const p = at(e), dx = p.x - d.x0, dy = p.y - d.y0, sc = this.net.scene, w = cv.clientWidth;
       // each axis wakes past 4 px, so a straight drag stays straight; Shift keeps only the larger one (After Effects)
       if (Math.abs(dx) > 4) d.tOn = true;
       if (Math.abs(dy) > 4) d.vOn = true;
       const lock = e.shiftKey ? (Math.abs(dx) > Math.abs(dy) ? "t" : "v") : null, moveV = d.vOn && lock !== "t", moveT = d.tOn && lock !== "v";
       if (!d.tOn && !d.vOn) return;
-      const find = (o: number) => A.keys.findIndex((k) => k.o === o);
       A.keys = d.keys0.slice();
       sc.touch(A.id);
       if (moveV) {
-        const dv = -(dy / (cv.clientHeight - 2 * GP)) * (d.hi - d.lo);
-        for (const pk of d.picks) { const k = A.keys[find(pk.o)]; if (k) sc.setKey(A.id, k.t, c.to(pk.v0 + dv, k.v[c.ch])); }
+        // each curve by the same height on screen, in its own units
+        const f = -dy / (cv.clientHeight - 2 * GP), byO = new Map(A.keys.map((k) => [k.o, k]));
+        for (const pk of d.picks) {
+          const k = byO.get(pk.o), r = d.ranges.get(pk.c.k);
+          if (k && r) sc.setKey(A.id, k.t, pk.c.to(pk.v0 + f * (r[1] - r[0]), k.v[pk.c.ch]));
+        }
       }
-      d.now = d.picks.map((pk) => pk.o);
+      d.now = d.picks.map((pk) => ({ o: pk.o, c: pk.c.k }));
       if (moveT) {
         const lead = d.picks.find((pk) => pk.o === d.lead) ?? d.picks[0];
         // no picked key before 0
-        const to = this.magnetT(lead.t0 + this.tlT(p.x, cv.clientWidth) - this.tlT(d.x0, cv.clientWidth), cv.clientWidth, e, false, new Set(d.picks.map((pk) => pk.o)));
+        const to = this.magnetT(lead.t0 + this.tlT(p.x, w) - this.tlT(d.x0, w), w, e, false, new Set(d.picks.map((pk) => pk.o)));
         const shift = Math.max(r3(to) - lead.t0, -Math.min(...d.picks.map((pk) => pk.t0)));
-        if (Math.abs(shift) > 1e-4) d.now = sc.moveChans(A.id, d.now, [c.ch], shift);
+        if (Math.abs(shift) > 1e-4) d.now = this.moveCurves(A, d.picks, shift);
       }
       d.moved = true;
       this.gVer++; this.drawGraph();
@@ -2603,16 +2658,17 @@ export class Theater {
           return;
         }
         if (BA) {
-          const ranges = this.graphRanges(BA, w), x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1), K = BA.keys, add: { r: number; o: number }[] = [];
+          const ranges = this.graphRanges(BA, w), x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1), K = BA.keys;
+          const list = this.gPickList().slice(), seen = new Set(list.map((q) => `${q.c}|${q.o}`));
           for (const c of GRAPH) {
-            const r = ranges.get(c.k), row = KR + KEYROWS.findIndex((R) => R.chans.includes(c.ch));
+            const r = ranges.get(c.k);
             if (!r) continue;
             for (let i = keyFrom(K, this.tlT(x0, w)); i < K.length && K[i].t <= this.tlT(x1, w); i++) {
               const k = K[i], y = k.v[c.ch] === undefined ? NaN : GP + (1 - (c.of(k.v[c.ch]) - r[0]) / (r[1] - r[0])) * (h - 2 * GP);
-              if (k.o !== undefined && y >= y0 && y <= y1 && !this.dsKeys.some((q) => q.r === row && q.o === k.o) && !add.some((q) => q.r === row && q.o === k.o)) add.push({ r: row, o: k.o });
+              if (k.o !== undefined && y >= y0 && y <= y1 && !seen.has(`${c.k}|${k.o}`)) { seen.add(`${c.k}|${k.o}`); list.push({ o: k.o, c: c.k }); }
             }
           }
-          this.dsKeys = [...this.dsKeys, ...add];
+          this.setGPicks(list);
         }
         this.gVer++; this.drawGraph(); this.drawDope(); if (this.tab === "scene") this.drawSide();
         return;
@@ -2623,7 +2679,7 @@ export class Theater {
       this.keyDrag = false;
       this.snapped = null;
       const A = this.selActor();
-      if (A) this.keySel = d.now.map((o) => A.keys.findIndex((k) => k.o === o)).filter((i) => i >= 0);
+      if (A) { const os = new Set(A.keys.map((k) => k.o)); this.setGPicks([...d.now, ...d.rest].filter((q) => os.has(q.o))); }
       if (d.moved) { this.redoStack = []; this.sceneChanged(); } else { this.undoStack.pop(); this.gVer++; this.drawGraph(); }
     }, sig);
     cv.addEventListener("dblclick", (e) => {
@@ -2640,7 +2696,7 @@ export class Theater {
       if (this.gDrag) return;
       const p = at(e), hit = this.graphHit(p.x, p.y, cv.clientWidth, cv.clientHeight);
       cv.style.cursor = hit ? "grab" : "crosshair";
-      cv.title = hit ? "Drag up / down to change it, sideways to retime it (Shift: both); Shift + click picks more keys to move together; right-click takes it off this curve"
+      cv.title = hit ? "Drag up / down to change it, sideways to retime it (Shift: one direction only); Shift + click picks more keys, on any curves, to move together; right-click takes it off this curve"
         : "Double-click to key the shown curves here; click to move the playhead. Decimate (Scene tab) thins a stretch's keys";
     }, sig);
   }
@@ -2704,9 +2760,9 @@ export class Theater {
   }
 
   private drawDope(): void {
-    const A = this.selActor(), wrap = this.ds.closest<HTMLElement>(".dope")!, off = this.graphOn || !A;
+    const A = this.selActor(), wrap = this.ds.closest<HTMLElement>(".dope")!, off = this.graphShown() || !A;
     // no player picked: its rows fold away and the Camera lane takes the dock's pull
-    const tlH = `${TL_H + (!A && !this.graphOn ? this.dockPull : 0)}px`;
+    const tlH = `${TL_H + (!A && !this.graphShown() ? this.dockPull : 0)}px`;
     if (this.tl.style.height !== tlH) this.tl.style.height = tlH;
     if (wrap.hidden !== off) wrap.hidden = off;
     if (off) return;
@@ -3349,7 +3405,10 @@ export class Theater {
     if (play.dataset.ic !== ic) { play.dataset.ic = ic; play.innerHTML = icon(ic, 16); }
     q('[data-a="loop"]').classList.toggle("on", this.loop);
     q('[data-a="magnet"]').classList.toggle("on", this.magnet);
-    q('[data-a="graph"]').classList.toggle("on", this.graphOn);
+    // nothing to graph without a player's keys
+    const gb = q('[data-a="graph"]') as HTMLButtonElement, gOk = !!this.selActor()?.keys.length;
+    gb.classList.toggle("on", this.graphOn && gOk);
+    if (gb.disabled === gOk) gb.disabled = !gOk;
     // written only on a change: the frame loop calls this every 50 ms, and each write invalidates the footer's layout
     const txt = (s: string, v: string) => { const el = q(s); if (el.textContent !== v) el.textContent = v; };
     txt(".tc", fmt(this.time));
@@ -3609,7 +3668,7 @@ export class Theater {
         ["Action rows", "Drag a block (shot, reload, weapon, crouch, jump, hidden, death) to move it, its ends to retime it, Alt + drag to copy; double-click a row to add one. Only the rows the player uses show, and the Weapon row always"],
         ["Right-click a block", "Delete it; on a death, pick its animation (a moved death keeps it)"],
         ["Right-click empty rows", "Add a position or aim key, shots, a reload, a crouch, a jump, a hidden stretch or a death there"],
-        ["G / Graph", "Graph editor: drag a key to change and retime it (Shift: one direction only); Shift + click picks more; drag over empty space to box-pick (Shift adds); click empty space to let go; double-click keys, right-click deletes"],
+        ["G / Graph", "Graph editor: drag a key to change and retime it (Shift: one direction only); Shift + click picks more, on any curves (a drag moves them all); drag over empty space to box-pick (Shift adds); click empty space to let go; double-click keys, right-click deletes"],
         ["Ctrl + Z / Ctrl + Shift + Z", "Undo / redo (it says what it took back)"],
         ["", "Render"],
         [`1 – ${PASSES.length}`, "Preview a render pass (again: back to the default view)"], ["Esc", "Cancel a render"], ["H", "Hide this UI"]];
