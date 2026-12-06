@@ -46,6 +46,8 @@ interface SlotState {
   def: WeaponDef;
   ammo: number;
   reserve: number;
+  /** a bolt gun's last round, not ejected yet: its casing comes in the reload (BOLT_SHELL_RELOAD) */
+  shellDue?: boolean;
 }
 
 type Listener<T> = (e: T) => void;
@@ -165,8 +167,11 @@ const MELEE_REACH_MAX = 3;
  * cycle still ends at FireDelay: 0.3 s for the M1887 / Cerberus (Attack_A's recoil is 0 - 0.3 s), 0 for every bolt / pump gun else
  */
 const firePhase = (fireDelay: number, loadBulletTime: number): number => Math.max(0, fireDelay - loadBulletTime);
-/** pump / bolt casing: WeaponShotGun3::_OnProcessFireMiddleAnim 0x61fc20 ejects once the fire anim passes 0.6 s (double 0xb6bef0); 0.45 for the rest [RECRIADO] */
-const shellDelay = (def: WeaponDef): number => (def.pb?.classMeta === "WeaponShotGun3" ? 0.6 : 0.45);
+/** pump casing, s into the fire anim: 0.7 s in WeaponBase 0x611c70, 0.6 s in these classes' overrides (0x61fc20 / 0x621e30 / 0x622e80 / 0x65a180) */
+const PUMP_SHELL_06 = new Set(["WeaponShotGun3", "WeaponShotGunMaleFemale", "WeaponShotGunGenderWithDual", "WeaponLoadBullet_Type"]);
+const pumpShell = (def: WeaponDef): number => (PUMP_SHELL_06.has(def.pb?.classMeta ?? "") ? 0.6 : 0.7);
+/** bolt casing, s into the LoadBullet anim (0x9c5430); a last round has none and ejects that far into the reload (0x9c4920 / 0x9c4c90) */
+const BOLT_SHELL = 0.5, BOLT_SHELL_RELOAD = 0.8;
 const isBallisticKnife = (d: WeaponDef): boolean => d.family === "KNIFE" && !!d.pb?.needToLoadBullet && (d.pb?.loadBullet ?? 0) > 0;
 /** Kunai throw: ext item 301107 Range 70; blade length to the tip of Kunai_Dual (EdgeTraceEnd 0.284 m) */
 const KUNAI_RANGE = 70, KUNAI_TIP = 0.284, KUNAI_STICK_DEPTH = 0.06, KUNAI_SPEED = 45, KUNAI_STUCK_LIFE = 20;
@@ -574,9 +579,11 @@ export class WeaponSystem {
     }
     if (both) vm.side = "R";
     if (!flashOnly && def.params.loadBulletTime !== undefined) vm.loadBullet(firePhase(def.fireDelay, def.params.loadBulletTime));
-    if (!flashOnly && (def.fireMode === "pump" || def.fireMode === "bolt")) {
+    if (!flashOnly && (def.fireMode === "pump" || (def.fireMode === "bolt" && def.params.loadBulletTime !== undefined))) {
       const shot = vm.lastShot; // a swap, another target or a seek's replayed shot drops it
-      this.later(shellDelay(def), () => { if (this.obsDef === def && vm.lastShot === shot) this.ejectShell(def); });
+      // his magazine and item effects are unknown: a bolt shot always gets its LoadBullet, unscaled [INFERIDO]
+      const at = def.fireMode === "pump" ? pumpShell(def) : firePhase(def.fireDelay, def.params.loadBulletTime ?? 0) + BOLT_SHELL;
+      this.later(at, () => { if (this.obsDef === def && vm.lastShot === shot) this.ejectShell(def); });
     }
   }
 
@@ -1297,6 +1304,7 @@ export class WeaponSystem {
     this.reloadDuration = p.reloadPerShell ? rt * (s.def.loadedBullet - s.ammo) + 0.3 : rt;
     this.reloadTimer = p.reloadPerShell ? rt + 0.3 : rt;
     this.emit(this.reloadL, { weapon: s.def, phase: "start", ammo: s.ammo, reserve: s.reserve, reloadTime: rt });
+    if (s.shellDue) this.later(BOLT_SHELL_RELOAD, () => { if (this.reloading && this.slots[this.cur] === s && s.shellDue) { s.shellDue = false; this.ejectShell(); } });
     // the weapon AI's own LoadMag sounds (Remove / Load / ReLoad at their state times); shells replay it per shell
     this.reloadEv = this.stateSounds("reload", rt, () => this.reloading, p.reloadPerShell ? 0.3 : 0);
     if (!this.reloadEv) {
@@ -1511,12 +1519,17 @@ export class WeaponSystem {
       });
     }
     // bolt rifles chamber the next round (LoadBullet state, arms + bolt) whenever a round is left, scoped or not
+    let loadAt: number | null = null; // when the LoadBullet anim starts
     if (p.loadBulletTime !== undefined && s.ammo > 0) {
       const lever = p.loadBulletTime / pbReloadScale(this.itemFx), wait = cycle - lever; // see firePhase
       this.viewmodel?.loadBullet(wait);
       this.stateSounds("loadBullet", lever, () => this.slots[this.cur] === s, wait); // ReLoadC
+      loadAt = wait;
     }
-    if (def.fireMode === "pump" || def.fireMode === "bolt") this.later(shellDelay(def), () => this.ejectShell());
+    if (def.fireMode === "pump") this.later(pumpShell(def), () => this.ejectShell());
+    else if (def.fireMode === "bolt" && loadAt !== null) this.later(loadAt + BOLT_SHELL, () => this.ejectShell());
+    // the DSR-1's own reload (LoadMag Run 0x65ea40) never ejects: its last casing is lost
+    if (def.fireMode === "bolt") s.shellDue = loadAt === null && def.pb?.classMeta !== "WeaponSniperDualMagazine";
     if (def.fireMode === "bolt" && this.scoped) this.boltUntil = this.time + cycle;
     // NeedToLoadBullet guns chamber after the shot: _OnProcessFireEndAnim 0x6177c0 -> state 7 -> OnLoadBullet 0xa14ef0
     // drops zoom (_Idle_Camera); it does not come back by itself
