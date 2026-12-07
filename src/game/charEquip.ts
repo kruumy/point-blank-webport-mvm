@@ -22,8 +22,8 @@ export { actorEquip, actorHasBeret, actorHasHelmet, actorHelmetDefense, actorHea
 interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string> }
 export interface EquipIndex {
   attach: string;
-  /** helmet = the chara's default helmet entry */
-  charas: Record<string, { family: string; helmet: string }>;
+  /** helmet = the chara's default helmet entry; null = a costume / parts character with its own head (none) */
+  charas: Record<string, { family: string; helmet: string | null }>;
   entries: Record<string, EquipEntry>;
   items: Record<string, { key: string; slot: "head" | "face" | "beret"; name3?: string }>;
 }
@@ -42,14 +42,18 @@ export function loadEquipIndex(): Promise<EquipIndex | null> {
     .catch(() => null));
 }
 
-/** Every head-slot and beret item the index can draw, by name (theater hat picker). */
-export async function hatChoices(): Promise<{ itemId: number; slot: "head" | "beret"; label: string }[]> {
+export interface HatChoice { itemId: number; slot: "head" | "beret"; label: string; /** the character families it has a fit for */ families: string[] }
+
+/** Every head-slot and beret item the index can draw, by name, and each chara's family (theater hat picker): a hat is
+ * drawn only on a family it has a fit for. */
+export async function hatChoices(): Promise<{ hats: HatChoice[]; familyOf: Record<string, string> }> {
   const ix = await loadEquipIndex();
-  if (!ix) return [];
-  return Object.entries(ix.items)
+  if (!ix) return { hats: [], familyOf: {} };
+  const hats = Object.entries(ix.items)
     .filter(([, it]) => it.slot !== "face")
-    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " ") }))
+    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " "), families: Object.keys(ix.entries[it.key]?.files ?? {}) }))
     .sort((a, b) => a.label.localeCompare(b.label));
+  return { hats, familyOf: Object.fromEntries(Object.entries(ix.charas).map(([k, c]) => [k, c.family])) };
 }
 
 export const equipKey = (e: HeadEquip | null | undefined): string => `${e?.head ?? 0}/${e?.face ?? 0}/${e?.beret ?? 0}`;
@@ -68,7 +72,7 @@ function pick(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefine
   const helmetSlot = beret ?? (head?.replacesHelmet ? head : null);
   const mask = face ?? (head && !head.replacesHelmet ? head : null);
   // a mask on the head takes the default hat off (it clipped through the mask); a beret / hat item stays
-  const own = ix.entries[ch.helmet] ?? ix.entries.helmet_default;
+  const own = ch.helmet === null ? null : ix.entries[ch.helmet] ?? ix.entries.helmet_default;
   const helmet = helmetSlot ?? (mask ? null : own);
   return { helmet: helmet?.files[ch.family] ?? null, beret: !!beret, mask: mask ? mask.files[ch.family] : null, head: head ? head.files[ch.family] : null };
 }

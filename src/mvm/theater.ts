@@ -22,7 +22,7 @@ import { animSkelFor, charaChoices, preloadCharacters } from "../game/charModel"
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
 import { pbBotSpeed } from "../game/botMove";
-import { actorEquip, hatChoices } from "../game/charEquip";
+import { actorEquip, hatChoices, type HatChoice } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
 import { isItemShown, loadWeaponSupport } from "../lobby/state/weaponSupport";
@@ -54,6 +54,14 @@ const RULER_STEPS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
 const TEAM_CSS = ["#e0503f", "#4a8ef0", "#9a9a9a"];
 /** a right-click menu line: an action, "-" a rule, any other text a heading */
 type MenuItem = { label: string; on?: boolean; run: () => void } | string;
+/** where a menu opens: a mouse event, or a button's bottom left */
+type At = { clientX: number; clientY: number };
+/** a row of a searchable picker (Theater.picker): `icon` an item id, `tag` a note at its end */
+interface PickRow { label: string; run: () => void; on?: boolean; icon?: number; tag?: string; title?: string }
+/** a titled group of rows; a `chip` one gets a filter button */
+interface PickSection { key: string; title: string; rows: PickRow[]; chip?: boolean }
+/** [RECRIADO] the model picker's groups: an accessory family by the character it is (the Cross base charas' names) */
+const CHAR_OF_FAMILY: Record<string, string> = { SWAT_Male: "Acid Pol", SWAT_Female: "Keen Eyes", REBEL_Male: "Red Bulls", REBEL_Female: "Tarantula", ViperRed: "Viper Red" };
 /** the selection, kept with each undo step (Blender); cam: indices into that step's nodes */
 type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[]; graph?: GPick[] };
 type Snap = SceneSnap & { edits: string; io: [number, number]; label?: string; pick?: Picks };
@@ -321,6 +329,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .wcat{display:flex;flex-wrap:wrap;gap:3px;margin:0 2px 6px}#mvm .cmenu .wcat button{padding:2px 9px;border:1px solid var(--ln);border-radius:10px;font-size:11px;color:var(--mu)}#mvm .cmenu .wcat button.on{color:var(--am);border-color:var(--am)}#mvm .cmenu .wcat button.on::before{content:none}
 #mvm .wlist{overflow:auto;display:flex;flex-direction:column;min-height:0}#mvm .cmenu .wlist button{display:flex;align-items:center;gap:8px}#mvm .cmenu .wlist button.act{background:var(--bg3)}#mvm .wlist [hidden],#mvm .cmenu .wlist button[hidden]{display:none}
 #mvm .wbox{position:relative;width:60px;height:20px;flex:none}#mvm .wbox i{position:absolute}#mvm .wlist .wn{flex:1;overflow:hidden;text-overflow:ellipsis}#mvm .wlist em{font-style:normal;font-size:10.5px;color:var(--mu)}#mvm .cmenu h6{margin:4px 8px 2px;font-size:11px;font-weight:600;color:var(--mu)}#mvm .cmenu hr{border:0;border-top:1px solid var(--ln);margin:3px 0;width:100%}
+#mvm .side button.pick{flex:1;min-width:0;display:flex;align-items:center;gap:6px;text-align:left}#mvm .pick .wn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mvm .pick em{font-style:normal;font-size:10.5px;color:var(--am)}#mvm .pick::after{content:"▾";color:var(--mu)}#mvm .pick[disabled]{color:var(--mu);cursor:default}#mvm .pick[disabled]:hover{background:var(--bg2)}
 #mvm .graph{margin-top:-6px}#mvm .graph[hidden]{display:none}#mvm canvas.ge{width:100%;height:150px;display:block;border-radius:3px;background:#121417;cursor:crosshair}
 #mvm .glanes{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--mu);padding-top:3px}#mvm .glanes label{display:flex;gap:4px;align-items:center}#mvm .glanes i{width:8px;height:8px;border-radius:2px;display:inline-block}
 #mvm .tlhov{position:absolute;left:0;top:${TL_RULER}px;bottom:0;width:1px;display:none;will-change:transform;background:rgba(255,255,255,.35);pointer-events:none}
@@ -536,8 +545,10 @@ export class Theater {
   private outline: THREE.Mesh[] = [];
   /** the models the outline was put on (the lead's and the group's): one remade (a seek, back from hidden) is outlined again */
   private outlineRoots: (THREE.Object3D | undefined)[] = [];
-  private charas: { itemId: number; label: string }[] = [];
-  private hats: { itemId: number; slot: "head" | "beret"; label: string }[] = [];
+  private charas: { itemId: number; name: string; label: string }[] = [];
+  private hats: HatChoice[] = [];
+  /** chars/index.json name -> the accessory family its head is (no entry: no hat fits it) */
+  private hatFam: Record<string, string> = {};
   private weaponList: { itemId: number; label: string; group: string; slot: number }[] = [];
   private weaponDb: WeaponDb | null = null;
   private weaponNames = new Map<number, string>();
@@ -1819,6 +1830,18 @@ export class Theater {
     // capture on window: the match's own keys (chat, radio, T, Tab...) never see a theater key
     window.addEventListener("keydown", (e) => {
       if (e.altKey && e.code === "Enter") return; // fullscreen (ui/fullscreen.ts)
+      // a focused select: the keys that open the browser's popup open the theater menu instead (its Ctrl + wheel zooms the
+      // page); with that menu open, they and Escape / the arrows close it, so the select never changes under it
+      const fsel = (e.target as HTMLElement).closest?.("select");
+      if (fsel && this.root.contains(fsel)) {
+        const opens = e.code === "Space" || e.code === "Enter" || e.code === "F4" || (e.altKey && (e.code === "ArrowDown" || e.code === "ArrowUp"));
+        const open = this.menuSel === fsel;
+        if (opens || (open && (e.code === "Escape" || e.code.startsWith("Arrow")))) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (open) this.closeMenu(); else this.selectMenu(fsel);
+          return;
+        }
+      }
       if ((e.target as HTMLElement).closest?.("input,select")) return;
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -1834,7 +1857,17 @@ export class Theater {
       if (typeof it === "object") { this.closeMenu(); it.run(); }
     }, sig);
     cm.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
-    window.addEventListener("mousedown", (e) => { if (!cm.hidden && !cm.contains(e.target as Node)) this.closeMenu(); }, { capture: true, ...sig });
+    window.addEventListener("mousedown", (e) => {
+      // a select opens the theater's menu, not the browser's popup: Ctrl + wheel over that popup zooms the page past the block below
+      const sel = e.button === 0 ? (e.target as HTMLElement).closest?.("select") : null;
+      if (sel && this.root.contains(sel) && !sel.disabled) {
+        e.preventDefault();
+        sel.focus();
+        if (this.menuSel === sel && !cm.hidden) this.closeMenu(); else this.selectMenu(sel);
+        return;
+      }
+      if (!cm.hidden && !cm.contains(e.target as Node)) this.closeMenu();
+    }, { capture: true, ...sig });
     window.addEventListener("wheel", (e) => { if (!cm.hidden && !cm.contains(e.target as Node)) this.closeMenu(); }, { capture: true, ...sig });
     window.addEventListener("blur", () => { this.held.clear(); this.looking = false; }, sig);
     window.addEventListener("resize", () => this.layout(), sig); // the slot's observer misses it with the UI hidden
@@ -1936,6 +1969,7 @@ export class Theater {
       if (b.dataset.kd) { this.toggleChannelKey(b.dataset.kd as Chan); return; }
       if (b.dataset.key) { const k = this.path.keys[+b.dataset.key]; this.sel = +b.dataset.key; this.camPicks.clear(); if (k) { this.seek(k.t); this.free = { ...k, pos: [...k.pos] as CamKey["pos"] }; } this.drawSide(); return; }
       if (b.dataset.del) { this.removeKey(+b.dataset.del); return; }
+      if (b.dataset.a === "pickChara" || b.dataset.a === "pickHat") { this.lookPicker(b.dataset.a, b); return; }
       this.action(b.dataset.a!);
     }, sig);
     this.root.addEventListener("pointerdown", (e) => {
@@ -1994,16 +2028,6 @@ export class Theater {
       else if (t.name === "hudscale") { o.hudScale = Math.max(25, Math.min(400, +t.value || 100)); t.value = String(o.hudScale); this.layout(); }
       else if (t.name === "lookname") this.lookName = t.value;
       else if (t.name === "dofactor") this.dofActor = t.value || null;
-      else if (t.name === "chara" && this.actorSel) {
-        const id = this.actorSel;
-        this.sceneEdit("Model", [], () => this.net.setChara(id, +t.value || null));
-        this.preloadArms(this.net.weaponsOf(id).map((h) => h.key)); // a female model takes the other skeleton's clips
-      }
-      else if (t.name === "hat" && this.actorSel) {
-        // "" = recorded, "0" = bare head, else "<slot>:<itemId>"
-        const [slot, id] = t.value.split(":"), who = this.actorSel;
-        this.sceneEdit("Hat", [], () => this.net.setHat(who, t.value === "" ? null : { head: slot === "head" ? +id : 0, beret: slot === "beret" ? +id : 0 }));
-      }
       else if ((t.name === "kfov" || t.name === "kroll") && this.path.keys[this.sel]) {
         const k = this.path.keys[this.sel], nodes = this.camSet();
         this.edit(() => {
@@ -3245,16 +3269,37 @@ export class Theater {
   }
 
   /** a menu of `items` at the pointer; `body`, given, is its markup instead (its [data-cm] buttons run items by index) */
-  private menu(e: MouseEvent, items: MenuItem[], body?: string): void {
+  private menu(e: At, items: MenuItem[], body?: string): void {
     const el = this.root.querySelector<HTMLElement>(".cmenu")!, z = this.uiZoom;
     this.menuItems = items;
+    el.style.minWidth = "";
     el.innerHTML = body ?? items.map((it, i) => (typeof it !== "string" ? `<button data-cm="${i}" class="${it.on ? "on" : ""}">${esc(it.label)}</button>` : it === "-" ? "<hr>" : `<h6>${esc(it)}</h6>`)).join("");
     el.hidden = false;
     // its left / top are zoomed with it; kept inside the window
     el.style.left = `${Math.max(0, Math.min(e.clientX, window.innerWidth - el.offsetWidth * z)) / z}px`;
     el.style.top = `${Math.max(0, Math.min(e.clientY, window.innerHeight - el.offsetHeight * z)) / z}px`;
   }
-  private closeMenu(): void { this.root.querySelector<HTMLElement>(".cmenu")!.hidden = true; this.menuItems = []; }
+  private closeMenu(): void { this.root.querySelector<HTMLElement>(".cmenu")!.hidden = true; this.menuItems = []; this.menuSel = null; }
+  /** the select whose options the menu shows */
+  private menuSel: HTMLSelectElement | null = null;
+
+  /** a select's options as the theater menu under it; a pick sets it and fires its change, as the browser's popup would */
+  private selectMenu(sel: HTMLSelectElement): void {
+    const r = sel.getBoundingClientRect(), z = this.uiZoom;
+    // a redraw while the menu is open (the slate, the side panel) swaps the select: the pick goes to the one there now
+    const like = `select${sel.getAttributeNames().filter((n) => n === "name" || n === "class" || n.startsWith("data-")).map((n) => `[${n}="${window.CSS.escape(sel.getAttribute(n)!)}"]`).join("")}`;
+    this.menu({ clientX: r.left, clientY: r.bottom + 2 }, [...sel.options].filter((o) => !o.disabled).map((o) => ({ label: o.text, on: o.selected, run: () => {
+      const live = sel.isConnected ? sel : this.root.querySelector<HTMLSelectElement>(like);
+      if (!live || live.value === o.value) return;
+      live.value = o.value;
+      live.dispatchEvent(new Event("input", { bubbles: true }));
+      live.dispatchEvent(new Event("change", { bubbles: true }));
+    } })));
+    this.menuSel = sel;
+    const el = this.root.querySelector<HTMLElement>(".cmenu")!;
+    el.style.minWidth = `${r.width / z}px`;
+    el.querySelector<HTMLElement>("button.on")?.scrollIntoView({ block: "nearest" });
+  }
 
   private deleteBlock(row: number, run: { a: number; b: number }): void {
     const A = this.selActor();
@@ -3296,18 +3341,70 @@ export class Theater {
   }
 
   /** "Other weapon…": a searchable list, the player's own weapons first */
-  private weaponPicker(e: MouseEvent, cur: unknown, held: readonly Theater["weaponList"][number][], pick: (w: Theater["weaponList"][number]) => void): void {
-    const L = this.weaponList, groups = [...new Set(L.map((w) => w.group))], items: MenuItem[] = [];
-    const cap = (g: string) => g.charAt(0).toUpperCase() + g.slice(1);
-    const row = (w: (typeof L)[number], g: string): string => {
-      items.push({ label: w.label, run: () => pick(w) });
-      const tag = this.rightOf(w.itemId)?.name;
-      return `<button data-cm="${items.length - 1}" data-g="${esc(g)}" data-n="${esc(w.label.toLowerCase())}" class="${w.itemId === cur ? "on" : ""}"><span class="wbox"><i data-id="${w.itemId}"></i></span><span class="wn">${esc(w.label)}</span>${tag ? `<em>${esc(tag)}</em>` : ""}</button>`;
+  private weaponPicker(e: At, cur: unknown, held: readonly Theater["weaponList"][number][], pick: (w: Theater["weaponList"][number]) => void): void {
+    const L = this.weaponList, cap = (g: string) => g.charAt(0).toUpperCase() + g.slice(1);
+    const rows = (ws: readonly (typeof L)[number][]): PickRow[] => ws.map((w) => ({ label: w.label, on: w.itemId === cur, icon: w.itemId, tag: this.rightOf(w.itemId)?.name, run: () => pick(w) }));
+    this.picker(e, "weapons", [{ key: "held", title: "This player", rows: rows(held) },
+      ...[...new Set(L.map((w) => w.group))].map((g) => ({ key: g, title: cap(g), rows: rows(L.filter((w) => w.group === g)), chip: true }))], [60, 20]);
+  }
+
+  /** the selected player's model or hat picker, under its side-panel button */
+  private lookPicker(what: "pickChara" | "pickHat", b: HTMLElement): void {
+    const id = this.actorSel, a = this.selActor();
+    if (!id || !a) return;
+    const r = b.getBoundingClientRect(), at = { clientX: r.left, clientY: r.bottom + 2 };
+    if (what === "pickChara") {
+      const ch = this.net.charaOf(id), rec = ch.edited ? undefined : this.charas.find((c) => c.itemId === ch.chara)?.label;
+      const set = (v: number | null) => {
+        this.sceneEdit("Model", [], () => this.net.setChara(id, v));
+        this.preloadArms(this.net.weaponsOf(id).map((h) => h.key)); // a female model takes the other skeleton's clips
+      };
+      const groups = new Map<string, PickRow[]>();
+      for (const c of this.charas) {
+        const fam = this.hatFam[c.name], g = fam ? CHAR_OF_FAMILY[fam] ?? fam : c.label.split(" ")[0], hats = this.wearsHats(c.name);
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g)!.push({ label: c.label, on: ch.edited && c.itemId === ch.chara, tag: hats === false ? "No hats" : undefined, title: hats === undefined ? undefined : hats ? "Can wear a hat" : "No hat in the game is made for this model's head", run: () => set(c.itemId) });
+      }
+      this.picker(at, "models", [{ key: "", title: "", rows: [{ label: a.made ? "Team default" : `Recorded${rec ? `: ${rec}` : ""}`, on: !ch.edited, run: () => set(null) }] },
+        ...[...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, rows]) => ({ key: g, title: g, rows, chip: true }))]);
+      return;
+    }
+    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), fam = this.hatFam[this.modelOf(id) ?? ""];
+    const rec = hat ? undefined : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label;
+    const set = (v: { head: number; beret: number } | null) => this.sceneEdit("Hat", [], () => this.net.setHat(id, v));
+    const rows = (slot: HatChoice["slot"]): PickRow[] => this.hats.filter((h) => h.slot === slot && (!fam || h.families.includes(fam)))
+      .map((h) => ({ label: h.label, on: on === h.itemId, icon: h.itemId, run: () => set({ head: slot === "head" ? h.itemId : 0, beret: slot === "beret" ? h.itemId : 0 }) }));
+    this.picker(at, "hats", [{ key: "", title: "", rows: [{ label: rec ? `Recorded: ${rec}` : a.made ? "Default helmet" : "Recorded", on: !hat, run: () => set(null) },
+      { label: "No hat", on: !!hat && !on, run: () => set({ head: 0, beret: 0 }) }] },
+      { key: "head", title: "Hats and helmets", rows: rows("head"), chip: true }, { key: "beret", title: "Berets", rows: rows("beret"), chip: true }], [36, 21]);
+  }
+
+  /** the chars/index.json name of the model `id` shows: its picked or recorded one, else the one drawn (a team default) */
+  private modelOf(id: string): string | undefined {
+    const ch = this.net.charaOf(id);
+    return this.charas.find((c) => c.itemId === ch.chara)?.name ?? this.host.game.remotes.get(id)?.charVisual?.charaName ?? undefined;
+  }
+
+  /** some hat in the list has a fit for that model's head; undefined until the hat list loads */
+  private wearsHats(name: string | undefined): boolean | undefined {
+    if (!this.hats.length) return undefined;
+    const fam = name ? this.hatFam[name] : undefined;
+    return !!fam && this.hats.some((h) => h.families.includes(fam));
+  }
+
+  /** a searchable list as the menu: titled sections, a filter button per `chip` section, arrow keys and Enter; `icon` = the
+   * box (px) the rows' item icons are drawn in */
+  private picker(at: At, noun: string, sections: PickSection[], icon?: [number, number]): void {
+    const items: MenuItem[] = [], chips = sections.filter((x) => x.chip);
+    const row = (r: PickRow, g: string): string => {
+      items.push({ label: r.label, run: r.run });
+      const box = icon ? `<span class="wbox" style="width:${icon[0]}px;height:${icon[1]}px">${r.icon ? `<i data-id="${r.icon}"></i>` : ""}</span>` : "";
+      return `<button data-cm="${items.length - 1}" data-g="${esc(g)}" data-n="${esc(`${r.label} ${r.tag ?? ""}`.toLowerCase())}" class="${r.on ? "on" : ""}"${r.title ? ` title="${esc(r.title)}"` : ""}>${box}<span class="wn">${esc(r.label)}</span>${r.tag ? `<em>${esc(r.tag)}</em>` : ""}</button>`;
     };
-    const section = (g: string, title: string, ws: readonly (typeof L)[number][]) => (ws.length ? `<h6 data-h="${esc(g)}">${esc(title)}</h6>${ws.map((w) => row(w, g)).join("")}` : "");
-    this.menu(e, items, `<div class="wpick"><input class="wq" type="search" placeholder="Search ${L.length} weapons" spellcheck="false" autocomplete="off">` +
-      `<div class="wcat"><button data-wg="" class="on">All</button>${groups.map((g) => `<button data-wg="${esc(g)}">${esc(cap(g))}</button>`).join("")}</div>` +
-      `<div class="wlist">${section("held", "This player", held)}${groups.map((g) => section(g, cap(g), L.filter((w) => w.group === g))).join("")}</div></div>`);
+    const list = sections.map((x) => (x.rows.length ? `${x.title ? `<h6 data-h="${esc(x.key)}">${esc(x.title)}</h6>` : ""}${x.rows.map((r) => row(r, x.key)).join("")}` : "")).join("");
+    this.menu(at, items, `<div class="wpick"><input class="wq" type="search" placeholder="Search ${chips.reduce((n, x) => n + x.rows.length, 0)} ${noun}" spellcheck="false" autocomplete="off">` +
+      (chips.length > 1 ? `<div class="wcat"><button data-wg="" class="on">All</button>${chips.filter((x) => x.rows.length).map((x) => `<button data-wg="${esc(x.key)}">${esc(x.title)}</button>`).join("")}</div>` : "") +
+      `<div class="wlist">${list}</div></div>`);
     const el = this.root.querySelector<HTMLElement>(".cmenu .wpick")!, q = el.querySelector<HTMLInputElement>(".wq")!;
     const rows = [...el.querySelectorAll<HTMLElement>("[data-cm]")], heads = [...el.querySelectorAll<HTMLElement>("h6[data-h]")];
     let g = "", act = -1;
@@ -3330,7 +3427,7 @@ export class Theater {
       else if (k.key === "Enter") { k.preventDefault(); shown()[Math.max(0, act)]?.click(); }
       else if (k.key === "Escape") this.closeMenu();
     });
-    el.querySelector(".wcat")!.addEventListener("click", (c) => {
+    el.querySelector(".wcat")?.addEventListener("click", (c) => {
       const b = (c.target as HTMLElement).closest<HTMLElement>("[data-wg]");
       if (!b) return;
       g = b.dataset.wg!;
@@ -3339,7 +3436,7 @@ export class Theater {
     });
     q.focus();
     el.querySelector<HTMLElement>(".wlist button.on")?.scrollIntoView({ block: "center" });
-    void loadCrossIcons().then(() => { for (const i of el.querySelectorAll<HTMLElement>("i[data-id]")) { const r = iconOf(+i.dataset.id!); if (r) paintRect(i, r, 60, 20); } });
+    if (icon) void loadCrossIcons().then(() => { for (const i of el.querySelectorAll<HTMLElement>("i[data-id]")) { const r = iconOf(+i.dataset.id!); if (r) paintRect(i, r, icon[0], icon[1]); } });
   }
 
   /** a recorded throw's end: the next record of the same grenade (its owner and slot) after it */
@@ -3707,13 +3804,14 @@ export class Theater {
     const victims = this.net.roster().filter((r) => r.id !== id), choice = this.choice;
     const team = TEAM[a.team ? 1 : 0];
     if (!this.charas.length) void charaChoices().then((c) => { this.charas = c; if (c.length && this.tab === "scene") this.drawSide(); });
-    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h; if (h.length && this.tab === "scene") this.drawSide(); });
+    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h.hats; this.hatFam = h.familyOf; if (h.hats.length && this.tab === "scene") this.drawSide(); });
     // the look: the whole demo's (the game sets it once a match), so no keys
     const nm = this.net.nameOf(id), ch = this.net.charaOf(id), hat = this.net.hatOf(id), worn = actorEquip(id);
-    const recModel = ch.edited ? undefined : this.charas.find((c) => c.itemId === ch.chara)?.label;
-    const model = `<select name="chara" style="flex:1;min-width:0">${opt("", recModel ?? (a.made ? "Team default" : "Recorded"), !ch.edited)}${this.charas.map((c) => opt(c.itemId, c.label, ch.edited && c.itemId === ch.chara)).join("")}</select>`;
-    const recHat = hat ? undefined : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label, onHat = hat && (hat.head || hat.beret);
-    const hats = `<select name="hat" style="flex:1;min-width:0">${opt("", recHat ?? (a.made ? "Default helmet" : "Recorded"), !hat)}${opt("0", "No hat", !!hat && !onHat)}${this.hats.map((h) => opt(`${h.slot}:${h.itemId}`, h.label, onHat === h.itemId)).join("")}</select>`;
+    const modelName = this.charas.find((c) => c.itemId === ch.chara)?.label ?? (a.made ? "Team default" : "Recorded"), shown = this.modelOf(id), wears = this.wearsHats(shown);
+    const model = `<button class="pick" data-a="pickChara"${wears === undefined ? "" : ` title="${wears ? "Can wear a hat" : "No hat fits this model"}"`}><span class="wn">${esc(modelName)}</span>${wears ? "<em>Hats</em>" : ""}</button>`;
+    const onHat = hat && (hat.head || hat.beret), hatName = hat ? (onHat ? this.hats.find((h) => h.itemId === onHat)?.label ?? "Hat" : "No hat") : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label ?? (a.made ? "Default helmet" : "Recorded");
+    // a hat edit left from another model stays clearable
+    const hats = shown && wears === false && !hat ? `<button class="pick" disabled title="No hat in the game is made for this model's head"><span class="wn">No hat fits this model</span></button>` : `<button class="pick" data-a="pickHat"><span class="wn">${esc(hatName)}</span></button>`;
     const looks = [d.names, d.charas, d.hats].some((m) => m?.[id] !== undefined);
     const name = a.made ? a.name : nm.name === nm.recorded ? "" : nm.name;
     const focus = this.dofActor === id && this.dof.mode === 3;

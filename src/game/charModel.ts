@@ -244,9 +244,9 @@ export function animSkelFor(itemId: number | null | undefined, team: Team): stri
 }
 
 /** [RECRIADO] theater model swap: every character with a model and its own itemId (chars/index.json) */
-export async function charaChoices(): Promise<{ itemId: number; label: string }[]> {
+export async function charaChoices(): Promise<{ itemId: number; name: string; label: string }[]> {
   await preloadCharacters();
-  return entries.filter((e) => e.itemId && e.model).map((e) => ({ itemId: e.itemId!, label: (e.itemName ?? e.name).replace(/_/g, " ") }));
+  return entries.filter((e) => e.itemId && e.model).map((e) => ({ itemId: e.itemId!, name: e.name, label: (e.itemName ?? e.name).replace(/_/g, " ") }));
 }
 
 /** Loads the character of an equipped itemId (resolveChara) so createCharVisual(team, { itemId }) can use it. */
