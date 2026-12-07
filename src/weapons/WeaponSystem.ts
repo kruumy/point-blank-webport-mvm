@@ -91,6 +91,16 @@ export function pbReloadScale(fx: PbItemEffects = {}): number {
 }
 /** How a dual weapon fires: worldModel.ts dualFire (shared with the 3rd-person models). */
 export { dualFire };
+/**
+ * The guns of one shot: crossed (CrossFire) and DualSMG both (WeaponDualSMG Fire 0x6ff23b fires the left gun after the right),
+ * DualHandGun one, right first (V3.24 0x6f9ad0: hand flag +0xc, cleared by reload 0x6f9c4f); below 2 rounds one gun.
+ * The caller flips its left-next flag after an "alt" shot that is not crossed.
+ */
+function dualGuns(dual: ReturnType<typeof dualFire>, cross: boolean, leftNext: boolean, ammo = 2): ("R" | "L")[] {
+  if (cross) return ammo >= 2 ? ["R", "L"] : ["L"];
+  if (dual === "both") return ammo >= 2 ? ["R", "L"] : ["R"];
+  return dual === "alt" ? [leftNext ? "L" : "R"] : ["R"];
+}
 
 /**
  * i3 signed random, exe-2017 0x5f08c0: (rand() & 0xfff) * 0.000488519785 - 1, i.e. 4096 steps in [-1, 1.0005]
@@ -461,7 +471,7 @@ export class WeaponSystem {
       this.viewmodel.observing = true;
       this.viewmodel.reloadScale = 1; // not the spectator's own Quick Change Reload from an earlier life
       this.obsDef = def;
-      if (swap) { this.obsExt = undefined; this.obsBoltUntil = 0; this.obsThrowT = -1; this.viewmodel.throwT = -1; this.viewmodel.throwReady = false; this.xhCur = 0; this.xhTarget = -1; this.obsNextRound = 0; this.obsNextFire = 0; } // a cut throw / pin, or the last gun's fire cycle, does not follow the swap
+      if (swap) { this.obsExt = undefined; this.obsBoltUntil = 0; this.obsThrowT = -1; this.viewmodel.throwT = -1; this.viewmodel.throwReady = false; this.xhCur = 0; this.xhTarget = -1; this.obsNextRound = 0; this.obsNextFire = 0; this.obsDualLeft = false; } // a cut throw / pin, or the last gun's fire cycle, does not follow the swap
       // the same weapon stays mounted: a remount loads async and would land after a theater seek's replay, dropping its shots
       if (swap) this.viewmodel.setWeapon(def, true, !opts.swap); // no Change clip on mount unless HE swapped
       else this.viewmodel.lastShot = null; // another player with the same gun: the last shot was not his
@@ -474,6 +484,15 @@ export class WeaponSystem {
 
   private obsNextFire = 0;
   private obsNextRound = 0;
+  /** the watched player's dual: the left gun fires next ("alt") */
+  private obsDualLeft = false;
+  /** the watched player reloaded: his dual handgun fires the right gun first again (0x6f9c4f) */
+  observeReload(): void { this.obsDualLeft = false; }
+  /** the guns of his coming shot (no ammo count): both views read it before observeFire flips the hand; the left one only once mounted */
+  private obsGuns(def: WeaponDef): ("R" | "L")[] {
+    if (!this.viewmodel?.dual) return ["R"];
+    return dualGuns(dualFire(def), !!this.obs?.ext && def.params.ext?.type === "CrossFire", this.obsDualLeft);
+  }
   /** the watched player's bolt rifle is cycling: his scope drops until the next round is chambered */
   private obsBoltUntil = 0;
   /** the watched player's bolt cycle is over (zoom may come back) */
@@ -493,10 +512,9 @@ export class WeaponSystem {
   observedMuzzles(): THREE.Vector3[] | null {
     const vm = this.viewmodel;
     if (!this.obsDef || !vm) return null;
-    if (!this.obs?.ext || this.obsDef.params.ext?.type !== "CrossFire") return [vm.muzzleWorld()];
-    // crossed HK45 Dual: both guns fire
+    // the guns of this shot: the remote shots run before observeFire in the frame (game.ts), so its hand is not flipped yet
     const was = vm.side;
-    const out = (["R", "L"] as const).map((side) => { vm.side = side; return vm.muzzleWorld(); });
+    const out = this.obsGuns(this.obsDef).map((side) => { vm.side = side; return vm.muzzleWorld(); });
     vm.side = was;
     return out;
   }
@@ -569,15 +587,17 @@ export class WeaponSystem {
     if (heavy && x === "DirectMelee") { vm.stockBlow(); return; } // M1887 stock blow
     if (ext && x === "GrenadeLauncher") { vm.fireKick(2.2); return; } // a shell: Attack_Grenade, no muzzle flash
     if (def.fireMode === "bolt" && this.aiming) this.obsBoltUntil = this.time + Math.max(def.fireDelay, def.params.loadBulletTime ?? 0);
-    const both = ext && x === "CrossFire";
-    if (!flashOnly) vm.fireKick(def.family === "SR" || def.family === "SG" ? 6 : def.family === "HG" ? 3.5 : 2.2, both ? "both" : false);
+    // his guns, as our own shot() (dualGuns)
+    const guns = this.obsGuns(def);
+    if (dualFire(def) === "alt" && !(ext && x === "CrossFire")) this.obsDualLeft = !this.obsDualLeft;
+    if (!flashOnly) vm.fireKick(def.family === "SR" || def.family === "SG" ? 6 : def.family === "HG" ? 3.5 : 2.2, guns.length === 2 ? "both" : guns[0] === "L");
     this.effects.setWeapon(def.id, def.family);
-    for (const side of both ? ["R", "L"] as const : ["R"] as const) {
-      if (both) vm.side = side; // crossed: a flash at each gun, as our own shot
+    for (const side of guns) {
+      vm.side = side;
       this.effects.muzzleFlash(vm.muzzleNode, vm.muzzleWorld(), undefined, tint);
       if (def.fireMode !== "pump" && def.fireMode !== "bolt") this.ejectShell(def);
     }
-    if (both) vm.side = "R";
+    vm.side = "R";
     if (!flashOnly && def.params.loadBulletTime !== undefined) vm.loadBullet(firePhase(def.fireDelay, def.params.loadBulletTime));
     if (!flashOnly && (def.fireMode === "pump" || (def.fireMode === "bolt" && def.params.loadBulletTime !== undefined))) {
       const shot = vm.lastShot; // a swap, another target or a seek's replayed shot drops it
@@ -1456,8 +1476,7 @@ export class WeaponSystem {
     // CrossFire crossed (WeaponCrossFire vf1f8 0x644ee0): both guns every pull - the right one only while >= 2 rounds are
     // left, then the left gun object (+0xa4d0) - and one round more than the normal shot (0x60f500): 2 bullets, 2 rounds
     const cross = !!s.ext && p.ext?.type === "CrossFire";
-    const guns: ("R" | "L")[] = cross ? (s.ammo >= 2 ? ["R", "L"] : ["L"])
-      : dual === "both" && s.ammo >= 2 ? ["R", "L"] : dual === "alt" ? [this.dualLeft ? "L" : "R"] : ["R"];
+    const guns = dualGuns(dual, cross, this.dualLeft, s.ammo);
     if (dual === "alt" && !cross) this.dualLeft = !this.dualLeft;
     s.ammo -= guns.length;
     // NeedToLoadBullet weapons (bolt / pump) cycle LoadBulletTime after the shot; bursts pause AutoFireDelay at the end

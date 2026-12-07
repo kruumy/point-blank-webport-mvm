@@ -78,7 +78,7 @@ npm run pbx -- export all --client cross --dry-run   # lists the steps and write
 npm run pbx -- export all --client cross             # runs the steps in order
 ```
 
-- Time and size: about 20-25 minutes for the Cross client (21 minutes measured on one machine). The assets take about 5 GB in `public/assets/`, and the exporter keeps about 2 GB of snapshots in `.asset-snapshots/`. You can delete `.asset-snapshots/` to free the space.
+- Time and size: about 20-25 minutes for the Cross client (21 minutes measured on one machine). The assets take about 5 GB in `public/assets/`, and while it runs the exporter keeps a copy of `chars/` and `weapons/` (about 6 GB) in `.asset-snapshots/`. It deletes that copy once the final check passes; after a failed check the copy stays so you can restore it, and you can delete `.asset-snapshots/` at any time.
 - Output: `public/assets/` and `extracted/`. Both are git-ignored. The client is only read, never modified.
 - The `titles` and `headgear` steps read the server data bundled in this repository (`server/runtime/` and `db/init/001_init.sql`). They need no other server folder.
 - Steps that need a missing client are skipped and listed in the summary.
@@ -269,6 +269,14 @@ The smoke scripts in `scripts/dev/` and `src/**/dev/` import client code. Some o
 ## Other clients
 
 The tools and the game were built and tested against Point Blank Cross. Other Point Blank clients use the same i3Engine formats, so they can be supported by adapting the tools in `pb-extract-tools` and the game code. AI coding assistants can help a lot with this: point them at this README, the `pbx` exporter commands, the pack formats and your client folder.
+
+Cross is the base client. Content another client adds is exported next to it when that client is present:
+
+| Client | Folder in `Clients/` | What it adds today |
+|---|---|---|
+| Point Blank V3.24 (TH) | `PB V3.24` | 29 maps (Deathmatch, HeadHunter and Chaos; Bomb Mission on the 11 with bomb sites); 9 whole-body characters and 333 part-built ones (`pbx export avatar`), selectable in game and in the theater; 1042 weapons Cross does not have (models, 1PV/3PV animation sets, sounds, effects, shop icons from its `UI_V11` atlases), sold when the weapon audit finds them complete. Where both clients animate a weapon, V3.24's set and clips are used |
+
+Without the folder, `pbx` exports Cross only and the game lists only the Cross maps: every map picker shows only maps whose assets were exported. A map both clients have keeps its Cross version. New maps need their `system_map_matches` rows (`db/init/001_init.sql` from seq 213), which load on the first start of an empty database volume.
 
 ## License
 

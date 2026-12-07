@@ -41,8 +41,8 @@ check("modeIndex(96, 4, 0) still = Deathmatch Sniper", ROOM_MODES[modeIndex(96, 
 check("modeLabel(32, 0) / modeLabel(80, 0) name the two modes", modeLabel(32, 0) === "HeadHunter" && modeLabel(80, 0) === "Caos");
 
 // ---- rotation: the same maps the server's getMapLimit accepts for the rule (DB mode 8 / 15)
-check("HeadHunter rotation = 10 maps of mode 8 + 24 Cross maps", JSON.stringify(HEADHUNTER_MAP_IDS) === "[1,2,4,5,7,9,10,23,29,67,71,38,56,8,76,83,77,66,84,80,70,79,78,57,53,55,54,49,150,151,152,153,154,155]");
-check("Chaos rotation = 10 maps of mode 15 + 24 Cross maps", JSON.stringify(CHAOS_MAP_IDS) === "[1,2,4,7,9,10,20,23,42,67,71,38,56,8,76,83,77,66,84,80,70,79,78,57,53,55,54,49,150,151,152,153,154,155]");
+check("HeadHunter rotation = 10 maps of mode 8 + 24 Cross maps + 28 V3.24 maps", JSON.stringify(HEADHUNTER_MAP_IDS) === "[1,2,4,5,7,9,10,23,29,67,71,38,56,8,76,83,77,66,84,80,70,79,78,57,53,55,54,49,150,151,152,153,154,155,102,95,89,87,88,109,94,108,100,98,50,40,101,105,103,92,93,106,73,107,86,91,99,96,104,85,97,82]");
+check("Chaos rotation = 10 maps of mode 15 + 24 Cross maps + 28 V3.24 maps", JSON.stringify(CHAOS_MAP_IDS) === "[1,2,4,7,9,10,20,23,42,67,71,38,56,8,76,83,77,66,84,80,70,79,78,57,53,55,54,49,150,151,152,153,154,155,102,95,89,87,88,109,94,108,100,98,50,40,101,105,103,92,93,106,73,107,86,91,99,96,104,85,97,82]");
 
 // ---- create window: the special-war rows open the mode, with its own map list
 const ctl = new Lobby2017({ serverUrl: "ws://127.0.0.1:0", username: "test", token: new Uint8Array(), render: () => {}, onBattle: () => {}, onLocalPlay: () => {}, onExit: () => {} });

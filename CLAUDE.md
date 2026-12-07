@@ -54,7 +54,7 @@ npm run pbx -- export titles        # reads server/runtime and db/init/001_init.
 
 `scripts/pbx.mjs` sets `PB_CLIENTS` (`Clients/`), `PB_ASSETS`, `PB_WEB`, `PB_SERVER` (this repo), `PB_EXTRACTED` and `PB_SNAPSHOTS`. Set them yourself to override. Do not edit the generated files by hand. Change the exporter and run it again.
 
-A full export takes about 20-25 minutes for the Cross client and about 5 GB of `public/assets/`. `.asset-snapshots/` (about 2 GB) is safe to delete.
+A full export takes about 20-25 minutes for the Cross client and about 5 GB of `public/assets/`. `.asset-snapshots/` holds the pre-export copy (about 6 GB) only until `verify assets` passes; it is safe to delete.
 
 ## Fidelity
 

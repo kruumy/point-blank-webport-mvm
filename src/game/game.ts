@@ -2850,7 +2850,7 @@ export class Game implements BotHost {
       // Length = the watched weapon's ReloadTime (the remote's own is not networked; his Quick Change Reload scale is [INFERIDO] 1)
       const secs = ws.observedReloadSecs() ?? os.reloadSecs, first = this.specReloadSeq < 0, seqNew = os.reloadSeq !== this.specReloadSeq;
       this.specReloadSeq = os.reloadSeq;
-      if (os.reloading !== undefined ? os.reloading && !this.specReloading : seqNew && !first) { this.specReloadEnd = this.time + secs - (first ? this.demoReloadAge(t.id) : 0); this.specReloadLen = secs; }
+      if (os.reloading !== undefined ? os.reloading && !this.specReloading : seqNew && !first) { this.specReloadEnd = this.time + secs - (first ? this.demoReloadAge(t.id) : 0); this.specReloadLen = secs; ws.observeReload(); }
       if (os.reloading !== undefined) { if (!os.reloading) this.specReloadEnd = 0; this.specReloading = os.reloading; }
       if (!!os.ready !== this.specReady) { this.specReady = !!os.ready; ws.observeReady(this.specReady); } // grenade pin out / released
       // a shot under his reload (a theater Shots block over it) flashes and leaves the arms reloading, as his body does
