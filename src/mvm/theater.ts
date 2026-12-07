@@ -121,11 +121,9 @@ export const THEATER_GRAPHICS: Partial<GameSettings> = {
 };
 
 /** depth of field (post.ts), kept apart from the looks: mode 0 off, 1 manual distance, 2 under the mouse, 3 a player, 4 the nearest
- * player; blur from the f-stop and the FOV, capped at maxBlur (% of the image height); near / far scale it in front of / behind the
+ * player; inFocus = the depth (m) around it that stays sharp, blur growing past it, capped at maxBlur (% of the image height); near / far scale it in front of / behind the
  * focus; angle / stretch stretch it along a direction; speed = mouse focus easing (1/s) */
-const DOF_DEFAULT = { mode: 0, focus: 10, speed: 5, fstop: 1.4, maxBlur: 1, near: 1, far: 1, angle: 0, stretch: 1 };
-/** f-numbers offered: the lens' full stops, from the fastest cinema lenses */
-const FSTOPS = [0.7, 0.95, 1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22] as const;
+const DOF_DEFAULT = { mode: 0, focus: 10, speed: 5, inFocus: 1, maxBlur: 1, near: 1, far: 1, angle: 0, stretch: 1 };
 type Dof = typeof DOF_DEFAULT;
 const FREE_SPEED = 6; // m/s
 const LOOK = 0.0025; // rad per mouse px at 70 deg
@@ -3604,12 +3602,12 @@ export class Theater {
         ${head("Depth of field")}${row("Focus", `<select data-dof="mode" style="flex:1;min-width:0">${([[0, "Off"], [1, "Manual"], [2, "Mouse"], [3, "Player"], [4, "Nearest player"]] as const).map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
         ${d.mode === 1 ? row("Distance", slider("focus", 0.2, 100, 0.1, "dof")) : ""}
         ${d.mode === 2 ? row("Speed", slider("speed", 0.5, 30, 0.5, "dof")) + `<div class="hint">Focuses on what is under the cursor. Speed: how fast it follows.</div>` : ""}
-        ${d.mode === 4 ? `<div class="hint">Focuses on the closest living player in the frame.</div>` : ""}
+        ${d.mode === 4 ? `<div class="hint">Focuses on the closest player in the frame, bodies included.</div>` : ""}
         ${d.mode === 3 ? row("Player", `<select name="dofactor" style="flex:1;min-width:0">${this.net.roster().map((a) => `<option value="${esc(a.id)}" ${a.id === this.dofTarget() ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`) : ""}
-        ${d.mode ? row("f-stop", `<select data-dof="fstop" style="flex:1;min-width:0">${FSTOPS.map((v) => `<option value="${v}" ${v === d.fstop ? "selected" : ""}>f/${v}</option>`).join("")}</select>`)
+        ${d.mode ? row("In focus", slider("inFocus", 0.1, 2, 0.05, "dof"))
           + row("Near blur", slider("near", 0, 3, 0.05, "dof")) + row("Far blur", slider("far", 0, 3, 0.05, "dof")) + row("Max blur", slider("maxBlur", 0, 5, 0.05, "dof"))
           + row("Direction", slider("angle", -90, 90, 1, "dof")) + row("Stretch", slider("stretch", 1, 4, 0.05, "dof"))
-          + `<div class="hint">A full-frame lens: lower f-stops blur more, and so does a narrower FOV, as zooming a real lens does. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
+          + `<div class="hint">In focus: how many metres around the focus stay sharp; smaller blurs more. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
     } else if (this.tab === "render") {
       const alpha = this.alphaFormat(), on = this.recorded(), name = this.movieName();
       const span = Math.max(0, this.outPt - this.inPt), frames = Math.round(span * o.fps);
@@ -3840,7 +3838,7 @@ export class Theater {
     const d = this.dof;
     return {
       focus: d.mode === 1 ? d.focus : this.dofZ, focusUv: d.mode === 2 ? this.focusUv() : null, focusLerp: 1 - Math.exp(-d.speed * dt),
-      fstop: d.fstop, maxBlur: d.maxBlur / 100, near: d.near, far: d.far, angle: THREE.MathUtils.degToRad(d.angle), stretch: d.stretch,
+      inFocus: d.inFocus, maxBlur: d.maxBlur / 100, near: d.near, far: d.far, angle: THREE.MathUtils.degToRad(d.angle), stretch: d.stretch,
     };
   }
 
@@ -3939,7 +3937,7 @@ export class Theater {
     let best: number | null = null;
     for (const [id, r] of g.remotes) {
       const v = r.charVisual;
-      if (!v || !r.alive || (this.mode === "pov" && id === g.observedId) || !r.visualRoot.parent || !r.visualRoot.visible) continue;
+      if (!v || (this.mode === "pov" && id === g.observedId) || !r.visualRoot.parent || !r.visualRoot.visible) continue;
       const at = v.boneWorld("Spine3", p) ?? v.root.getWorldPosition(p).add(new THREE.Vector3(0, 1.2, 0));
       const z = -q.copy(at).applyMatrix4(cam.matrixWorldInverse).z;
       if (z <= cam.near || (best !== null && z >= best)) continue;

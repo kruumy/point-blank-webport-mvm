@@ -10,8 +10,8 @@ import { LookFx, aoOn, type LookFxParams } from "./lookFx";
  */
 export interface DofParams {
   focus: number; focusUv: THREE.Vector2 | null; focusLerp: number;
-  /** `fstop`: the lens' f-number on a full-frame sensor, its focal length from the camera's FOV */
-  fstop: number; maxBlur: number; near: number; far: number;
+  /** `inFocus`: the depth (m) around the focus that stays sharp; blur grows past it as a real lens' does */
+  inFocus: number; maxBlur: number; near: number; far: number;
   /** `angle` rad turns the blur, `stretch` widens it along that way (1 round; more is the anamorphic look) */
   angle: number; stretch: number;
 }
@@ -38,12 +38,13 @@ const DOF_FS = /* glsl */ `
 #include <packing>
 uniform sampler2D tColor, tDepth, tFocus;
 uniform vec2 texel;
-uniform float near, far, focus, autoFocus, aperture, focal, maxBlur, nearBlur, farBlur, matte, angle, stretch;
+uniform float near, far, focus, autoFocus, inFocus, sharp, maxBlur, nearBlur, farBlur, matte, angle, stretch;
 float F;
 varying vec2 vUv;
 float viewZ(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, near, far); }
-// blur radius in pixels: the thin lens' circle of confusion, f^2 / (N (F - f)) |z - F| / z (aperture = f^2 / N in pixels)
-float coc(float z) { return min(maxBlur, aperture * abs(z - F) / (max(z, 1e-3) * max(F - focal, 1e-3)) * (z < F ? nearBlur : farBlur)); }
+// blur radius in pixels: the thin lens' circle of confusion with its f-number picked so the depth of field (2 N c F^2 / f^2) is
+// inFocus: 2 c F |z - F| / (inFocus z), so a point at the edge of the sharp depth blurs by about c (sharp, in pixels)
+float coc(float z) { return min(maxBlur, 2.0 * sharp * F * abs(z - F) / (inFocus * max(z, 1e-3)) * (z < F ? nearBlur : farBlur)); }
 // matte (passes.ts Matte): 1 = premultiplied coverage: the colour itself goes linear, weighted by its coverage; 2 = light
 // (effects) that adds with no coverage, so it cannot be divided out: it goes linear as it is
 vec4 lin(vec2 uv) {
@@ -95,9 +96,9 @@ export function canvasTarget(r: THREE.WebGLRenderer, stencil = false): THREE.Web
 }
 
 /** a plain copy: blur() with no blur */
-const NO_DOF: DofParams = { focus: 1, focusUv: null, focusLerp: 1, fstop: 0, maxBlur: 0, near: 1, far: 1, angle: 0, stretch: 1 };
-/** full-frame sensor height (m) */
-const SENSOR_H = 0.024;
+const NO_DOF: DofParams = { focus: 1, focusUv: null, focusLerp: 1, inFocus: 1, maxBlur: 0, near: 1, far: 1, angle: 0, stretch: 1 };
+/** the blur still taken as sharp, a fraction of the image height: full frame's 0.03 mm circle of confusion on its 24 mm */
+const SHARP = 0.03 / 24;
 
 const focusTarget = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 
@@ -112,8 +113,8 @@ export class Post {
     uniforms: {
       tColor: { value: null }, tDepth: { value: null }, tFocus: { value: null }, texel: { value: new THREE.Vector2() },
       near: { value: 0.1 }, far: { value: 1000 }, focus: { value: 10 }, autoFocus: { value: 0 },
-      aperture: { value: 1 }, maxBlur: { value: 1 }, nearBlur: { value: 1 }, farBlur: { value: 1 }, matte: { value: 0 },
-      focal: { value: 0.035 }, angle: { value: 0 }, stretch: { value: 1 },
+      inFocus: { value: 1 }, sharp: { value: 1 }, maxBlur: { value: 1 }, nearBlur: { value: 1 }, farBlur: { value: 1 }, matte: { value: 0 },
+      angle: { value: 0 }, stretch: { value: 1 },
     },
     depthTest: false, depthWrite: false,
   });
@@ -192,11 +193,9 @@ export class Post {
     u.far.value = camera.far;
     u.focus.value = dof.focus;
     u.autoFocus.value = dof.focusUv ? 1 : 0;
-    // a full-frame sensor (24 mm high) behind a lens whose focal length gives the camera's FOV: narrower blurs more, as a real zoom
-    // [RECRIADO]; both in pixels of this image: the same look at any render size
-    const f = SENSOR_H / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-    u.focal.value = f;
-    u.aperture.value = dof.fstop > 0 ? (f * f) / (dof.fstop * SENSOR_H) * this.size.y : 0;
+    // [RECRIADO] in pixels of this image: the same look at any render size
+    u.inFocus.value = Math.max(dof.inFocus, 0.01);
+    u.sharp.value = SHARP * this.size.y;
     u.maxBlur.value = dof.maxBlur * this.size.y;
     u.nearBlur.value = dof.near;
     u.farBlur.value = dof.far;
