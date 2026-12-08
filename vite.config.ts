@@ -96,7 +96,8 @@ export default defineConfig(({ mode }) => ({
     host: "0.0.0.0",
     port: 8000,
     strictPort: false,
-    ...(noHmr ? { hmr: false, watch: null } : {}),
+    // .pbx/: the exporter's cache and snapshots; watching them holds folder handles that block its renames on Windows
+    ...(noHmr ? { hmr: false, watch: null } : { watch: { ignored: ["**/.pbx/**"] } }),
   },
   // es2022: src/assetBoot.ts awaits the asset map at the top level. assetsDir: the bundle must stay out of /assets/,
   // the tree the asset map sends to the asset store

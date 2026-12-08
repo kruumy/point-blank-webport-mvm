@@ -35,7 +35,7 @@ function wrapSetter<T extends object>(proto: T, prop: string, map: (this: T, v: 
   }
 }
 
-function installDomHooks(): void {
+export function installDomHooks(): void {
   wrapSetter(HTMLImageElement.prototype, "src", assetUrl);
   wrapSetter(HTMLMediaElement.prototype, "src", assetUrl);
   const A = window.Audio;

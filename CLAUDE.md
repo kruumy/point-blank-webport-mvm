@@ -37,6 +37,7 @@ npm --prefix server run typecheck    # server types
 npm --prefix server test             # server tests; some need Postgres running
 npm run test:net                     # client protocol tests
 npm run test:p2p                     # P2P match with real test servers
+node --test scripts/test/modMerge.test.ts  # theater mod JSON merge
 ```
 
 Smoke scripts in `scripts/dev/` and `src/**/dev/` import client code. Some need the generated assets. `npm run build` runs the typecheck first.
@@ -52,9 +53,9 @@ npm run pbx -- export all --client cross
 npm run pbx -- export titles        # reads server/runtime and db/init/001_init.sql
 ```
 
-`scripts/pbx.mjs` sets `PB_CLIENTS` (`Clients/`), `PB_ASSETS`, `PB_WEB`, `PB_SERVER` (this repo), `PB_EXTRACTED` and `PB_SNAPSHOTS`. Set them yourself to override. Do not edit the generated files by hand. Change the exporter and run it again.
+`scripts/pbx.mjs` sets `PB_CLIENTS` (`Clients/`), `PB_ASSETS`, `PB_WEB`, `PB_SERVER` (this repo), `PB_EXTRACTED`, `PB_SNAPSHOTS` and `PB_LOGS` (all three under `.pbx/`). Set them yourself to override. Do not edit the generated files by hand. Change the exporter and run it again.
 
-A full export takes about 20-25 minutes for the Cross client and about 5 GB of `public/assets/`. `.asset-snapshots/` holds the pre-export copy (about 6 GB) only until `verify assets` passes; it is safe to delete.
+A full export takes about 20-25 minutes for the Cross client and about 5 GB of `public/assets/`. `.pbx/` holds the exporter's own files: `extracted/` (texture cache and export state; deleting it makes the next export run every step; `extracted/mods/<id>/` is a mod's full staging export, about 9 GB for pb324), `logs/` (each step's output) and `snapshots/` (the pre-export copy, about 6 GB, kept only until `verify assets` passes). All of it is safe to delete.
 
 ## Fidelity
 
@@ -63,9 +64,21 @@ A full export takes about 20-25 minutes for the Cross client and about 5 GB of `
 - **Mark hand-made code.** Code or data rebuilt by hand, without a source, gets `[RECRIADO]`.
 - **No placeholder art.** Do not ship stand-in sprites, models or sounds. Export the real asset, or leave the feature out until it exists.
 
+## Theater mods
+
+- **Cross is the base.** `public/assets/`, `db/init/001_init.sql`, `src/host/data/matchData.json` and every game screen stay Point Blank Cross only. Content from other clients, or anything made up, is a mod in `mvm/mods/<id>/` (README "Theater mods").
+- **Never edit `public/assets/`.** Only `pbx export --client cross` writes it. Make every change or addition to it (a replaced animation, a reskin, a tweaked value, a new file) as a mod in `mvm/mods/<id>/assets/`, never by hand or by a script that rewrites base files.
+- **No mod-specific code.** The overlay (`scripts/mods.ts`, `scripts/modMerge.ts`) and the page half (`src/mods.ts`) know no mod and no content type. A mod that needs behaviour brings its own `mod.js`.
+- **Mods stay in the theater page.** Only `?theater` calls `enableMods()`; other pages must never load a mod file.
+- `scripts/modMerge.ts` has a twin in pb-extract-tools (`lib/mod-json.mjs`, `pbx` mod prune). Change both together, with the same test vectors.
+
+## Paths
+
+- **No absolute paths in what is shared.** Committed code, config and generated files never hardcode a machine path: build each one at runtime from the script's own folder, the config's folder, the working folder or an env var (such as `WINDIR`), so a copied repo runs without edits. Machine-local, git-ignored files (`.pbx/` caches and state, logs, `pbx.config.json`) may store absolute paths.
+
 ## Git and secrets
 
-- **Never commit** game files, client copies, `public/assets/`, `extracted/`, `out/`, `.asset-snapshots/`, logs, or database files. They are git-ignored; keep it that way.
+- **Never commit** game files, client copies, `public/assets/`, `.pbx/`, `out/`, logs, or database files. They are git-ignored; keep it that way.
 - **Never commit secrets.** `server/.env.local`, `.env*` (except `.env.example`), tokens, passwords and TURN credentials stay local. Put new settings in `server/.env.example` with a comment.
 - **`server/runtime/Config/` and `server/runtime/Data/` are game data** kept as they are, under the same legal notice as the rest of the game files.
 

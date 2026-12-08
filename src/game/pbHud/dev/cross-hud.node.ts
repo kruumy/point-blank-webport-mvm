@@ -36,10 +36,11 @@ import type { I3Text } from "../hudText.ts";
 import type { PanelLayout } from "../charaPanel.ts";
 import type { HudData } from "../model.ts";
 
+const SYSFONTS = path.join(process.env.WINDIR ?? "", "Fonts"); // the Windows font folder (Windows-only dev check)
 const FONTS = {
   Gunplay: ttf.loadFont(path.join(WEB, "public/assets/ui/fonts/Gunplay.ttf")),
-  Arial: ttf.loadFont("C:/Windows/Fonts/arial.ttf"),
-  ArialBold: ttf.loadFont("C:/Windows/Fonts/arialbd.ttf"),
+  Arial: ttf.loadFont(path.join(SYSFONTS, "arial.ttf")),
+  ArialBold: ttf.loadFont(path.join(SYSFONTS, "arialbd.ttf")),
 };
 const sheets = new Map<string, Img>();
 const sheet = (f: string): Img => { let s = sheets.get(f); if (!s) { s = decodePNG(fs.readFileSync(path.join(HUDDIR, f))); sheets.set(f, s); } return s; };

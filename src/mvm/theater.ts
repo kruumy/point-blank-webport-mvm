@@ -10,6 +10,7 @@ import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
 import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
 import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../lobby/screensCross/crossMap";
 import { assetUrl } from "../assetMap";
+import { jsonOnce } from "../jsonOnce";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
 import { Post, type DofParams } from "./post";
@@ -62,6 +63,19 @@ interface PickRow { label: string; run: () => void; on?: boolean; icon?: number;
 interface PickSection { key: string; title: string; rows: PickRow[]; chip?: boolean }
 /** [RECRIADO] the model picker's groups: an accessory family by the character it is (the Cross base charas' names) */
 const CHAR_OF_FAMILY: Record<string, string> = { SWAT_Male: "Acid Pol", SWAT_Female: "Keen Eyes", REBEL_Male: "Red Bulls", REBEL_Female: "Tarantula", ViperRed: "Viper Red" };
+type CharaChoice = Awaited<ReturnType<typeof charaChoices>>[number];
+/** the model picker's sections: one chip per character family (hatChoices familyOf), else per the label's first word.
+ * CHARA_ICON = the box its rows' shop icons are drawn in (Cross item_cha cells, 134x78) */
+const CHARA_ICON: [number, number] = [36, 21];
+function modelSections(charas: readonly CharaChoice[], familyOf: Record<string, string>, row: (c: CharaChoice) => PickRow): PickSection[] {
+  const groups = new Map<string, PickRow[]>();
+  for (const c of charas) {
+    const fam = familyOf[c.name], g = fam ? CHAR_OF_FAMILY[fam] ?? fam : c.label.split(" ")[0];
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g)!.push(row(c));
+  }
+  return [...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, rows]) => ({ key: g, title: g, rows, chip: true }));
+}
 /** the selection, kept with each undo step (Blender); cam: indices into that step's nodes */
 type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[]; graph?: GPick[] };
 type Snap = SceneSnap & { edits: string; io: [number, number]; label?: string; pick?: Picks };
@@ -376,6 +390,34 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .files>span{display:flex;flex-wrap:wrap;gap:3px}#mvm .files>span>i{font-style:normal;background:#23262c;border-radius:2px;padding:0 4px}
 #mvm .go{padding:7px;font-weight:600;background:var(--rec);border-color:#f06a55;color:#fff;display:flex;align-items:center;justify-content:center;gap:7px}#mvm .go:hover{background:#f0553d}
 #mvm .go[disabled]{opacity:.45;pointer-events:none}
+#mvm.form .dl{display:none}
+#mvm .body>.bm{flex-shrink:1}
+#mvm .bm{display:flex;flex-direction:column;gap:10px;min-height:0}
+#mvm .bmhead{display:flex;align-items:center;gap:10px}#mvm .bmhead b{font-size:14px}#mvm .bmhead input{width:220px}
+#mvm .bmgrid{flex:1;min-height:180px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,166px);justify-content:space-between;gap:16px 10px;padding:6px}
+#mvm .bmt{position:relative;display:flex;flex-direction:column;gap:5px;padding:0;border:0;border-radius:0;background:none;color:var(--mu);text-align:left}
+#mvm .bmt[hidden]{display:none}#mvm .bmt:hover{background:none;color:var(--tx)}
+#mvm .bmt i{display:block;width:166px;height:88px;border-radius:2px;background-color:var(--bg2);box-shadow:inset 0 0 0 1px var(--ln)}
+#mvm .bmt:hover i{box-shadow:inset 0 0 0 1px #4a525c}
+#mvm .bmt span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mvm .bmt.on{background:none;border:0;color:var(--am);font-weight:600}
+#mvm .bmt.on::after{content:"";position:absolute;left:-5px;top:-5px;width:176px;height:98px;pointer-events:none;background-repeat:no-repeat;animation:bm-lock .14s ease-out;
+  background-image:linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0),linear-gradient(var(--am) 0 0);
+  background-size:12px 2px,2px 12px,12px 2px,2px 12px,12px 2px,2px 12px,12px 2px,2px 12px;background-position:0 0,0 0,100% 0,100% 0,0 100%,0 100%,100% 100%,100% 100%}
+@keyframes bm-lock{from{transform:scale(1.05);opacity:0}}
+@media (prefers-reduced-motion:reduce){#mvm .bmt.on::after{animation:none}}
+#mvm .bmload{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+#mvm .bms{display:grid;grid-template-columns:60px minmax(0,1fr);column-gap:8px;row-gap:2px;align-items:center;padding:5px 8px 6px;text-align:left}
+#mvm .bms small{grid-column:1/-1;color:var(--mu);font-size:10.5px}
+#mvm .bms .wn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)}#mvm .bms.set .wn{color:var(--tx)}
+#mvm .bms:not(.set) .wbox{display:none}#mvm .bms:not(.set) .wn{grid-column:1/-1}
+#mvm .bmbar{display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--ln)}
+#mvm .bmbar label{color:var(--mu);margin-left:10px}
+#mvm .bmsel{font-size:14px;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mvm .bmstep{display:flex}#mvm .bmstep button{width:26px;padding:3px 0}
+#mvm .bmstep button:first-child{border-radius:4px 0 0 4px}#mvm .bmstep button:last-child{border-radius:0 4px 4px 0}
+#mvm .bmstep input{width:38px;text-align:center;border-radius:0;margin:0 -1px;appearance:textfield}#mvm .bmstep input::-webkit-inner-spin-button{display:none}
+#mvm .bmbar input[type=range]{width:110px}#mvm .bmsk{width:34px;color:var(--mu)}
 `;
 
 /** [RECRIADO] Movie theater: demo playback with a rewindable timeline, POV / third-person / free / dolly cameras, keyframed
@@ -3359,14 +3401,11 @@ export class Theater {
         this.sceneEdit("Model", [], () => this.net.setChara(id, v));
         this.preloadArms(this.net.weaponsOf(id).map((h) => h.key)); // a female model takes the other skeleton's clips
       };
-      const groups = new Map<string, PickRow[]>();
-      for (const c of this.charas) {
-        const fam = this.hatFam[c.name], g = fam ? CHAR_OF_FAMILY[fam] ?? fam : c.label.split(" ")[0], hats = this.wearsHats(c.name);
-        if (!groups.has(g)) groups.set(g, []);
-        groups.get(g)!.push({ label: c.label, on: ch.edited && c.itemId === ch.chara, tag: hats === false ? "No hats" : undefined, title: hats === undefined ? undefined : hats ? "Can wear a hat" : "No hat in the game is made for this model's head", run: () => set(c.itemId) });
-      }
       this.picker(at, "models", [{ key: "", title: "", rows: [{ label: a.made ? "Team default" : `Recorded${rec ? `: ${rec}` : ""}`, on: !ch.edited, run: () => set(null) }] },
-        ...[...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, rows]) => ({ key: g, title: g, rows, chip: true }))]);
+        ...modelSections(this.charas, this.hatFam, (c) => {
+          const hats = this.wearsHats(c.name);
+          return { label: c.label, on: ch.edited && c.itemId === ch.chara, icon: c.itemId, tag: hats === false ? "No hats" : undefined, title: hats === undefined ? undefined : hats ? "Can wear a hat" : "No hat in the game is made for this model's head", run: () => set(c.itemId) };
+        })], CHARA_ICON);
       return;
     }
     const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), fam = this.hatFam[this.modelOf(id) ?? ""];
@@ -3392,51 +3431,11 @@ export class Theater {
     return !!fam && this.hats.some((h) => h.families.includes(fam));
   }
 
-  /** a searchable list as the menu: titled sections, a filter button per `chip` section, arrow keys and Enter; `icon` = the
-   * box (px) the rows' item icons are drawn in */
+  /** a searchable list as the menu (pickerHtml / wirePicker); `icon` = the box (px) the rows' item icons are drawn in */
   private picker(at: At, noun: string, sections: PickSection[], icon?: [number, number]): void {
-    const items: MenuItem[] = [], chips = sections.filter((x) => x.chip);
-    const row = (r: PickRow, g: string): string => {
-      items.push({ label: r.label, run: r.run });
-      const box = icon ? `<span class="wbox" style="width:${icon[0]}px;height:${icon[1]}px">${r.icon ? `<i data-id="${r.icon}"></i>` : ""}</span>` : "";
-      return `<button data-cm="${items.length - 1}" data-g="${esc(g)}" data-n="${esc(`${r.label} ${r.tag ?? ""}`.toLowerCase())}" class="${r.on ? "on" : ""}"${r.title ? ` title="${esc(r.title)}"` : ""}>${box}<span class="wn">${esc(r.label)}</span>${r.tag ? `<em>${esc(r.tag)}</em>` : ""}</button>`;
-    };
-    const list = sections.map((x) => (x.rows.length ? `${x.title ? `<h6 data-h="${esc(x.key)}">${esc(x.title)}</h6>` : ""}${x.rows.map((r) => row(r, x.key)).join("")}` : "")).join("");
-    this.menu(at, items, `<div class="wpick"><input class="wq" type="search" placeholder="Search ${chips.reduce((n, x) => n + x.rows.length, 0)} ${noun}" spellcheck="false" autocomplete="off">` +
-      (chips.length > 1 ? `<div class="wcat"><button data-wg="" class="on">All</button>${chips.filter((x) => x.rows.length).map((x) => `<button data-wg="${esc(x.key)}">${esc(x.title)}</button>`).join("")}</div>` : "") +
-      `<div class="wlist">${list}</div></div>`);
-    const el = this.root.querySelector<HTMLElement>(".cmenu .wpick")!, q = el.querySelector<HTMLInputElement>(".wq")!;
-    const rows = [...el.querySelectorAll<HTMLElement>("[data-cm]")], heads = [...el.querySelectorAll<HTMLElement>("h6[data-h]")];
-    let g = "", act = -1;
-    const shown = () => rows.filter((r) => !r.hidden);
-    const mark = (i: number) => {
-      const s = shown();
-      for (const r of rows) r.classList.remove("act");
-      act = Math.max(0, Math.min(i, s.length - 1));
-      s[act]?.classList.add("act"); s[act]?.scrollIntoView({ block: "nearest" });
-    };
-    const filter = () => {
-      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-      for (const r of rows) r.hidden = (!!g && r.dataset.g !== g) || !words.every((w) => r.dataset.n!.includes(w));
-      for (const h of heads) h.hidden = !rows.some((r) => !r.hidden && r.dataset.g === h.dataset.h);
-      mark(0);
-    };
-    q.addEventListener("input", filter);
-    q.addEventListener("keydown", (k) => {
-      if (k.key === "ArrowDown" || k.key === "ArrowUp") { k.preventDefault(); mark(act + (k.key === "ArrowDown" ? 1 : -1)); }
-      else if (k.key === "Enter") { k.preventDefault(); shown()[Math.max(0, act)]?.click(); }
-      else if (k.key === "Escape") this.closeMenu();
-    });
-    el.querySelector(".wcat")?.addEventListener("click", (c) => {
-      const b = (c.target as HTMLElement).closest<HTMLElement>("[data-wg]");
-      if (!b) return;
-      g = b.dataset.wg!;
-      for (const x of el.querySelectorAll(".wcat button")) x.classList.toggle("on", x === b);
-      filter(); q.focus();
-    });
-    q.focus();
-    el.querySelector<HTMLElement>(".wlist button.on")?.scrollIntoView({ block: "center" });
-    if (icon) void loadCrossIcons().then(() => { for (const i of el.querySelectorAll<HTMLElement>("i[data-id]")) { const r = iconOf(+i.dataset.id!); if (r) paintRect(i, r, icon[0], icon[1]); } });
+    const { items, html } = pickerHtml(noun, sections, icon);
+    this.menu(at, items, html);
+    wirePicker(this.root.querySelector<HTMLElement>(".cmenu .wpick")!, () => this.closeMenu(), icon);
   }
 
   /** a recorded throw's end: the next record of the same grenade (its owner and slot) after it */
@@ -4231,6 +4230,57 @@ export class Theater {
   }
 }
 
+/** the theater's searchable list (weapons, models, hats) as menu markup: titled sections, a filter button per `chip` section;
+ * its [data-cm] buttons run `items` by index. `icon` = the box (px) the rows' item icons are drawn in */
+function pickerHtml(noun: string, sections: PickSection[], icon?: [number, number]): { items: MenuItem[]; html: string } {
+  const items: MenuItem[] = [], chips = sections.filter((x) => x.chip);
+  const row = (r: PickRow, g: string): string => {
+    items.push({ label: r.label, run: r.run });
+    const box = icon ? `<span class="wbox" style="width:${icon[0]}px;height:${icon[1]}px">${r.icon ? `<i data-id="${r.icon}"></i>` : ""}</span>` : "";
+    return `<button data-cm="${items.length - 1}" data-g="${esc(g)}" data-n="${esc(`${r.label} ${r.tag ?? ""}`.toLowerCase())}" class="${r.on ? "on" : ""}"${r.title ? ` title="${esc(r.title)}"` : ""}>${box}<span class="wn">${esc(r.label)}</span>${r.tag ? `<em>${esc(r.tag)}</em>` : ""}</button>`;
+  };
+  const list = sections.map((x) => (x.rows.length ? `${x.title ? `<h6 data-h="${esc(x.key)}">${esc(x.title)}</h6>` : ""}${x.rows.map((r) => row(r, x.key)).join("")}` : "")).join("");
+  return { items, html: `<div class="wpick"><input class="wq" type="search" placeholder="Search ${chips.reduce((n, x) => n + x.rows.length, 0)} ${noun}" spellcheck="false" autocomplete="off">` +
+    (chips.length > 1 ? `<div class="wcat"><button data-wg="" class="on">All</button>${chips.filter((x) => x.rows.length).map((x) => `<button data-wg="${esc(x.key)}">${esc(x.title)}</button>`).join("")}</div>` : "") +
+    `<div class="wlist">${list}</div></div>` };
+}
+
+/** a pickerHtml list once shown (`el` = its .wpick): search, filter chips, arrow keys and Enter, Escape = `close`; icons painted once the atlas loads */
+function wirePicker(el: HTMLElement, close: () => void, icon?: [number, number]): void {
+  const q = el.querySelector<HTMLInputElement>(".wq")!;
+  const rows = [...el.querySelectorAll<HTMLElement>("[data-cm]")], heads = [...el.querySelectorAll<HTMLElement>("h6[data-h]")];
+  let g = "", act = -1;
+  const shown = () => rows.filter((r) => !r.hidden);
+  const mark = (i: number) => {
+    const s = shown();
+    for (const r of rows) r.classList.remove("act");
+    act = Math.max(0, Math.min(i, s.length - 1));
+    s[act]?.classList.add("act"); s[act]?.scrollIntoView({ block: "nearest" });
+  };
+  const filter = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const r of rows) r.hidden = (!!g && r.dataset.g !== g) || !words.every((w) => r.dataset.n!.includes(w));
+    for (const h of heads) h.hidden = !rows.some((r) => !r.hidden && r.dataset.g === h.dataset.h);
+    mark(0);
+  };
+  q.addEventListener("input", filter);
+  q.addEventListener("keydown", (k) => {
+    if (k.key === "ArrowDown" || k.key === "ArrowUp") { k.preventDefault(); mark(act + (k.key === "ArrowDown" ? 1 : -1)); }
+    else if (k.key === "Enter") { k.preventDefault(); shown()[Math.max(0, act)]?.click(); }
+    else if (k.key === "Escape") close();
+  });
+  el.querySelector(".wcat")?.addEventListener("click", (c) => {
+    const b = (c.target as HTMLElement).closest<HTMLElement>("[data-wg]");
+    if (!b) return;
+    g = b.dataset.wg!;
+    for (const x of el.querySelectorAll(".wcat button")) x.classList.toggle("on", x === b);
+    filter(); q.focus();
+  });
+  q.focus();
+  el.querySelector<HTMLElement>(".wlist button.on")?.scrollIntoView({ block: "center" });
+  if (icon) void loadCrossIcons().then(() => { for (const i of el.querySelectorAll<HTMLElement>("i[data-id]")) { const r = iconOf(+i.dataset.id!); if (r) paintRect(i, r, icon[0], icon[1]); } });
+}
+
 const SORT_KEY = "mvm.demoSort";
 const DEMO_SORTS = [["new", "Date modified"], ["played", "Recently played"], ["name", "Name"], ["map", "Map"], ["size", "Size"]] as const;
 /** when each demo was last opened in the theater (this browser's own record): name -> ms */
@@ -4244,37 +4294,84 @@ function setPlayed(edit: (m: Record<string, number>) => void): void {
   try { localStorage.setItem(PLAYED_KEY, JSON.stringify(m)); } catch { /* private mode: not kept */ }
 }
 
-/** demo browser: resolves with the picked demo, or null on close */
-export function pickDemo(): Promise<string | null> {
+/** the first life's weapon per slot; index = weapons.json slot - 1 (WeaponChoices slot) */
+const LOADOUT_SLOTS = [["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"], ["grenade", "Grenade"], ["special", "Special"]] as const;
+export type LoadoutSlot = (typeof LOADOUT_SLOTS)[number][0];
+
+/** [RECRIADO] an offline match with bots started from the demo browser: played, recorded as a demo like any match, then back to the
+ * browser. `loadout`: the slots picked; the others keep the match default. `chara`: the model played (itemId), else the match default */
+export interface BotMatch { map: string; botCount: number; botSkill: number; loadout: Partial<Record<LoadoutSlot, number>>; chara?: number }
+/** this page's last bot match: the menu opens on it again */
+let lastBotMatch: BotMatch | null = null;
+
+/** cross-hud/index.json Tab minimaps, keyed by stage name */
+type Minimaps = Record<string, { png?: string; w: number; content?: { x: number; y: number; w: number; h: number } } | undefined>;
+const minimaps = (): Promise<Minimaps> => jsonOnce<{ minimaps?: Minimaps }>("/assets/ui/cross-hud/index.json").then((j) => j.minimaps ?? {}, () => ({}));
+
+/** a MAP_SHAPE-sized picture of a map as CSS: its lobby art (Stage.pef _UIShapeIndex), else its Tab minimap fitted in (a mod's
+ * map has no lobby art), else none */
+function mapPicture(id: string, mm: Minimaps): string {
+  const pack = (mapIndexEntry(id)?.pack ?? id).toLowerCase(), shape = STAGE_SHAPE[pack];
+  if (shape !== undefined) {
+    const { tex, u, v } = mapShapeCell(shape);
+    return `background:url(${assetUrl(`/assets/ui/cross/atlas/${MAP_SHAPE.atlas(tex)}.png`)}) -${u}px -${v}px`;
+  }
+  const m = mm[Object.keys(mm).find((k) => k.toLowerCase() === pack) ?? ""], c = m?.content;
+  if (!m?.png || !c) return "";
+  const k = Math.min(MAP_SHAPE.w / c.w, MAP_SHAPE.h / c.h);
+  return `background:url(${assetUrl(`/assets/ui/cross-hud/${m.png}`)}) ${(MAP_SHAPE.w - c.w * k) / 2 - c.x * k}px ${(MAP_SHAPE.h - c.h * k) / 2 - c.y * k}px / ${m.w * k}px auto no-repeat`;
+}
+
+/** demo browser: resolves with the picked demo, a bot match, or null on close */
+
+export function pickDemo(): Promise<string | BotMatch | null> {
   return new Promise((done) => {
     ensureCss();
     const root = document.createElement("div");
     root.id = "mvm";
-    root.innerHTML = `<div class="p" style="position:absolute;left:50%;top:8%;transform:translateX(-50%);width:min(720px,94vw);max-height:84%;display:flex;flex-direction:column">
-      <div class="row" style="padding:10px 12px;border-bottom:1px solid #333"><b style="flex:1;font-size:14px">Theater · demos</b><button data-a="new" class="on" title="An empty scene on a map, to animate from scratch">New scene</button><button data-a="close">Close</button></div>
-      <div class="row" style="padding:8px 12px 0"><input class="search" placeholder="Search by name, map or player" style="flex:1"><select class="sort" title="Sort the demos">${DEMO_SORTS.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</select></div>
+    root.innerHTML = `<div class="p" style="position:absolute;left:50%;top:8%;transform:translateX(-50%);width:min(760px,94vw);max-height:84%;display:flex;flex-direction:column">
+      <div class="row" style="padding:10px 12px;border-bottom:1px solid #333"><b style="flex:1;font-size:14px">Theater · demos</b><button data-a="bots" title="Play an offline match with bots, mods included. It is recorded as a demo">Bot match</button><button data-a="new" class="on" title="An empty scene on a map, to animate from scratch">New scene</button><button data-a="close">Close</button></div>
+      <div class="row dl" style="padding:8px 12px 0"><input class="search" placeholder="Search by name, map or player" style="flex:1"><select class="sort" title="Sort the demos">${DEMO_SORTS.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</select></div>
       <div class="body list"><div class="hint">Loading…</div></div>
-      <div class="hint" style="padding:0 12px 8px">Right-click a demo to rename or delete it.</div></div>
+      <div class="hint dl" style="padding:0 12px 8px">Right-click a demo to rename or delete it.</div></div>
+      <div class="p cmenu" hidden></div>
       <div class="p menu" style="position:fixed;display:none;flex-direction:column;padding:3px;min-width:110px">
         <button data-a="rename" style="border:0;text-align:left">Rename</button><button data-a="delete" style="border:0;text-align:left">Delete</button></div>`;
     document.body.appendChild(root);
     const list = root.querySelector(".body")!, search = root.querySelector<HTMLInputElement>(".search")!, menu = root.querySelector<HTMLElement>(".menu")!;
     const sort = root.querySelector<HTMLSelectElement>(".sort")!;
     try { const v = localStorage.getItem(SORT_KEY); if (v && DEMO_SORTS.some(([k]) => k === v)) sort.value = v; } catch { /* no storage: newest first */ }
-    let demos: DemoListing[] = [], target = "";
+    let demos: DemoListing[] = [], target = "", mm: Minimaps = {}, bot: BotMatch | null = null, wc: WeaponChoices | null = null;
+    let charas: CharaChoice[] = [], familyOf: Record<string, string> = {};
+    // the open view (demo list, bot match, new scene): an async view checks it after its await, so a later click wins
+    let view = 0;
     const infos = new Map<string, DemoInfo | null>();
+    // the loadout picker: the theater's weapon list (pickerHtml) in this page's own menu
+    const cm = root.querySelector<HTMLElement>(".cmenu")!;
+    let cmItems: MenuItem[] = [];
+    const closeCm = () => { cm.hidden = true; cmItems = []; };
+    cm.addEventListener("click", (e) => {
+      const it = cmItems[+((e.target as HTMLElement).closest<HTMLElement>("[data-cm]")?.dataset.cm ?? -1)];
+      if (typeof it === "object") { closeCm(); it.run(); }
+    });
+    cm.addEventListener("keydown", (k) => k.stopPropagation());
     // a rebuild between a press and its release swallows the click: a reorder waits for the release
     let held = false, stale = false;
-    const up = () => { held = false; if (stale) { stale = false; setTimeout(draw); } }; // after the click lands
+    const up = () => { held = false; if (stale) { stale = false; setTimeout(() => { if (!root.classList.contains("form")) draw(); }); } }; // after the click lands; not over a form
     document.addEventListener("pointerup", up);
-    const finish = (v: string | null) => {
-      if (v) setPlayed((m) => { m[v] = Date.now(); });
+    const finish = (v: string | BotMatch | null) => {
+      if (typeof v === "string") setPlayed((m) => { m[v] = Date.now(); });
       document.removeEventListener("pointerup", up);
       root.remove();
       done(v);
     };
     const mapLabel = (id: string) => mapIndexEntry(id)?.name ?? id;
+    const mapOptions = () => [...AVAILABLE_MAPS].sort((x, y) => mapLabel(x).localeCompare(mapLabel(y)))
+      .map((m) => `<option value="${esc(m)}">${esc(mapLabel(m))}</option>`).join("");
     const draw = () => {
+      view++;
+      root.classList.remove("form");
+      bot = null;
       const q = search.value.trim().toLowerCase();
       const shown = demos.filter((d) => {
         const i = infos.get(d.name);
@@ -4285,7 +4382,7 @@ export function pickDemo(): Promise<string | null> {
       shown.sort((a, b) => (by === "played" ? (played[b.name] ?? 0) - (played[a.name] ?? 0) : by === "name" ? a.name.localeCompare(b.name, undefined, { numeric: true })
         : by === "map" ? map(a).localeCompare(map(b)) : by === "size" ? b.size - a.size : 0) || b.mtime - a.mtime);
       list.innerHTML = shown.length
-        ? shown.map((d) => demoRow(d, infos.get(d.name), mapLabel)).join("")
+        ? shown.map((d) => demoRow(d, infos.get(d.name), mapLabel, mm)).join("")
         : `<div class="hint">${demos.length ? "No demo matches." : "No demos yet. Every match you play is recorded to point-blank-webport/mvm/demos."}</div>`;
     };
     // the rows show at once; each fills in as the dev server reads its file, a few at a time
@@ -4296,24 +4393,125 @@ export function pickDemo(): Promise<string | null> {
         infos.set(n, await demoInfo(n).catch(() => null));
         // only the arriving row: rebuilding the list between a press and its release swallows the click
         const row = list.querySelector(`[data-demo="${window.CSS.escape(n)}"]`);
-        if (search.value.trim() || sort.value === "map") { if (held) stale = true; else draw(); } // the row may move
-        else if (row) row.outerHTML = demoRow(demos.find((d) => d.name === n)!, infos.get(n), mapLabel);
+        if (root.classList.contains("form")) { /* a form is open: the list redraws when it comes back */ }
+        else if (search.value.trim() || sort.value === "map") { if (held) stale = true; else draw(); } // the row may move
+        else if (row) row.outerHTML = demoRow(demos.find((d) => d.name === n)!, infos.get(n), mapLabel, mm);
         return next();
       };
       await Promise.all([next(), next(), next()]);
     };
-    const load = () => listDemos().then((ds) => {
+    const load = () => Promise.all([listDemos(), minimaps()]).then(([ds, m]) => {
       demos = ds;
+      mm = m;
       draw();
       void fill(ds.map((d) => d.name).filter((n) => !infos.has(n)));
     }).catch((e) => { list.innerHTML = `<div class="hint">Could not list demos: ${esc(String(e))}</div>`; });
     list.addEventListener("pointerdown", () => { held = true; });
+    list.addEventListener("dblclick", (e) => { if (bot && (e.target as HTMLElement).closest("[data-map]")) playBots(); });
     search.addEventListener("input", draw);
     sort.addEventListener("change", () => {
       try { localStorage.setItem(SORT_KEY, sort.value); } catch { /* private mode: this session only */ }
       draw();
     });
     for (const el of [search, sort]) el.addEventListener("keydown", (e) => e.stopPropagation()); // the lobby's own keys stay out of the search
+    const playBots = () => {
+      if (!bot) return;
+      const n = list.querySelector<HTMLInputElement>('[name="bcount"]')!, k = list.querySelector<HTMLInputElement>('[name="bskill"]')!;
+      bot.botCount = Math.max(1, Math.min(15, Math.round(+n.value) || 1));
+      bot.botSkill = +k.value;
+      lastBotMatch = structuredClone(bot);
+      finish(bot);
+    };
+    const paintBot = () => {
+      if (!bot || !wc) return;
+      for (const t of list.querySelectorAll<HTMLElement>("[data-map]")) t.classList.toggle("on", t.dataset.map === bot.map);
+      list.querySelector(".bmsel")!.textContent = mapLabel(bot.map);
+      list.querySelector(".bmsk")!.textContent = `${Math.round(bot.botSkill * 100)}%`;
+      const cb = list.querySelector<HTMLElement>("[data-chara]")!, c = charas.find((x) => x.itemId === bot!.chara);
+      cb.classList.toggle("set", !!c);
+      cb.querySelector(".wn")!.textContent = c?.label ?? "Match default";
+      const ci = cb.querySelector<HTMLElement>("i")!;
+      ci.removeAttribute("style");
+      if (c) void loadCrossIcons().then(() => { const r = iconOf(c.itemId); if (r && bot?.chara === c.itemId) paintRect(ci, r, ...CHARA_ICON); });
+      for (const b of list.querySelectorAll<HTMLElement>("[data-slot]")) {
+        const id = bot.loadout[b.dataset.slot as LoadoutSlot], i = b.querySelector<HTMLElement>("i")!;
+        b.classList.toggle("set", id !== undefined);
+        b.querySelector(".wn")!.textContent = id === undefined ? "Match default" : wc.names.get(id) ?? String(id);
+        i.removeAttribute("style");
+        if (id !== undefined) void loadCrossIcons().then(() => { const r = iconOf(id); if (r && bot?.loadout[b.dataset.slot as LoadoutSlot] === id) paintRect(i, r, 60, 20); });
+      }
+    };
+    const showBots = async () => {
+      const v = ++view;
+      root.classList.add("form");
+      bot = null;
+      list.innerHTML = `<div class="hint">Loading the weapon and model lists…</div>`;
+      let lists: [WeaponChoices, CharaChoice[], Awaited<ReturnType<typeof hatChoices>>];
+      try { lists = await Promise.all([weaponChoices(), charaChoices(), hatChoices()]); }
+      catch { if (v === view) list.innerHTML = `<div class="hint">The weapon or model list did not load. Check the dev server, then try again.</div>`; return; }
+      if (v !== view || !root.isConnected) return; // another view was opened, or the browser closed, while the lists loaded
+      [wc, charas, { familyOf }] = lists;
+      const maps = [...AVAILABLE_MAPS].sort((x, y) => mapLabel(x).localeCompare(mapLabel(y)));
+      bot = lastBotMatch ? structuredClone(lastBotMatch) : { map: maps[0], botCount: 3, botSkill: 0.1, loadout: {} };
+      if (!maps.includes(bot.map)) bot.map = maps[0];
+      // a pick of an earlier menu that this page's lists no longer have (a mod removed since) goes back to the match default
+      if (bot.chara !== undefined && !charas.some((c) => c.itemId === bot!.chara)) delete bot.chara;
+      for (const [k, id] of Object.entries(bot.loadout) as [LoadoutSlot, number][]) if (!wc.names.has(id)) delete bot.loadout[k];
+      list.innerHTML = `<div class="bm">
+        <div class="bmhead"><b>Bot match</b><span class="hint">${maps.length} maps</span><span class="grow"></span><input class="bmq" type="search" placeholder="Search maps" spellcheck="false" autocomplete="off"></div>
+        <div class="bmgrid">${maps.map((id) => `<button class="bmt" data-map="${esc(id)}" title="${esc(mapLabel(id))}"><i style="${mapPicture(id, mm)}"></i><span>${esc(mapLabel(id))}</span></button>`).join("")}</div>
+        <div class="bmload"><button class="bms" data-chara title="Character: the model you play as"><small>Character</small><span class="wbox" style="width:${CHARA_ICON[0]}px;height:${CHARA_ICON[1]}px"><i></i></span><span class="wn"></span></button>${LOADOUT_SLOTS.map(([k, t]) => `<button class="bms" data-slot="${k}" title="${t}: pick the weapon you spawn with"><small>${t}</small><span class="wbox"><i></i></span><span class="wn"></span></button>`).join("")}</div>
+        <div class="bmbar"><b class="bmsel"></b><span class="grow"></span>
+          <label for="bm-n">Bots</label><span class="bmstep"><button data-a="botsDec" aria-label="Fewer bots">−</button><input id="bm-n" name="bcount" type="number" min="1" max="15" value="${bot.botCount}"><button data-a="botsInc" aria-label="More bots">+</button></span>
+          <label for="bm-k">Skill</label><input id="bm-k" name="bskill" type="range" min="0.1" max="1" step="0.05" value="${bot.botSkill}"><output class="bmsk"></output>
+          <button data-a="cancelNew">Cancel</button><button data-a="playBots" class="on">Play</button></div>
+        <div class="hint">The match is saved as a demo; leave it to come back here. The respawn menu (T) still has every weapon.</div></div>`;
+      for (const el of list.querySelectorAll("input")) el.addEventListener("keydown", (k) => k.stopPropagation());
+      const q = list.querySelector<HTMLInputElement>(".bmq")!;
+      q.addEventListener("input", () => {
+        const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+        for (const t of list.querySelectorAll<HTMLElement>("[data-map]")) t.hidden = !words.every((w) => `${t.dataset.map} ${t.title}`.toLowerCase().includes(w));
+      });
+      list.querySelector('[name="bskill"]')!.addEventListener("input", (e) => { bot!.botSkill = +(e.target as HTMLInputElement).value; paintBot(); });
+      paintBot();
+      list.querySelector<HTMLElement>(".bmt.on")?.scrollIntoView({ block: "nearest" });
+      q.focus();
+    };
+    /** the theater's weapon picker for one loadout slot, under its button */
+    const pickSlot = (b: HTMLElement) => {
+      if (!bot || !wc) return;
+      const k = b.dataset.slot as LoadoutSlot, i = LOADOUT_SLOTS.findIndex(([s]) => s === k), cur = bot.loadout[k], set = (id: number | undefined) => {
+        if (!bot) return;
+        if (id === undefined) delete bot.loadout[k]; else bot.loadout[k] = id;
+        paintBot();
+      };
+      const groups = new Map<string, PickRow[]>();
+      for (const w of wc.list.filter((x) => x.slot === i)) {
+        const g = wc.db.def(w.itemId)?.className ?? "Other";
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g)!.push({ label: w.label, on: w.itemId === cur, icon: w.itemId, run: () => set(w.itemId) });
+      }
+      openCm(b, `${LOADOUT_SLOTS[i][1].toLowerCase()} weapons`, [{ key: "", title: "", rows: [{ label: "Match default", on: cur === undefined, run: () => set(undefined) }] },
+        ...[...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, rows]) => ({ key: g, title: g, rows, chip: true }))], [60, 20]);
+    };
+    /** the theater's model picker for the played character, under its button */
+    const pickChara = (b: HTMLElement) => {
+      if (!bot) return;
+      const cur = bot.chara, set = (id: number | undefined) => { if (bot) { bot.chara = id; paintBot(); } };
+      openCm(b, "models", [{ key: "", title: "", rows: [{ label: "Match default", on: cur === undefined, run: () => set(undefined) }] },
+        ...modelSections(charas, familyOf, (c) => ({ label: c.label, on: c.itemId === cur, icon: c.itemId, run: () => set(c.itemId) }))], CHARA_ICON);
+    };
+    /** a picker (pickerHtml) in this page's menu, above `b`: the loadout row sits low in the dialog */
+    const openCm = (b: HTMLElement, noun: string, sections: PickSection[], icon?: [number, number]) => {
+      const { items, html } = pickerHtml(noun, sections, icon);
+      cmItems = items;
+      cm.innerHTML = html;
+      cm.hidden = false;
+      const r = b.getBoundingClientRect();
+      cm.style.left = `${Math.max(0, Math.min(r.left, window.innerWidth - cm.offsetWidth))}px`;
+      cm.style.top = `${Math.max(0, r.top - cm.offsetHeight - 4)}px`;
+      wirePicker(cm.querySelector<HTMLElement>(".wpick")!, closeCm, icon);
+    };
     root.addEventListener("contextmenu", (e) => {
       const it = (e.target as HTMLElement).closest<HTMLElement>("[data-demo]");
       e.preventDefault();
@@ -4322,14 +4520,29 @@ export function pickDemo(): Promise<string | null> {
       Object.assign(menu.style, { display: "flex", left: `${e.clientX}px`, top: `${e.clientY}px` });
     });
     root.addEventListener("click", async (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a],[data-demo]");
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a],[data-demo],[data-map],[data-slot],[data-chara]");
       menu.style.display = "none";
+      if (!cm.contains(e.target as Node)) closeCm();
       if (b?.dataset.demo) finish(b.dataset.demo);
+      else if (b?.dataset.map && bot) {
+        if (b.dataset.map === bot.map && e.detail === 0) { playBots(); return; } // Enter on the picked map plays
+        bot.map = b.dataset.map;
+        paintBot();
+      } else if (b?.dataset.slot) pickSlot(b);
+      else if (b?.dataset.chara !== undefined) pickChara(b);
+      else if (b?.dataset.a === "botsDec" || b?.dataset.a === "botsInc") {
+        const n = list.querySelector<HTMLInputElement>('[name="bcount"]')!;
+        n.value = String(Math.max(1, Math.min(15, (Math.round(+n.value) || 1) + (b.dataset.a === "botsInc" ? 1 : -1))));
+      }
       else if (b?.dataset.a === "close") finish(null);
+      else if (b?.dataset.a === "bots") void showBots();
+      else if (b?.dataset.a === "playBots") playBots();
       else if (b?.dataset.a === "new") {
-        const maps = [...AVAILABLE_MAPS].sort((x, y) => mapLabel(x).localeCompare(mapLabel(y)));
+        view++;
+        root.classList.add("form");
+        bot = null;
         list.innerHTML = `<div class="hd" style="margin:0;border:0;padding-top:0">New scene</div>
-          <div class="row"><label>Map</label><select name="nmap" style="flex:1">${maps.map((m) => `<option value="${esc(m)}">${esc(mapLabel(m))}</option>`).join("")}</select></div>
+          <div class="row"><label>Map</label><select name="nmap" style="flex:1">${mapOptions()}</select></div>
           <div class="row"><label>Name</label><input name="nname" placeholder="my_scene" style="flex:1"></div>
           <div class="row"><label>Length</label><input name="nlen" type="number" min="1" max="3600" value="30" style="width:70px"><span class="hint">s</span></div>
           <div class="row"><span class="grow"></span><button data-a="cancelNew">Cancel</button><button data-a="create" class="on">Create</button></div>`;
@@ -4366,13 +4579,9 @@ export function pickDemo(): Promise<string | null> {
   });
 }
 
-function demoRow(d: DemoListing, i: DemoInfo | null | undefined, mapLabel: (id: string) => string): string {
-  const shape = i ? STAGE_SHAPE[i.map.toLowerCase()] : undefined;
-  let thumb = "";
-  if (shape !== undefined) {
-    const { tex, u, v } = mapShapeCell(shape);
-    thumb = `<div style="width:${MAP_SHAPE.w}px;height:${MAP_SHAPE.h}px;transform:scale(.6);transform-origin:0 0;background:url(${assetUrl(`/assets/ui/cross/atlas/${MAP_SHAPE.atlas(tex)}.png`)}) -${u}px -${v}px"></div>`;
-  }
+function demoRow(d: DemoListing, i: DemoInfo | null | undefined, mapLabel: (id: string) => string, mm: Minimaps): string {
+  const pic = i ? mapPicture(i.map, mm) : "";
+  const thumb = pic ? `<div style="width:${MAP_SHAPE.w}px;height:${MAP_SHAPE.h}px;transform:scale(.6);transform-origin:0 0;${pic}"></div>` : "";
   const players = i ? i.players.map((p) => `<span style="color:${p.team ? "#6a9cf0" : "#e06a5c"};${p.id === i.pov ? "font-weight:bold;text-decoration:underline" : ""}">${esc(p.name)}</span>`).join(", ") : "";
   const meta = i ? `${esc(mapLabel(i.map))} · ${esc(i.mode)} · ${fmt(i.dur).replace(/\.\d+$/, "")} · ${new Date(i.date).toLocaleString()}` : i === null ? "Could not read this demo" : "Reading…";
   return `<div class="item" data-demo="${esc(d.name)}" style="align-items:flex-start;gap:10px;padding:6px 8px">

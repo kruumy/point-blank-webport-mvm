@@ -1,5 +1,6 @@
 import { registerAccount, loginAccount, tokenToBytes, AccountApiError } from "../net/accountApi.js";
 import { Stage } from "../lobby/ui/LayoutRenderer.ts";
+import { toggleModsPanel } from "./modsPanel.ts";
 
 export interface AccountSession {
   token: Uint8Array;
@@ -64,10 +65,13 @@ export function showAccountScreen(): Promise<AccountSession> {
       <button class="pb-account-btn" id="pb-acc-mode" type="button" style="left:515px;top:552px;width:121px;height:24px">REGISTER</button>
       <div class="pb-account-error" id="pb-acc-error"></div>
       ${import.meta.env.DEV ? `<button class="pb-account-btn" id="pb-acc-theater" type="button" style="left:16px;top:728px;width:121px;height:24px">THEATER</button>` : ""}
-      ${localAdmin() ? `<button class="pb-account-btn" id="pb-acc-admin" type="button" style="left:143px;top:728px;width:121px;height:24px">ADMIN</button>` : ""}
+      ${import.meta.env.DEV ? `<button class="pb-account-btn" id="pb-acc-mods" type="button" style="left:143px;top:728px;width:121px;height:24px">MODS</button>` : ""}
+      ${localAdmin() ? `<button class="pb-account-btn" id="pb-acc-admin" type="button" style="left:270px;top:728px;width:121px;height:24px">ADMIN</button>` : ""}
     `;
     // [RECRIADO] movie theater (src/mvm): demos need the dev server that stores them, so the button is dev only
     stage.design.querySelector("#pb-acc-theater")?.addEventListener("click", () => { location.search = "?theater"; });
+    // [RECRIADO] the theater mods the dev server found (ui/modsPanel.ts)
+    stage.design.querySelector("#pb-acc-mods")?.addEventListener("click", () => { void toggleModsPanel(stage.design); });
     // [RECRIADO] admin panel (server/src/web/admin.ts): served by the game server, which answers it only on this machine
     stage.design.querySelector("#pb-acc-admin")?.addEventListener("click", () => { window.open(`http://${location.hostname}:8090/admin`, "_blank"); });
 

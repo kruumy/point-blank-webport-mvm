@@ -3,8 +3,9 @@
 // overflow-wrap:anywhere; "before" = with the 20 px clip app.ts put on the keys, removed now). Glyph widths = Arial hmtx (Windows font) at the
 // CSS size i3Gui uses (13 px cell / 1.117), close to the browser's canvas measure. Also the mode tag sprite mode
 // (isPieces: pieces = all 11 tags drawn on top of each other, states = one tag).
-//   npx --no-install tsx src/lobby/screensCross/dev/infoPanel.dump.ts [C:/Windows/Fonts/arial.ttf]
+//   npx --no-install tsx src/lobby/screensCross/dev/infoPanel.dump.ts [path/to/arial.ttf]   (default: the Windows font folder, %WINDIR%/Fonts)
 import fs from "node:fs";
+import path from "node:path";
 import { isPieces, type GNode } from "../../ui/i3Gui.ts";
 
 /**
@@ -46,7 +47,7 @@ export function arrangeText(s: string, w: number, charW: (ch: string) => number,
   return out.join("\n");
 }
 
-const font = fs.readFileSync(process.argv[2] ?? "C:/Windows/Fonts/arial.ttf");
+const font = fs.readFileSync(process.argv[2] ?? path.join(process.env.WINDIR ?? "", "Fonts", "arial.ttf"));
 const tables: Record<string, number> = {};
 for (let i = 0; i < font.readUInt16BE(4); i++) { const o = 12 + i * 16; tables[font.toString("latin1", o, o + 4)] = font.readUInt32BE(o + 8); }
 const cm = tables.cmap;

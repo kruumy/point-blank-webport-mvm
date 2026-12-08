@@ -7,12 +7,12 @@ import { promisify } from "node:util";
 import { constants as zconst, gunzip } from "node:zlib";
 import { basename, join, resolve } from "node:path";
 import type { DemoInfo } from "../src/mvm/demo.ts";
+import { listMods, overlayDirs, overlayFile, serveAsset, serveModCode } from "./mods.ts";
 
 const ROOT = resolve("mvm");
 const DIRS = { demos: join(ROOT, "demos"), looks: join(ROOT, "looks"), movies: join(ROOT, "movies") };
 // stored files by kind: theater looks (src/mvm/looks.ts) are kept like the demos
 const STORES: Record<string, string> = { demos: ".pbdemo", looks: ".json" };
-const MAPS = resolve("public/assets/maps");
 // names come from the page: one plain file name, never a path
 const SAFE = /^[\w][\w.-]{0,150}$/;
 // Windows device names: "nul.pbdemo" passes SAFE but opens the device, not a file
@@ -95,13 +95,16 @@ function send(res: ServerResponse, code: number, data?: unknown): void {
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://local");
-  const [kind, name] = url.pathname.replace(/^\/__mvm\/?/, "").split("/").map(decodeURIComponent);
+  const parts = url.pathname.replace(/^\/__mvm\/?/, "").split("/").map(decodeURIComponent);
+  const [kind, name] = parts;
   const m = req.method ?? "GET";
 
-  if (kind === "skies" && m === "GET") { // maps with an exported sky (realLevel loadSky)
-    const maps = existsSync(MAPS) ? readdirSync(MAPS).filter((d) => existsSync(join(MAPS, d, "sky", "sky.glb"))) : [];
-    return send(res, 200, maps);
+  if (kind === "skies" && m === "GET") { // maps with an exported sky (realLevel loadSky), the mods' too
+    return send(res, 200, overlayDirs("maps").filter((d) => overlayFile(`maps/${d}/sky/sky.glb`)));
   }
+  // theater mods (scripts/mods.ts): the asset overlay, the list, a mod's code
+  if (kind === "assets" && (m === "GET" || m === "HEAD")) return serveAsset(req, res, parts.slice(1).join("/"));
+  if (kind === "mods" && m === "GET") return name ? serveModCode(req, res, name, parts.slice(2).join("/")) : send(res, 200, listMods());
 
   if (kind === "demos" || kind === "looks") {
     const dir = DIRS[kind], ext = STORES[kind];

@@ -77,8 +77,8 @@ npm run pbx -- export all --client cross --dry-run   # lista os passos e não gr
 npm run pbx -- export all --client cross             # roda os passos em ordem
 ```
 
-- Tempo e tamanho: cerca de 20-25 minutos para o cliente Cross (21 minutos medidos em uma máquina). Os assets ocupam cerca de 5 GB em `public/assets/`, e o exportador guarda cerca de 2 GB de snapshots em `.asset-snapshots/`. Você pode apagar `.asset-snapshots/` para liberar o espaço.
-- Onde grava: `public/assets/` e `extracted/`. Ambos são git-ignored. O cliente é só lido, nunca alterado.
+- Tempo e tamanho: cerca de 20-25 minutos para o cliente Cross (21 minutos medidos em uma máquina). Os assets ocupam cerca de 5 GB em `public/assets/`, e o exportador guarda cerca de 2 GB de snapshots em `.pbx/snapshots/`. Você pode apagar `.pbx/snapshots/` para liberar o espaço.
+- Onde grava: `public/assets/`, e o cache, o estado e os logs do exportador em `.pbx/` (a exportação de um mod também guarda ali sua cópia completa, `.pbx/extracted/mods/<id>/`, cerca de 9 GB para o pb324). Ambos são git-ignored. O cliente é só lido, nunca alterado.
 - Os passos `titles` e `headgear` leem os dados do servidor incluídos neste repositório (`server/runtime/` e `db/init/001_init.sql`). Não precisam de outra pasta do servidor.
 - Passos sem o cliente necessário são pulados e listados no resumo.
 - Se um passo falhar, o `pbx` diz o nome dele. Corrija a causa e retome com `npm run pbx -- export all --client cross --from <passo>`.

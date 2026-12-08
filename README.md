@@ -78,8 +78,8 @@ npm run pbx -- export all --client cross --dry-run   # lists the steps and write
 npm run pbx -- export all --client cross             # runs the steps in order
 ```
 
-- Time and size: about 20-25 minutes for the Cross client (21 minutes measured on one machine). The assets take about 5 GB in `public/assets/`, and while it runs the exporter keeps a copy of `chars/` and `weapons/` (about 6 GB) in `.asset-snapshots/`. It deletes that copy once the final check passes; after a failed check the copy stays so you can restore it, and you can delete `.asset-snapshots/` at any time.
-- Output: `public/assets/` and `extracted/`. Both are git-ignored. The client is only read, never modified.
+- Time and size: about 20-25 minutes for the Cross client (21 minutes measured on one machine). The assets take about 5 GB in `public/assets/`, and while it runs the exporter keeps a copy of `chars/` and `weapons/` (about 6 GB) in `.pbx/snapshots/`. It deletes that copy once the final check passes; after a failed check the copy stays so you can restore it, and you can delete `.pbx/snapshots/` at any time.
+- Output: `public/assets/`, plus the exporter's cache, state and logs in `.pbx/` (a mod export also keeps its full staging copy there, `.pbx/extracted/mods/<id>/`, about 9 GB for pb324). Both are git-ignored. The client is only read, never modified.
 - The `titles` and `headgear` steps read the server data bundled in this repository (`server/runtime/` and `db/init/001_init.sql`). They need no other server folder.
 - Steps that need a missing client are skipped and listed in the summary.
 - If a step fails, `pbx` shows its name. Fix the cause and resume with `npm run pbx -- export all --client cross --from <step>`.
@@ -270,13 +270,40 @@ The smoke scripts in `scripts/dev/` and `src/**/dev/` import client code. Some o
 
 The tools and the game were built and tested against Point Blank Cross. Other Point Blank clients use the same i3Engine formats, so they can be supported by adapting the tools in `pb-extract-tools` and the game code. AI coding assistants can help a lot with this: point them at this README, the `pbx` exporter commands, the pack formats and your client folder.
 
-Cross is the base client. Content another client adds is exported next to it when that client is present:
+Cross is the base: `public/assets/`, the database seed and the game hold Point Blank Cross only. Content from another client is a theater mod (next section).
 
-| Client | Folder in `Clients/` | What it adds today |
-|---|---|---|
-| Point Blank V3.24 (TH) | `PB V3.24` | 29 maps (Deathmatch, HeadHunter and Chaos; Bomb Mission on the 11 with bomb sites); 9 whole-body characters and 333 part-built ones (`pbx export avatar`), selectable in game and in the theater; 1042 weapons Cross does not have (models, 1PV/3PV animation sets, sounds, effects, shop icons from its `UI_V11` atlases), sold when the weapon audit finds them complete. Where both clients animate a weapon, V3.24's set and clips are used |
+## Theater mods
 
-Without the folder, `pbx` exports Cross only and the game lists only the Cross maps: every map picker shows only maps whose assets were exported. A map both clients have keeps its Cross version. New maps need their `system_map_matches` rows (`db/init/001_init.sql` from seq 213), which load on the first start of an empty database volume.
+A mod is a folder in `mvm/mods/<id>/` (git-ignored, like the rest of `mvm/`). How to make one: [docs/MODS.md](docs/MODS.md). Mods load only in the theater page (`?theater`, F3 in the lobby) and its bot matches; the login screen, lobby and online matches never load them. The login screen's MODS button (dev server) lists the installed mods and what each adds.
+
+```
+mvm/mods/<id>/
+  mod.json            { "name", "version", "author", "description", "enabled": false to skip it }
+  assets/...          same layout as public/assets/: chars/, weapons/, maps/, equip/, ui/, sfx/ ...
+  mod.js              optional: export default (api) => { ... }
+```
+
+The dev server (`scripts/mods.ts`) lays the mods over `public/assets/`, in folder name order. Nothing in the game knows a mod or a content type:
+
+- a `.json` file is merged: the base copy, then each mod's (`scripts/modMerge.ts`). Objects merge key by key; arrays whose elements all have an `id` (else `itemId`, `name`, `key`), unique in each array, merge entry by entry; any other array gains the mod's new elements, unless the mod writes `{ "$replace": [...] }` to replace it whole (a position vector, a spawn list); a mod's scalar wins, and nothing a mod leaves out is deleted. A mod JSON file that doesn't parse is left out with a warning. So a mod's `chars/index.json` lists only its own characters, and a partial entry (`{ "id": "ak47", "name": "..." }`) changes one field of a base entry;
+- any other file: the last mod that has it, else the base. A mod file at a base path replaces it in the theater (a reskin).
+
+Index entries point at files the usual way (`model: "x/model.glb"`), so a mod's entry can use its own files or the base's.
+
+`mod.js` runs in your browser with the page's rights: install only mods you trust. It gets `{ mod, url(path), onGame(cb) }`; `onGame` is called with each Game the theater starts. The Game is the port's own object, with no stable API.
+
+Bot match (demo browser): an offline match with bots on any map, mods included, with every weapon in the respawn menu (T). It is recorded as a demo like any match. Bots build their navigation graph when the map has no baked one (seconds to a few minutes on big maps).
+
+### A mod from another client
+
+`pbx` exports a client as a mod: the content steps read Cross and that client, then everything equal to `public/assets/` is removed, so the mod holds what that client adds or changes. Export Cross first:
+
+```sh
+npm run pbx -- export all --client cross              # public/assets/
+npm run pbx -- export all --client v324 --mod pb324   # mvm/mods/pb324/ (Point Blank V3.24 in Clients/PB V3.24)
+```
+
+The second run writes the full merged content to a staging folder (`.pbx/extracted/mods/<id>/`, about as large as the base export), then writes the mod from it: what V3.24 adds, and what it changes, such as its version of an animation set both clients have, which then replaces Cross's while the mod is on. A rerun replaces only the files the previous run wrote: files you add to the mod folder yourself stay.
 
 ## License
 

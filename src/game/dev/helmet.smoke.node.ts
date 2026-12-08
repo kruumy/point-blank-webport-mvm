@@ -91,7 +91,7 @@ check("helmet GLB exists on disk", !!hf && fs.existsSync(path.join(PUB, "assets/
 const crossChara = JSON.parse(fs.readFileSync(path.join(PUB, "assets/cross/config/character.json"), "utf8")).Character as Record<string, Record<string, unknown>>;
 check("Cross Character.pef has no PartsList (no costume rule)", Object.values(crossChara).every((v) => !("PartsList" in v)));
 const chars = JSON.parse(fs.readFileSync(path.join(PUB, "assets/chars/index.json"), "utf8")).chars as { id: string; client?: string }[];
-// another client's chara (V3.24 parts) keeps its own head: no default helmet; a hat only where its family has a fit
+// another client's chara (a theater mod's, none in the Cross base) keeps its own head: no default helmet; a hat only where its family has a fit
 const parts = chars.filter((c) => (c.client ?? "cross") !== "cross");
 const bad = parts.filter(({ id }) => ix.charas[id] && (ix.charas[id].helmet !== null || headgearFiles(ix, id, { head: 700160 }).length || !headgearFiles(ix, id, { head: 700140 })[0]?.startsWith("cowboyhat/")));
 check(`${parts.length} parts charas: own head, a hat drawn on the ${parts.filter(({ id }) => ix.charas[id]).length} with a family`, !bad.length, bad.map((c) => c.id).join(","));

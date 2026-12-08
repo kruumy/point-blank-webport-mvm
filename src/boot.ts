@@ -24,6 +24,7 @@ import type { MissionClient } from "./net/missionClient.ts";
 import { installAssetCache } from "./cache/register.ts";
 import { setSettingsOverride } from "./gameplay/settings.ts";
 import { jsonOnce } from "./jsonOnce.ts";
+import { enableMods } from "./mods.ts";
 import { getSettings } from "./gameplay/settings.ts";
 
 installAssetCache(); // prod only: service worker + persistent storage + "browser keeps no cache" warning
@@ -90,7 +91,9 @@ async function allWeaponsInventory(): Promise<{ inventory: import("./game/respaw
   return { inventory, defaults: { primary: e.primary, secondary: e.secondary, melee: e.melee, grenade: e.grenade, special: e.special } };
 }
 
-function playLocal(screen?: LobbyScreenLike, map?: MapId, allWeapons?: boolean, bots?: { botCount: number; botSkill: number }, allItems?: boolean, fist?: boolean): void {
+/** `loadout`: with allWeapons, the first life's weapon per slot over the defaults; `chara`: the model played (both: the theater's bot match) */
+function playLocal(screen?: LobbyScreenLike, map?: MapId, allWeapons?: boolean, bots?: { botCount: number; botSkill: number }, allItems?: boolean, fist?: boolean,
+  loadout?: Partial<Awaited<ReturnType<typeof allWeaponsInventory>>["defaults"]>, chara?: number): void {
   if (busy) return;
   busy = true;
   screen?.hide();
@@ -116,7 +119,7 @@ function playLocal(screen?: LobbyScreenLike, map?: MapId, allWeapons?: boolean, 
     .then(([{ startGame }, { inventoryFromPlayer }, { itemEffectsOf, allItemEffects }, all]) => {
       // Local mode only auto-equips testLoadout.ts's TEST_EQUIPPED when no respawnInventory was given (game.ts);
       // with a real player inventory, or ?play=all's full one, the first life's weapons are given here (playBattle below).
-      const w = all ? all.defaults : player?.weaponLoadout();
+      const w = all ? { ...all.defaults, ...loadout } : player?.weaponLoadout();
       return startGame({
         map,
         respawnInventory: all ? all.inventory : player ? inventoryFromPlayer(player) : undefined,
@@ -124,7 +127,7 @@ function playLocal(screen?: LobbyScreenLike, map?: MapId, allWeapons?: boolean, 
         // an explicit 0 keeps a slot empty
         firstLoadout: fist ? { primary: 0, secondary: 0, melee: 323001, grenade: 0 }
           : w && Object.fromEntries(Object.entries({ primary: w.primary, secondary: w.secondary, melee: w.melee, grenade: w.grenade, special: w.special }).filter(([, id]) => id > 0)),
-        localChara: player?.teamCharas().red || undefined, // no room/side offline: red-side chara
+        localChara: chara ?? (player?.teamCharas().red || undefined), // no room/side offline: red-side chara
         localRank: player?.state.profile?.rank,
         itemEffects: allItems ? allItemEffects() : player ? itemEffectsOf(player.items(), player.equipPairs()[EquipSlot.Beret]?.itemId) : undefined,
         botCount: bots?.botCount,
@@ -139,16 +142,23 @@ function playLocal(screen?: LobbyScreenLike, map?: MapId, allWeapons?: boolean, 
     .catch((err) => { finish(); fatal(err); });
 }
 
-/** [RECRIADO] movie theater (src/mvm): demo browser -> playback, back to the browser on Exit; closing it returns to the lobby */
-async function openTheater(screen?: LobbyScreenLike): Promise<void> {
-  if (busy) return;
+/** [RECRIADO] movie theater (src/mvm), its own page (?theater, the only one with mods: src/mods.ts): demo browser -> playback
+ * or an offline bot match, back to the browser on Exit; closing it returns to the login screen */
+async function openTheater(): Promise<void> {
   busy = true;
-  screen?.hide();
   try {
     const [{ pickDemo }, { loadDemo }, { DemoNet }] = await Promise.all([import("./mvm/theater.ts"), import("./mvm/demo.ts"), import("./mvm/demoNet.ts"), loadMapIndex()]);
-    for (let name = await pickDemo(); name; name = await pickDemo()) {
+    for (let pick = await pickDemo(); pick; pick = await pickDemo()) {
+      if (typeof pick !== "string") {
+        // the bot match is a local match like ?play's: recorded as a demo; its Exit shows the browser again
+        const { map, botCount, botSkill, loadout, chara } = pick;
+        busy = false;
+        await new Promise<void>((done) => playLocal({ hide() {}, show: done, player: null }, map as MapId, true, { botCount, botSkill }, undefined, undefined, loadout, chara));
+        busy = true;
+        continue;
+      }
       try {
-        const demo = await loadDemo(name);
+        const demo = await loadDemo(pick);
         const { startGame } = await import("./main.ts");
         await new Promise<void>((done) => {
           let handle: GameHandle | null = null, left = false;
@@ -161,8 +171,7 @@ async function openTheater(screen?: LobbyScreenLike): Promise<void> {
     }
   } finally {
     busy = false;
-    if (screen) screen.show();
-    else location.search = ""; // opened from the login screen (?theater): back to it
+    location.search = ""; // back to the login screen
   }
 }
 
@@ -318,7 +327,7 @@ const params = new URLSearchParams(location.search);
 // ?playtest=all = every weapon + every battle item (Quick Change, Respawn, HP/Defense/Ammo coupons...) active.
 // ?play=fist = the same local match with the Clube da Luta loadout (bare fist 323001 only)
 if (params.has("theater")) {
-  void openTheater();
+  void enableMods().then(openTheater); // mods first: nothing of the page may load a file before the overlay is on
 } else if (params.has("playtest") || params.has("play") || location.hash === "#play") {
   const all = params.get("playtest") === "all" || params.get("play") === "all";
   playLocal(undefined, undefined, all, undefined, all, params.get("play") === "fist");
@@ -336,7 +345,7 @@ function openLobby(session?: LobbyScreenOptions["session"]): void {
   let screen: LobbyScreenLike;
   // F2 in the lobby: offline test launcher (ui/devLauncher.ts)
   window.addEventListener("keydown", (e) => {
-    if (e.code === "F3" && !busy) { e.preventDefault(); void openTheater(screen); return; } // [RECRIADO] movie theater
+    if (e.code === "F3" && !busy) { e.preventDefault(); location.search = "?theater"; return; } // [RECRIADO] movie theater: its own page, with the mods
     if (e.code !== "F2" || busy) return;
     e.preventDefault();
     if (document.getElementById("pbdevl")) document.getElementById("pbdevl")!.remove();

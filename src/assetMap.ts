@@ -72,9 +72,16 @@ export const cssUrls = (css: string, resolve: (url: string) => string): string =
   : css);
 
 let resolver: ReturnType<typeof assetResolver> | null = null;
+/** [RECRIADO] the theater's mod overlay (src/mods.ts), applied before the asset store */
+let overlay: ((url: string) => string) | null = null;
 
-/** logical URL -> asset store URL (unchanged when no asset base is configured) */
-export const assetUrl = (url: string): string => (resolver ? resolver(url) : url);
+/** logical URL -> asset store URL (unchanged when no asset base or overlay is configured) */
+export const assetUrl = (url: string): string => {
+  const u = overlay ? overlay(url) : url;
+  return resolver ? resolver(u) : u;
+};
+
+export function setAssetOverlay(f: (url: string) => string): void { overlay = f; }
 
 /** Does the file exist? Only the prod asset map knows; without it (dev, tests) every URL counts as present. */
 export const assetKnown = (url: string): boolean => (resolver ? resolver.has(url) : true);

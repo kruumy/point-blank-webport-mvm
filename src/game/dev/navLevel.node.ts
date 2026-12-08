@@ -1,26 +1,45 @@
 // Node harness (no browser, no GL): the production map path of a match -- buildRealLevel (static colliders, props, glass panes),
-// loadMapMeta (respawns = nav seeds) and NavGraph -- fed from public/assets through a GLB reader instead of GLTFLoader.
+// loadMapMeta (respawns = nav seeds) and NavGraph -- fed from public/assets (or the roots pbx names) through a GLB reader instead of GLTFLoader.
 // Used by pb-extract-tools bake-navgraph.mjs and the level cache / navgraph smokes (scripts/dev/test-level-cache.mjs, scripts/dev/test-navgraph.mjs).
 // The caller registers the extensionless-.ts resolve hook (pb-extract-tools lib/nodeTs.mjs) before importing this file's dynamic imports.
+import type { NonSharedBuffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { merge, type Json } from "../../../scripts/modMerge.ts";
 
 export const PUBLIC = path.resolve(import.meta.dirname, "../../../public");
+/** where /assets/ comes from: public/assets, or what pbx names (a theater mod: PB_ASSETS laid over PB_BASE_ASSETS) */
+const ROOTS = [...new Set([process.env.PB_BASE_ASSETS, process.env.PB_ASSETS ?? path.join(PUBLIC, "assets")]
+  .filter((r): r is string => !!r).map((r) => path.resolve(r)))];
+/** the root a bake writes into (the top of ROOTS), and the base under it when a mod is laid over one (else null) */
+export const ASSETS = ROOTS[ROOTS.length - 1];
+export const BASE_ASSETS = ROOTS.length > 1 ? ROOTS[0] : null;
+
+const isFile = (p: string): boolean => fs.existsSync(p) && fs.statSync(p).isFile();
+
+/** a public/ URL's bytes (null: missing). /assets/ follows the theater overlay (scripts/mods.ts): JSON merged, else the last root's */
+function readPublic(url: string): NonSharedBuffer | null {
+  const rel = String(url).replace(/^\//, "");
+  if (!rel.startsWith("assets/")) return isFile(path.join(PUBLIC, rel)) ? fs.readFileSync(path.join(PUBLIC, rel)) : null;
+  const hits = ROOTS.map((r) => path.join(r, rel.slice("assets/".length))).filter(isFile);
+  if (hits.length < 2 || !rel.toLowerCase().endsWith(".json")) return hits.length ? fs.readFileSync(hits[hits.length - 1]) : null;
+  return Buffer.from(JSON.stringify(hits.map((h) => JSON.parse(fs.readFileSync(h, "utf8")) as Json).reduce((a, b) => merge(a, b))));
+}
 
 const MIME: Record<string, string> = { ".json": "application/json", ".glb": "model/gltf-binary", ".bin": "application/octet-stream" };
 
-/** window / fetch / storage stubs for the modules the level path imports; fetch serves public/ (404 for a missing file) */
+/** window / fetch / storage stubs for the modules the level path imports; fetch serves public/ (readPublic; 404 for a missing file) */
 export function installNodeEnv(): void {
   const g = globalThis as Record<string, unknown>;
   g.window = g.window ?? { location: { search: "", href: "http://localhost/" }, innerWidth: 1280, innerHeight: 720, addEventListener() {}, devicePixelRatio: 1 };
   g.document = g.document ?? { getElementById: () => null, addEventListener() {}, createElement: () => ({ style: {} }) };
   g.localStorage = g.localStorage ?? { getItem: () => null, setItem() {}, removeItem() {} };
   g.fetch = async (url: string) => {
-    const p = path.join(PUBLIC, String(url).replace(/^\//, ""));
-    if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return new Response("not found", { status: 404 });
-    return new Response(fs.readFileSync(p), { headers: { "content-type": MIME[path.extname(p)] ?? "application/octet-stream" } });
+    const b = readPublic(url);
+    if (!b) return new Response("not found", { status: 404 });
+    return new Response(b, { headers: { "content-type": MIME[path.extname(String(url))] ?? "application/octet-stream" } });
   };
 }
 
@@ -37,8 +56,7 @@ interface GlbJson {
 }
 
 /** geometry-only scene of a GLB (positions + indices, node transforms): all the collision / prop-collider code reads */
-function glbScene(file: string): THREE.Group {
-  const g = fs.readFileSync(file);
+function glbScene(g: NonSharedBuffer): THREE.Group {
   const jl = g.readUInt32LE(12);
   const J = JSON.parse(g.toString("utf8", 20, 20 + jl)) as GlbJson;
   const bo = 20 + jl;
@@ -104,9 +122,9 @@ export function glbLoader(): NodeLoader {
     async loadAsync(url) {
       loader.loads.push(url);
       if (/visual\.glb$/.test(url)) return { scene: new THREE.Group(), animations: [] };
-      const f = path.join(PUBLIC, url.replace(/^\//, ""));
-      if (!fs.existsSync(f)) throw new Error(`${url}: not found`);
-      return { scene: glbScene(f), animations: [] };
+      const b = readPublic(url);
+      if (!b) throw new Error(`${url}: not found`);
+      return { scene: glbScene(b), animations: [] };
     },
   };
   return loader;

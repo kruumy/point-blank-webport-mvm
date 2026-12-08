@@ -93,7 +93,7 @@ export function pbReloadScale(fx: PbItemEffects = {}): number {
 export { dualFire };
 /**
  * The guns of one shot: crossed (CrossFire) and DualSMG both (WeaponDualSMG Fire 0x6ff23b fires the left gun after the right),
- * DualHandGun one, right first (V3.24 0x6f9ad0: hand flag +0xc, cleared by reload 0x6f9c4f); below 2 rounds one gun.
+ * DualHandGun one, right first (V3.24 0x6f9ad0: hand flag +0xc, cleared by reload 0x6f9c4f; [INFERIDO] the same in Cross); below 2 rounds one gun.
  * The caller flips its left-next flag after an "alt" shot that is not crossed.
  */
 function dualGuns(dual: ReturnType<typeof dualFire>, cross: boolean, leftNext: boolean, ammo = 2): ("R" | "L")[] {

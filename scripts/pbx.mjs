@@ -16,8 +16,11 @@ const vars = {
   PB_ASSETS: path.join(WEB, 'public/assets'),
   PB_WEB: WEB,
   PB_SERVER: REPO,
-  PB_EXTRACTED: path.join(WEB, 'extracted'),
-  PB_SNAPSHOTS: path.join(REPO, '.asset-snapshots'),
+  // the exporter's own files (cache, state, logs, the pre-export snapshot) live in one ignored folder, on this drive:
+  // not %TEMP%, whose cleanup by age would break the export cache
+  PB_EXTRACTED: path.join(REPO, '.pbx/extracted'),
+  PB_SNAPSHOTS: path.join(REPO, '.pbx/snapshots'),
+  PB_LOGS: path.join(REPO, '.pbx/logs'),
   ...inherited,
 };
 const r = spawnSync(process.execPath, [path.join(TOOLS, 'pbx.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', env: vars });

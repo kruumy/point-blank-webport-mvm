@@ -24,6 +24,7 @@ import { BOT_WEAPON } from "./game/weaponAdapter";
 import { DemoRecorder } from "./mvm/demo";
 import type { DemoNet } from "./mvm/demoNet";
 import { THEATER_GRAPHICS, Theater } from "./mvm/theater";
+import { runGameHooks } from "./mods";
 import { FX_LAYER } from "./render/layers";
 
 export interface StartGameOptions extends Pick<GameDeps, "net" | "localTeam" | "localName" | "localRank" | "match" | "onMatchEnd" | "respawnInventory" | "firstLoadout" | "localChara" | "itemEffects" | "botCount" | "botSkill" | "botAllies" | "missions" | "missionPanel" | "clanMatch" | "stageType" | "room"> {
@@ -310,6 +311,7 @@ export async function startGame(opts: StartGameOptions = {}): Promise<GameHandle
     room: opts.room,
     clanMatch: opts.clanMatch,
   });
+  runGameHooks(game); // [RECRIADO] theater mods (src/mods.ts): none outside the theater page
   // what Game.create added (viewmodel, bots, shadow, drops) mounts from the preloaded caches within a task: compile it now too
   // (its programs are mostly cached by the prepare) and upload its new textures before the first frame instead of in it
   await new Promise((r) => setTimeout(r, 0));

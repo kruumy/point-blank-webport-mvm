@@ -52,7 +52,7 @@ import { detailPrize, stepPrize, type MissionPopup } from "./missions.ts";
 import { ClanClient, type ClanRoomInvite } from "../../net/clanClient.ts";
 import { MISSION_TABS, MS, buyBlock, cardSelectable, completeInfo, missionSet, rankBlock, rankBlockText, slotOfSet, tabSets } from "./missionLogic.ts";
 import { ALL_WEAPONS, DEFAULT_PEOPLE, DEFAULT_WATCH, STAGE_PASSWORD, STAGE_RANDOM_MAP, mapPlayerLimit, peopleOptions, WATCH, randomMapIds, randomMapMask, weaponChecksOf, weaponsFlagOf, type WeaponChecks } from "./roomRules.ts";
-import { CROSS_BOMB_MAP_IDS, V324_BOMB_MAP_IDS, DEFAULT_KILLTIME, DEFENCE_SERVER_MAP_IDS, DESTROY_SERVER_MAP_IDS, KILL_OPTS, ROOM_MODES, TIME_OPTS, conditionText, defaultKillTimeOf, modeIndex, modeLabel, TDM_SERVER_MAP_IDS, type RoomMode } from "./roomModes.ts";
+import { CROSS_BOMB_MAP_IDS, DEFAULT_KILLTIME, DEFENCE_SERVER_MAP_IDS, DESTROY_SERVER_MAP_IDS, KILL_OPTS, ROOM_MODES, TIME_OPTS, conditionText, defaultKillTimeOf, modeIndex, modeLabel, TDM_SERVER_MAP_IDS, type RoomMode } from "./roomModes.ts";
 
 export { TDM_SERVER_MAP_IDS };
 
@@ -79,7 +79,7 @@ export { conditionText };
 
 
 /** Matches.xml Match Rule="2" (Bomb Mission). */
-export const BOMB_SERVER_MAP_IDS = new Set([131, 138, 135, 88, 91, 12, 13, 14, 15, 19, 24, 25, 43, 44, 45, 46, 47, 48, 89, 109, 111, 112, 117, ...CROSS_BOMB_MAP_IDS, ...V324_BOMB_MAP_IDS]);
+export const BOMB_SERVER_MAP_IDS = new Set([131, 138, 135, 88, 91, 12, 13, 14, 15, 19, 24, 25, 43, 44, 45, 46, 47, 48, 89, 109, 111, 112, 117, ...CROSS_BOMB_MAP_IDS]);
 
 /** Maps of the stage selector: exported 2017 maps valid for TDM (or Bomb Mission with `bomb`), deduped by server mapId, M. Station first (as RoomScreen's picker). */
 export function stageChoices(bomb = false, universe: ReadonlySet<number> = bomb ? BOMB_SERVER_MAP_IDS : TDM_SERVER_MAP_IDS): MapChoice[] {
