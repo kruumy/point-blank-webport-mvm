@@ -2,7 +2,7 @@
 
 A web port of Point Blank (the Point Blank Cross client) for the browser. The client is TypeScript + Vite + three.js + Rapier. The server (`server`) speaks the original binary protocol and uses Postgres. Matches run peer-to-peer (WebRTC). The server handles login, lobby, rooms, items and progression.
 
-This is a fork of [LeandroDettmer/point-blank-webport](https://github.com/LeandroDettmer/point-blank-webport) that adds an English UI, a movie theater, a local admin panel and Postgres without Docker.
+This is a fork of [jgenoss/point-blank-webport](https://github.com/jgenoss/point-blank-webport) that adds an English UI, a movie theater, a local admin panel and Postgres without Docker.
 
 > **Legal notice.** This repository contains only our code: client, server, database schema and scripts. It has no assets, no executable and no extracted game data. The code of this project is licensed under the [MIT License](LICENSE).
 >

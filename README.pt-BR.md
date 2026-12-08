@@ -45,8 +45,8 @@ Os passos 1 e 2 rodam na pasta `pasta-de-projetos/`. Dos passos 3 em diante, o d
 **1. Clone os dois repositórios**
 
 ```sh
-git clone https://github.com/LeandroDettmer/point-blank-webport point-blank-webport
-git clone https://github.com/LeandroDettmer/pb-extract-tools-public pb-extract-tools
+git clone https://github.com/jgenoss/point-blank-webport point-blank-webport
+git clone https://github.com/jgenoss/pb-extract-tools-public pb-extract-tools
 ```
 
 **2. Instale as dependências**
