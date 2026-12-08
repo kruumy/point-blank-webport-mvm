@@ -10,7 +10,7 @@ import { LookFx, aoOn, type LookFxParams } from "./lookFx";
  */
 export interface DofParams {
   focus: number; focusUv: THREE.Vector2 | null; focusLerp: number;
-  /** `inFocus`: the depth (m) around the focus that stays sharp; blur grows past it as a real lens' does */
+  /** `inFocus`: the depth (m) that stays sharp around a focus DOF_REF m away, scaled with the distance (the blur looks the same at any) */
   inFocus: number; maxBlur: number; near: number; far: number;
   /** `angle` rad turns the blur, `stretch` widens it along that way (1 round; more is the anamorphic look) */
   angle: number; stretch: number;
@@ -34,6 +34,8 @@ void main() {
 // smears onto the background while a blurred foreground still spreads over what is behind it. Blurred in linear light, so
 // bright spots bloom into discs like a lens.
 const N = 80;
+/** the focus distance (m) at which inFocus is the sharp depth (theater.ts: the manual focus' default and the slider's hint) */
+export const DOF_REF = 10;
 const DOF_FS = /* glsl */ `
 #include <packing>
 uniform sampler2D tColor, tDepth, tFocus;
@@ -43,8 +45,8 @@ float F;
 varying vec2 vUv;
 float viewZ(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, near, far); }
 // blur radius in pixels: the thin lens' circle of confusion with its f-number picked so the depth of field (2 N c F^2 / f^2) is
-// inFocus: 2 c F |z - F| / (inFocus z), so a point at the edge of the sharp depth blurs by about c (sharp, in pixels)
-float coc(float z) { return min(maxBlur, 2.0 * sharp * F * abs(z - F) / (inFocus * max(z, 1e-3)) * (z < F ? nearBlur : farBlur)); }
+// inFocus F / DOF_REF: 2 c DOF_REF |z - F| / (inFocus z). F only enters as |z - F| / z, so the same framing blurs the same at any distance
+float coc(float z) { return min(maxBlur, 2.0 * sharp * ${DOF_REF.toFixed(3)} * abs(z - F) / (inFocus * max(z, 1e-3)) * (z < F ? nearBlur : farBlur)); }
 // matte (passes.ts Matte): 1 = premultiplied coverage: the colour itself goes linear, weighted by its coverage; 2 = light
 // (effects) that adds with no coverage, so it cannot be divided out: it goes linear as it is
 vec4 lin(vec2 uv) {

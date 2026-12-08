@@ -13,7 +13,7 @@ import { assetUrl } from "../assetMap";
 import { jsonOnce } from "../jsonOnce";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
-import { Post, type DofParams } from "./post";
+import { DOF_REF, Post, type DofParams } from "./post";
 import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName } from "./passes";
 import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
@@ -143,9 +143,9 @@ export const THEATER_GRAPHICS: Partial<GameSettings> = {
 };
 
 /** depth of field (post.ts), kept apart from the looks: mode 0 off, 1 manual distance, 2 under the mouse, 3 a player, 4 the nearest
- * player; inFocus = the depth (m) around it that stays sharp, blur growing past it, capped at maxBlur (% of the image height); near / far scale it in front of / behind the
+ * player; inFocus = the depth (m) that stays sharp around a focus DOF_REF m away (scaled with the distance: the blur looks the same at any), blur growing past it, capped at maxBlur (% of the image height); near / far scale it in front of / behind the
  * focus; angle / stretch stretch it along a direction; speed = mouse focus easing (1/s) */
-const DOF_DEFAULT = { mode: 0, focus: 10, speed: 5, inFocus: 1, maxBlur: 1, near: 1, far: 1, angle: 0, stretch: 1 };
+const DOF_DEFAULT = { mode: 0, focus: DOF_REF, speed: 5, inFocus: 1, maxBlur: 1, near: 1, far: 1, angle: 0, stretch: 1 };
 type Dof = typeof DOF_DEFAULT;
 const FREE_SPEED = 6; // m/s
 const LOOK = 0.0025; // rad per mouse px at 70 deg
@@ -3703,7 +3703,7 @@ export class Theater {
         ${d.mode ? row("In focus", slider("inFocus", 0.1, 2, 0.05, "dof"))
           + row("Near blur", slider("near", 0, 3, 0.05, "dof")) + row("Far blur", slider("far", 0, 3, 0.05, "dof")) + row("Max blur", slider("maxBlur", 0, 5, 0.05, "dof"))
           + row("Direction", slider("angle", -90, 90, 1, "dof")) + row("Stretch", slider("stretch", 1, 4, 0.05, "dof"))
-          + `<div class="hint">In focus: how many metres around the focus stay sharp; smaller blurs more. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
+          + `<div class="hint">In focus: how many metres stay sharp when focused ${DOF_REF} m away; smaller blurs more. The blur looks the same at any focus distance. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
     } else if (this.tab === "render") {
       const alpha = this.alphaFormat(), on = this.recorded(), name = this.movieName();
       const span = Math.max(0, this.outPt - this.inPt), frames = Math.round(span * o.fps);
