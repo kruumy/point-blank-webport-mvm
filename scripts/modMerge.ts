@@ -2,16 +2,16 @@
 // Twin of pb-extract-tools lib/mod-json.mjs (pbx mod prune, the inverse): change both together, same test vectors
 // (scripts/test/modMerge.test.ts and test/mod-json.test.mjs there).
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
-type Obj = { [k: string]: Json };
+export type Obj = { [k: string]: Json };
 
 /** fields that name an array element, in order of preference */
 const IDS = ["id", "itemId", "name", "key"];
 
-const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const canon = (v: Json): string => JSON.stringify(v);
 // own keys only: "__proto__" is a key JSON.parse keeps, and a plain o[k] / `=` on it reaches the prototype instead
 const has = (o: Obj, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
-const own = (o: Json | undefined, k: string): Json | undefined => (isObj(o) && has(o, k) ? o[k] : undefined);
+export const own = (o: Json | undefined, k: string): Json | undefined => (isObj(o) && has(o, k) ? o[k] : undefined);
 const put = (o: Obj, k: string, v: Json): void => { Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true }); };
 
 /** the first of IDS that every element of both arrays has as a string or number, unique within each array; null when there
@@ -26,7 +26,7 @@ export function idKey(a: Json[], b: Json[]): string | null {
 
 /** a mod's { "$replace": v } puts v in place of the base's value whole: how a mod changes a list rather than adds to it */
 export const REPLACE = "$replace";
-const isReplace = (v: Json | undefined): v is Obj => isObj(v) && Object.keys(v).length === 1 && has(v, REPLACE);
+export const isReplace = (v: Json | undefined): v is Obj => isObj(v) && Object.keys(v).length === 1 && has(v, REPLACE);
 
 /** `mod` over `base` (undefined: none), the mod always winning: objects key by key, arrays of identified entries by identity,
  *  other arrays gain the mod's new members, REPLACE and anything else are the mod's value. The result holds no REPLACE. */

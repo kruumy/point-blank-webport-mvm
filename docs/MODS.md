@@ -1,6 +1,6 @@
 # Making a theater mod
 
-A mod adds or replaces files in the theater: maps, characters, weapons, animations, sounds, UI. It never touches the game proper. The login screen, lobby and online matches always load Point Blank Cross alone (`public/assets/`). The theater (`?theater`, or F3 in the lobby) and its bot matches load Cross with every mod laid over it.
+A mod adds or replaces files in the theater: maps, characters, weapons, animations, sounds, UI. It never touches the game proper. The login screen, lobby and online matches always load Point Blank Cross alone (`public/assets/`). The theater (`?theater`, or F3 in the lobby) and its bot matches load Cross with the mods you selected laid over it.
 
 Mods are read by the dev server (`npm run dev:all`, or `npm run dev`). A production build has no mods.
 
@@ -19,9 +19,17 @@ point-blank-webport/mvm/mods/my-mod/
 { "name": "My mod", "version": "1.0", "author": "you", "description": "What it adds." }
 ```
 
-Add `"enabled": false` to keep a mod on disk without loading it. Mods load in folder-name order: a later mod wins over an earlier one.
+Open the login screen and press **MODS**. Your mod is listed under **Available**, with its file count and what it adds. A broken `mod.json` shows its error there. Press **Add** to move it to **Selected**. In the theater, the browser console prints `[mods] My mod 1.0` once mods are loaded.
 
-Open the login screen and press **MODS**. Your mod should be listed, with its file count and what it adds. A broken `mod.json` shows its error there. In the theater, the browser console prints `[mods] My mod 1.0` once mods are loaded.
+### Load order
+
+The MODS panel works like resource packs:
+
+- **Selected** mods load, **Available** ones don't. A new mod folder starts in Available; **Add** puts it at the top of Selected.
+- **The top mod wins.** Where two selected mods change the same thing, the higher one's version is used. Move a mod with ▲ and ▼. Point Blank Cross sits under every mod.
+- Each selected mod lists its conflicts: what it overrides in the mods below it, and what the mods above it override in it, item by item (a JSON value, a GLB clip or material, a whole file). Two mods that add different entries to the same index don't conflict: both entries load.
+- The list is saved at once to `mvm/mods/load-order.json` (`{ "selected": [ids, top first] }`), on this machine only. The theater reads it each time it opens.
+- Before the list was first saved, every mod is selected, the last folder name on top.
 
 `mvm/` is git-ignored, so mods never reach the repository.
 
@@ -31,14 +39,41 @@ Every path under `assets/` stands for the same path under `public/assets/`. How 
 
 | File | What happens |
 |---|---|
-| any non-JSON file (`.glb`, `.png`, `.dds`, `.ogg`, `.bin` ...) | the mod's copy is used instead of the base one. A new path is simply a new file |
-| a `.json` file | merged into the base copy (rules below). Write only what you add or change |
+| a new path | a new file |
+| a `.json` file | merged into the copy below it (rules below). Write only what you add or change |
+| `<name>.patch.glb` | merged into the `<name>.glb` below it, by name (rules below). Holds only what you add or change |
+| any other file at an existing path (`.glb`, `.png`, `.dds`, `.ogg` ...) | replaces the copy below it whole |
 
-### Replace something (a reskin)
+### Patch, or replace whole
 
-Put a file at the same path as the base file. For example `assets/chars/swat_male/tex/swat_male_body_diff.dds` retextures the SWAT male in the theater only. No JSON is needed.
+Change only what you mean to. Every value or clip your mod carries is one that another mod in the list can conflict with, and a whole file hides everything in it from the mods below:
 
-Animations work the same way. For example, `assets/chars/swat_male/anim3pv/handgun_Common.glb` replaces the third-person handgun clips.
+- **Adding** (new characters, maps, death sets, clips under new names): new files, plus your entries in the index JSON. Adds never conflict.
+- **Changing part of a file** (one clip, one material, one index field): a JSON file with only those values, or a `<name>.patch.glb`. A mod that changes one pistol clip conflicts only with another mod that changes that clip.
+- **Replacing a whole file**: a plain file at the base path; for a JSON file, `{ "$replace": { ... } }` as its whole content. Use it when the file really is yours whole, such as a client export (pb324 ships V3.24's files as they are) or a retexture.
+
+Textures, sounds and other single assets can only be replaced whole. For example `assets/chars/swat_male/tex/swat_male_body_diff.dds` retextures the SWAT male in the theater only. No JSON is needed.
+
+### Change part of a GLB (a patch)
+
+To change some animations, materials or meshes of a GLB and keep the rest, ship a patch beside where the base has the file, named `<name>.patch.glb`. For example, `assets/chars/swat_male/anim3pv/handgun_Common.patch.glb` holding one clip named `handgun/Common/Up_Attack` replaces that clip and keeps the other eight. A patch is an ordinary GLB:
+
+- **Animations, materials and meshes** match by name: one the base has is replaced, a new one is added.
+- **Nodes** match by name and must exist in the base. A node is how a patch names an animation's target bones, and it sets the fields it has on the base node: `translation`, `rotation`, `scale`, `matrix`, `weights`, `mesh` (a mesh of the patch). Its children, skin and camera are ignored: a patch cannot add or remove nodes or change the hierarchy.
+- **A patch never deletes.** What it leaves out stays the base's. To remove something, replace the whole file instead.
+- **Textures** come with the materials that use them. An image `uri` is relative to the GLB's folder, so a patch can use the base's textures or the mod's own.
+- **No glTF extensions**, and the data stays in the GLB's own binary chunk. A patch that breaks a rule is left out with a warning in the dev server's console; the file below it still loads.
+
+Patches stack: the highest whole copy of the GLB (the base's, or a mod's `<name>.glb`), then the patch of each mod above it, bottom to top. Where two mods patch the same clip, the higher mod wins. A whole `<name>.glb` hides every patch below it.
+
+**Making a patch.** Edit a copy of the base GLB in your mod's `assets/` (in Blender, say), then run:
+
+```sh
+npm run mod:patch -- my-mod           # lists what it would do
+npm run mod:patch -- my-mod --write   # replaces each whole copy with its .patch.glb
+```
+
+It compares each whole GLB of the mod with the base and keeps only the animations, materials, meshes and node transforms that differ. A copy whose node tree differs (bones added or removed, a new parent) cannot be a patch and stays whole. What your copy dropped stays the base's.
 
 ### Change one field of a base entry
 
@@ -86,6 +121,19 @@ Copy a similar base entry and change it:
 
 Paths inside an entry resolve through the same overlay. Your entry can therefore point at your own files or at base files.
 
+### Add death animations
+
+Death clips are animations of the two skeletons every character borrows its clips from, so a death mod is a patch of their models: `assets/chars/swat_male/model.patch.glb` and `assets/chars/swat_female/model.patch.glb`, each holding the new clips, keyed on the base bone names. The name decides where a clip shows up:
+
+| Clip name | What happens |
+|---|---|
+| `<group>:death:<name>` (`showtime:death:Corkscrew`) | listed in the theater's death menu (right-click a death on the dope sheet) under the heading `<group>`. A hit never picks it. Without `death:` the clip is not listed |
+| `Stand_Death_<anything>`, `Sit_Death_<anything>` | listed in the menu with Point Blank's clips. A hit never picks it either |
+| `Stand_Death<Front/Back/Left/Right><anything>`, `Sit_Death<...>` | also joins the clips a hit from that side picks from, as Point Blank's own `Stand_DeathFrontA` |
+| the name of a base clip (`Stand_DeathFrontA`) | replaces Point Blank's clip |
+
+Use your mod's id as the group (`showtime:death:Corkscrew`), so two death mods never claim the same clip. A clip starts from its own first frame, so one made from a crouch suits a crouched death. With Options > Graphics > physics effects on, the ragdoll takes over from any death clip.
+
 ## 3. How JSON files merge
 
 Each JSON file is the base copy, then each mod's copy in order (`scripts/modMerge.ts`):
@@ -108,11 +156,11 @@ export default ({ mod, url, onGame }) => {
 };
 ```
 
-`mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the port's own, with no stable API: a mod that uses it may break on any update.
+Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a lower one's. `mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the port's own, with no stable API: a mod that uses it may break on any update.
 
 ## 5. A mod from another Point Blank client
 
-`pb-extract-tools` exports a whole client as a mod. It keeps only what that client adds or changes. A changed file, such as its version of an animation set Cross also has, replaces Cross's while the mod is on:
+`pb-extract-tools` exports a whole client as a mod. It keeps only what that client adds or changes: its JSON files cut to their new and changed values, and every other file that differs from Cross's, whole, as that client ships it (such as its version of an animation set). Put a client mod below hand-made mods, so their patches apply on top of it:
 
 ```sh
 npm run pbx -- export all --client cross              # the base, first

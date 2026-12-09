@@ -542,8 +542,11 @@ export class CharAnimator {
       crouch ? new RegExp(`^Sit_Death${dir}`).test(k) : new RegExp(`^Stand_Death${dir}`).test(k)
     );
     const pool = cands.length ? cands : [...this.clips.keys()].filter((k) => /^Stand_Death/.test(k));
+    // [RECRIADO] a named clip this character lacks (a mod's, its mod not loaded): one of the pool chosen by the name, so a
+    // replay always falls the same way
+    const at = typeof pick === "number" ? pick : ([...pick].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0) / 2 ** 32; // FNV-1a
     const name = typeof pick === "string" && this.clips.has(pick) ? pick
-      : pool.length ? pool[Math.min(pool.length - 1, Math.floor((typeof pick === "number" ? pick : Math.random()) * pool.length))] : this.clips.has("death") ? "death" : null;
+      : pool.length ? pool[Math.min(pool.length - 1, Math.floor(at * pool.length))] : this.clips.has("death") ? "death" : null;
     if (!name) return null;
     this.undoAim();
     this.mixer.stopAllAction();
@@ -568,8 +571,9 @@ export class CharAnimator {
   get deathClip(): string | null {
     return this.death?.getClip().name ?? null;
   }
+  /** also any "<group>:death:<name>" clip (a mod's, named outside Point Blank's convention): pickable here, never by a hit */
   deathClips(): string[] {
-    return [...this.clips.keys()].filter((k) => /^(Stand|Sit)_Death/.test(k) || k === "death").sort();
+    return [...this.clips.keys()].filter((k) => /^(Stand|Sit)_Death/.test(k) || k === "death" || /^[^:]+:death:./.test(k)).sort();
   }
 
   respawn(): void {

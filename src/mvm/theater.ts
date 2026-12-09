@@ -3251,8 +3251,17 @@ export class Theater {
     const anim = (this.host.game.remotes.get(A.id) ?? this.host.game.remotes.values().next().value)?.charVisual.anim;
     if (death && anim) {
       const set = (clip: string | null) => this.sceneEdit("Death animation", [A.id], () => this.net.setDeathClip(death.key, clip));
-      items.push("Death animation", { label: "By the hit's direction", on: typeof death.clip !== "string", run: () => set(null) },
-        ...anim.deathClips().map((c) => ({ label: c.replace(/_/g, " "), on: death.clip === c, run: () => set(c) })), "-");
+      const item = (c: string, label: string) => ({ label, on: death.clip === c, run: () => set(c) });
+      items.push("Death animation", { label: "By the hit's direction", on: typeof death.clip !== "string", run: () => set(null) });
+      // "<group>:death:<name>" clips under their group's heading, after Point Blank's own
+      const groups = new Map<string, string[]>();
+      for (const c of anim.deathClips()) {
+        const i = c.indexOf(":");
+        if (i < 0) items.push(item(c, c.replace(/_/g, " ")));
+        else groups.set(c.slice(0, i), [...(groups.get(c.slice(0, i)) ?? []), c]);
+      }
+      for (const [g, cs] of groups) items.push(g, ...cs.map((c) => item(c, c.slice(`${g}:death:`.length))));
+      items.push("-");
     }
     // an Action block is whichever action it holds (zoom, plant, ...), not the row's noun
     items.push({ label: `Delete ${R.c === "torsoAction" && typeof run.v === "string" ? ACTIONS.find(([v]) => v === run.v)?.[1].toLowerCase() ?? run.v : R.noun.replace(/^an? /, "")}`, run: () => this.deleteBlock(hit.row, run) });

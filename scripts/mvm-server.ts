@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { constants as zconst, gunzip } from "node:zlib";
 import { basename, join, resolve } from "node:path";
 import type { DemoInfo } from "../src/mvm/demo.ts";
-import { listMods, overlayDirs, overlayFile, serveAsset, serveModCode } from "./mods.ts";
+import { listMods, overlayDirs, overlayFile, saveOrder, serveAsset, serveModCode } from "./mods.ts";
 
 const ROOT = resolve("mvm");
 const DIRS = { demos: join(ROOT, "demos"), looks: join(ROOT, "looks"), movies: join(ROOT, "movies") };
@@ -105,6 +105,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   // theater mods (scripts/mods.ts): the asset overlay, the list, a mod's code
   if (kind === "assets" && (m === "GET" || m === "HEAD")) return serveAsset(req, res, parts.slice(1).join("/"));
   if (kind === "mods" && m === "GET") return name ? serveModCode(req, res, name, parts.slice(2).join("/")) : send(res, 200, listMods());
+  if (kind === "mods" && m === "PUT" && !name) { // the MODS panel's Selected list
+    let j: unknown;
+    try { j = JSON.parse((await body(req)).toString("utf8")); } catch { return send(res, 400, { error: "not JSON" }); }
+    const mods = saveOrder(j);
+    return mods ? send(res, 200, mods) : send(res, 400, { error: "selected: a list of installed mod ids, each once" });
+  }
 
   if (kind === "demos" || kind === "looks") {
     const dir = DIRS[kind], ext = STORES[kind];

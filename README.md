@@ -274,19 +274,20 @@ Cross is the base: `public/assets/`, the database seed and the game hold Point B
 
 ## Theater mods
 
-A mod is a folder in `mvm/mods/<id>/` (git-ignored, like the rest of `mvm/`). How to make one: [docs/MODS.md](docs/MODS.md). Mods load only in the theater page (`?theater`, F3 in the lobby) and its bot matches; the login screen, lobby and online matches never load them. The login screen's MODS button (dev server) lists the installed mods and what each adds.
+A mod is a folder in `mvm/mods/<id>/` (git-ignored, like the rest of `mvm/`). How to make one: [docs/MODS.md](docs/MODS.md). Mods load only in the theater page (`?theater`, F3 in the lobby) and its bot matches; the login screen, lobby and online matches never load them. The login screen's MODS button (dev server) is the load order, as resource packs: Available and Selected lists, the top selected mod winning over the ones below it, with each mod's conflicts listed. The order is saved in `mvm/mods/load-order.json`; a new mod folder starts unselected.
 
 ```
 mvm/mods/<id>/
-  mod.json            { "name", "version", "author", "description", "enabled": false to skip it }
+  mod.json            { "name", "version", "author", "description" }
   assets/...          same layout as public/assets/: chars/, weapons/, maps/, equip/, ui/, sfx/ ...
   mod.js              optional: export default (api) => { ... }
 ```
 
-The dev server (`scripts/mods.ts`) lays the mods over `public/assets/`, in folder name order. Nothing in the game knows a mod or a content type:
+The dev server (`scripts/mods.ts`) lays the selected mods over `public/assets/`, the bottom of the list first, so the top one wins. Nothing in the game knows a mod or a content type:
 
 - a `.json` file is merged: the base copy, then each mod's (`scripts/modMerge.ts`). Objects merge key by key; arrays whose elements all have an `id` (else `itemId`, `name`, `key`), unique in each array, merge entry by entry; any other array gains the mod's new elements, unless the mod writes `{ "$replace": [...] }` to replace it whole (a position vector, a spawn list); a mod's scalar wins, and nothing a mod leaves out is deleted. A mod JSON file that doesn't parse is left out with a warning. So a mod's `chars/index.json` lists only its own characters, and a partial entry (`{ "id": "ak47", "name": "..." }`) changes one field of a base entry;
-- any other file: the last mod that has it, else the base. A mod file at a base path replaces it in the theater (a reskin).
+- a `<name>.patch.glb` file is merged into the `<name>.glb` below it (`scripts/glbPatch.ts`): its animations, materials and meshes replace the base's of the same name or are added, its nodes set their transforms on the base nodes of the same name. Patches stack bottom to top over the highest whole copy of the file. `npm run mod:patch -- <id>` turns a mod's edited whole GLB copies into patches;
+- any other file: the highest mod that has it, else the base. A mod file at a base path replaces it in the theater (a reskin).
 
 Index entries point at files the usual way (`model: "x/model.glb"`), so a mod's entry can use its own files or the base's.
 
@@ -303,7 +304,7 @@ npm run pbx -- export all --client cross              # public/assets/
 npm run pbx -- export all --client v324 --mod pb324   # mvm/mods/pb324/ (Point Blank V3.24 in Clients/PB V3.24)
 ```
 
-The second run writes the full merged content to a staging folder (`.pbx/extracted/mods/<id>/`, about as large as the base export), then writes the mod from it: what V3.24 adds, and what it changes, such as its version of an animation set both clients have, which then replaces Cross's while the mod is on. A rerun replaces only the files the previous run wrote: files you add to the mod folder yourself stay.
+The second run writes the full merged content to a staging folder (`.pbx/extracted/mods/<id>/`, about as large as the base export), then writes the mod from it: what V3.24 adds, and what it changes. A file both clients have that differs, such as V3.24's version of an animation set, ships whole as V3.24 has it and replaces Cross's while the mod is on; JSON files keep only their new and changed values. A rerun replaces only the files the previous run wrote: files you add to the mod folder yourself stay. A new mod starts unselected: add it in the MODS panel.
 
 ## License
 

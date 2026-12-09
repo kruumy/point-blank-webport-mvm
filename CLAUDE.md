@@ -38,6 +38,8 @@ npm --prefix server test             # server tests; some need Postgres running
 npm run test:net                     # client protocol tests
 npm run test:p2p                     # P2P match with real test servers
 node --test scripts/test/modMerge.test.ts  # theater mod JSON merge
+node --test scripts/test/glbPatch.test.ts  # theater mod GLB patches
+node --test scripts/test/mods.test.ts      # theater mod conflict claims
 ```
 
 Smoke scripts in `scripts/dev/` and `src/**/dev/` import client code. Some need the generated assets. `npm run build` runs the typecheck first.
@@ -68,9 +70,10 @@ A full export takes about 20-25 minutes for the Cross client and about 5 GB of `
 
 - **Cross is the base.** `public/assets/`, `db/init/001_init.sql`, `src/host/data/matchData.json` and every game screen stay Point Blank Cross only. Content from other clients, or anything made up, is a mod in `mvm/mods/<id>/` (README "Theater mods").
 - **Never edit `public/assets/`.** Only `pbx export --client cross` writes it. Make every change or addition to it (a replaced animation, a reskin, a tweaked value, a new file) as a mod in `mvm/mods/<id>/assets/`, never by hand or by a script that rewrites base files.
-- **No mod-specific code.** The overlay (`scripts/mods.ts`, `scripts/modMerge.ts`) and the page half (`src/mods.ts`) know no mod and no content type. A mod that needs behaviour brings its own `mod.js`.
+- **No mod-specific code.** The overlay (`scripts/mods.ts`, `scripts/modMerge.ts`, `scripts/glbPatch.ts`) and the page half (`src/mods.ts`) know no mod and no content type. A mod that needs behaviour brings its own `mod.js`.
 - **Mods stay in the theater page.** Only `?theater` calls `enableMods()`; other pages must never load a mod file.
 - `scripts/modMerge.ts` has a twin in pb-extract-tools (`lib/mod-json.mjs`, `pbx` mod prune). Change both together, with the same test vectors.
+- **Patch, don't replace.** A hand-made mod changes only what it means to: JSON holds just its values, and a GLB change ships as `<name>.patch.glb` (`npm run mod:patch -- <id>`). A whole file at a base path hides everything in it from the mods below; it is for client exports such as pb324, which ship that client's files as they are.
 
 ## Paths
 
