@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { HelmetSource } from "./helmetDrop";
+import type { DeathKind } from "./charAnim";
 import type { DeathHit } from "./ragdoll";
 
 // 0 = RED, 1 = BLUE (PB team order).
@@ -68,11 +69,13 @@ export interface Actor {
   /** Called by the damage system after hp was reduced (attacker may be null for fall damage). */
   onDamaged?(attacker: Actor | null, dealt: number, zone: HitZone): void;
   /**
-   * 3PV flinch on a bullet hit: the weapon AI's DamageFrontLeftA / DamageBackA upper state
-   * (charAnim.hurt -> playUpper, resolved per weapon folder). Absent on the local player, whose body is only ever
+   * 3PV flinch on a bullet hit: the weapon AI's Damage<FrontLeft|FrontRight|Back><A|B> upper state by side and hit zone
+   * (charModel.hurt -> charAnim.hurt -> playUpper, resolved per weapon folder). Absent on the local player, whose body is only ever
    * seen as the first-person viewmodel + shadow.
    */
-  playHurt?(shotDir?: THREE.Vector3): void;
+  playHurt?(shotDir: THREE.Vector3 | undefined, zone: HitZone, point: THREE.Vector3 | undefined, roll: number): void;
+  /** the death clip pick (demo) and variant of the coming death (charModel.deathPick / deathKind); undefined = from the hit */
+  setDeath?(pick: number | string | undefined, kind: DeathKind | undefined): void;
   /** the shot / blast that may kill it: death push of the ragdoll + clip direction (charModel.noteHit); absent on the local player */
   noteHit?(h: DeathHit): void;
   /** 3PV death clip (Stand_/Sit_Death<dir>); absent on the local player. */

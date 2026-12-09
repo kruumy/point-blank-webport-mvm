@@ -1,3 +1,4 @@
+import type { DeathKind } from "./charAnim";
 import type { HitZone, Team } from "./types";
 
 /*
@@ -68,6 +69,8 @@ export interface PlayerState {
   ladder?: boolean;
   /** [RECRIADO] demo playback only (mvm/demoNet.ts): the death clip pick of this death, the same on every replay; a clip name = edited in the theater */
   deathPick?: number | string;
+  /** [RECRIADO] demo playback only (mvm/demoNet.ts): the death clip variant, from the recorded kill and hits */
+  deathKind?: DeathKind;
   t: number; // sender clock, ms
 }
 
@@ -99,6 +102,8 @@ export interface KillEvent {
   headshot: boolean;
   /** [RECRIADO] demo playback only (mvm/demoNet.ts): the victim's death clip pick, same as on its dead states */
   deathPick?: number | string;
+  /** [RECRIADO] demo playback only: the victim's death clip variant, same as on its dead states */
+  deathKind?: DeathKind;
   /** [RECRIADO] demo playback only: the kill-feed line alone; the victim's dead state, later, kills it (an edit moved the death off the kill) */
   feedOnly?: boolean;
   t: number;

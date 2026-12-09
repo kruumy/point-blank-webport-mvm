@@ -9,14 +9,22 @@ import type { Family } from "../weapons/types";
 import { createWeaponModel, weaponDualFire, weaponFamily } from "../weapons/worldModel";
 import { setC4Lcd } from "../weapons/c4Lcd";
 import type { WeaponAnimator } from "../weapons/weaponAnim";
-import { CharAnimator, upperClassOf, type CharAnimInput, type Dir8 } from "./charAnim";
+import { CharAnimator, upperClassOf, type CharAnimInput, type DeathKind, type Dir8 } from "./charAnim";
 import { dualTreeOf } from "./charAnimLib";
-import type { Team } from "./types";
+import type { HitZone, Team } from "./types";
 import { applyPbCharaLighting, createPbMtl, disposePbMtl, pbUniforms } from "../render/pbLighting";
 import { resolveChara } from "./loadout";
 import { actorEquip, attachHeadgear, equipKey, keepCharaCulling, type HeadEquip } from "./charEquip";
-import { loadRagdoll, ragdolls, type DeathHit, type Ragdoll } from "./ragdoll";
+import { hitPartAt, loadRagdoll, ragdolls, type DeathHit, type Ragdoll } from "./ragdoll";
 import { getSettings } from "../gameplay/settings";
+
+/** the flinch side of each CHARA_HIT_PART (0xa042a0, byte table 0xa04584): Root and legs back, spine / neck / head either
+ * front side, clavicle and arm their own; the others (no hull) the back */
+const HURT_SIDE: Partial<Record<number, "legs" | "spine" | "left" | "right">> = {
+  1: "legs", 19: "legs", 20: "legs", 21: "legs", 23: "legs", 24: "legs", 26: "legs",
+  2: "spine", 3: "spine", 4: "spine", 5: "spine", 6: "spine", 7: "spine", 8: "spine", 9: "spine", 34: "spine",
+  11: "left", 13: "left", 14: "left", 15: "left", 12: "right", 16: "right", 17: "right", 18: "right",
+};
 
 /*
  * Character visuals: original PB characters from public/assets/chars/index.json (pb-extract-tools export-model.mjs):
@@ -35,7 +43,7 @@ import { getSettings } from "../gameplay/settings";
  *   const v = createCharVisual(team);            scene.add(v.root);
  *   v.setWeapon("AK-47 SOPMOD", "AR");           // name or numeric id; family optional (looked up in weapons.json)
  *   v.update(dt, { pos: feet, yaw, pitch, vel, crouch, grounded, alive });   // every frame
- *   v.fire(); v.reload(seconds); v.change(); v.hurt(); v.die(shotDir); v.respawn();
+ *   v.fire(); v.reload(seconds); v.change(); v.hurt(shotDir, zone); v.die(shotDir, crouch, kind); v.respawn();
  *   getBoneHitboxes(v.root) -> per-bone OBBs for hitColliders.ts (see below).
  */
 
@@ -384,7 +392,8 @@ export class CharVisual {
     live.add(this);
     this.equipActor = opts.equipActor;
     this.setEquip(opts.equip ?? (this.equipActor ? actorEquip(this.equipActor) : undefined));
-    if (this.model && this.charaName && !this.shadowOnly && getSettings().ragdoll) void loadRagdoll(this.charaName).then((d) => (this.ragdollData = d));
+    // the hull shapes: the hit part of a flinch, and the ragdoll when Gráficos > "Efeitos de física" is on
+    if (this.model && this.charaName && !this.shadowOnly) void loadRagdoll(this.charaName).then((d) => (this.ragdollData = d));
   }
 
   /** Head accessories (default helmet + head / face / beret items) on HelmetPointDummy; no-op for the same set. */
@@ -609,17 +618,20 @@ export class CharVisual {
   throwReady(): void {
     this.anim?.ready();
   }
-  /** `shotDir` = world direction the bullet travelled (same frame as die): picks DamageFrontLeftA / FrontRightA / BackA */
-  hurt(shotDir?: THREE.Vector3): void {
-    let from: "FrontLeft" | "FrontRight" | "Back" | undefined;
-    if (shotDir) {
-      const yaw = this.root.rotation.y;
-      const f = shotDir.x * -Math.sin(yaw) + shotDir.z * -Math.cos(yaw);
-      const r = shotDir.x * Math.cos(yaw) + shotDir.z * -Math.sin(yaw);
-      // travelling along our forward = hit in the back; travelling to our right = came from the left
-      from = f > 0 && f >= Math.abs(r) ? "Back" : r > 0 ? "FrontLeft" : "FrontRight";
-    }
-    this.anim?.hurt(from);
+  /**
+   * Flinch, as 0xa042a0: `shotDir` = world direction the bullet travelled (same frame as die), `point` = where it hit,
+   * `roll` in [0, 1) = the exe's rand bits (a demo replays the same roll). The hit part (its PhysX hull, hitPartAt) picks the
+   * side: from the front, an arm its own side, the head or spine either side, a leg the back; from behind, the back. Then
+   * take A or B. Without the shapes (not loaded yet) the zone stands in: head / torso as the spine, limb as a leg.
+   */
+  hurt(shotDir: THREE.Vector3 | undefined, zone: HitZone, point: THREE.Vector3 | undefined, roll: number): void {
+    const yaw = this.root.rotation.y;
+    const front = !shotDir || shotDir.x * -Math.sin(yaw) + shotDir.z * -Math.cos(yaw) < 0;
+    const part = this.model && this.ragdollData && point ? hitPartAt(this.model, this.ragdollData, point) : null;
+    const side = part !== null ? HURT_SIDE[part] ?? "back" : zone === "limb" ? "legs" : "spine";
+    const from = !front || side === "legs" || side === "back" ? "Back"
+      : side === "left" ? "FrontLeft" : side === "right" ? "FrontRight" : roll < 0.5 ? "FrontLeft" : "FrontRight";
+    this.anim?.hurt(from, side === "back" || Math.floor(roll * 4) % 2 ? "B" : "A"); // a part off the table: DamageBackB alone
   }
 
   /** The shot / blast that may kill this character (game.ts, every hit it sees): the death push and the clip direction. */
@@ -630,16 +642,18 @@ export class CharVisual {
   private clock = 0;
   /** [RECRIADO] the death clip pick of the next death (RemoteActor, from the demo); null = random, a clip name = that clip */
   deathPick: number | string | null = null;
+  /** [RECRIADO] the death clip variant of the next death (RemoteActor, from the demo / the kill); null = from the noted hit */
+  deathKind: DeathKind | null = null;
   private lastHit: (DeathHit & { at: number }) | null = null;
   private ragdollData: Awaited<ReturnType<typeof loadRagdoll>> = null;
   private ragdoll: Ragdoll | null = null;
 
   /**
    * Death. `shotDir` = world direction the killing bullet travelled (picks front/back/left/right); without one the last
-   * noted hit gives it. Gráficos > "Efeitos de física" on (exe PhysXEnable, DeathHuman 0x5738fa): the ragdoll of the
+   * noted hit gives it. `kind` = the clip variant; without one the noted hit gives it (head H, blast B, else A). Gráficos > "Efeitos de física" on (exe PhysXEnable, DeathHuman 0x5738fa): the ragdoll of the
    * character's pack takes the current pose instead of a Death clip (ragdoll.ts).
    */
-  die(shotDir?: THREE.Vector3, crouch = false): void {
+  die(shotDir?: THREE.Vector3, crouch = false, kind?: DeathKind): void {
     this.deadT = 0;
     this.wasAlive = false;
     this.changeAt = this.boltAt = this.magAt = -1;
@@ -653,11 +667,12 @@ export class CharVisual {
       const yaw = this.root.rotation.y;
       const f = shotDir.x * -Math.sin(yaw) + shotDir.z * -Math.cos(yaw);
       const r = shotDir.x * Math.cos(yaw) + shotDir.z * -Math.sin(yaw);
-      // bullet travelling along our forward = hit in the back
+      // bullet travelling along our forward = hit in the back; 0x9feac0 takes front / back past 45 degrees (0.7071), the
+      // same as comparing the two components
       dir = Math.abs(f) >= Math.abs(r) ? (f > 0 ? "Back" : "Front") : r > 0 ? "Left" : "Right";
     }
-    this.anim.die(dir, crouch, this.deathPick ?? undefined);
-    this.deathPick = null;
+    this.anim.die(dir, crouch, this.deathPick ?? undefined, kind ?? this.deathKind ?? (hit?.head ? "H" : hit?.explosion ? "B" : "A"));
+    this.deathPick = this.deathKind = null;
     if (ragdolls && this.ragdollData && this.model && getSettings().ragdoll) {
       ragdolls.release(this.ragdoll);
       this.ragdoll = ragdolls.spawn(this.model, this.ragdollData, hit);

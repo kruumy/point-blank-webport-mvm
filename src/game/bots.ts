@@ -4,6 +4,7 @@ import { MovementConfig } from "../config";
 import { PB_CAPSULE, PB_CHARA } from "../gameplay/pbConfig";
 import { touchedGround } from "../gameplay/kcc";
 import { BOT_PEF, pbBotSpeed } from "./botMove";
+import type { DeathKind } from "./charAnim";
 import { bindWeaponAnim } from "./charAnimLib";
 import { actorHasHelmet, actorHeadgearOn, noteBotEquip } from "./charEquip";
 import { createCharVisual, spawnBlinkAlpha, type CharVisual } from "./charModel";
@@ -495,14 +496,18 @@ export class Bot implements Actor {
   helmetSource() {
     return this.visual.helmetSource();
   }
-  /** Flinch on a bullet hit (DamageFrontLeftA / DamageBackA). Only seen in observer mode — the bot's 3PV model is
+  /** Flinch on a bullet hit (charModel.hurt). Only seen in observer mode — the bot's 3PV model is
    *  hidden while it is a live opponent (bots.ts respawn/spawn hide it) — but it is driven so the death/kill cam
    *  does not show a mannequin that never reacts. */
   noteHit(h: DeathHit): void {
     this.visual.noteHit(h);
   }
-  playHurt(shotDir?: THREE.Vector3): void {
-    this.visual.hurt(shotDir);
+  playHurt(shotDir: THREE.Vector3 | undefined, zone: HitZone, point: THREE.Vector3 | undefined, roll: number): void {
+    this.visual.hurt(shotDir, zone, point, roll);
+  }
+  setDeath(pick: number | string | undefined, kind: DeathKind | undefined): void {
+    if (pick !== undefined) this.visual.deathPick = pick;
+    if (kind !== undefined) this.visual.deathKind = kind;
   }
   /** Muzzle(s) of the last shot on the 3rd-person model: the firing hand, or both guns for a DualSMG. */
   muzzles(): THREE.Vector3[] {

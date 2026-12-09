@@ -1,10 +1,12 @@
+import type { DeathKind } from "../game/charAnim";
 import type { HitEvent, KillEvent, NetAdapter, PlayerState, ThrowEvent } from "../game/netAdapter";
 import type { Demo, DemoRecord } from "./demo";
 import { Scene } from "./scene.ts";
+import { hash01 } from "../hash01.ts";
 import { noteActorEquip, type HeadEquip } from "../game/actorEquip.ts";
 
 type Cb<T> = (e: T) => void;
-interface Death { id: string; t: number; end: number; key: string; pick: number; carriers: { deathPick?: number | string }[] }
+interface Death { id: string; t: number; end: number; key: string; pick: number; kind?: DeathKind; carriers: { deathPick?: number | string; deathKind?: DeathKind }[] }
 
 /** [RECRIADO] Plays a demo into Game as if its actors were the other players of a net match: the guest code path
  * (RemoteActor, remote fire tracers / sounds, kill feed, grenades) draws them, the local player only watches. */
@@ -76,9 +78,15 @@ export class DemoNet implements NetAdapter {
       }
     });
     // the kill is recorded a tick before the victim's first dead state and kills it first on playback: it carries the same pick
+    const lastHit = new Map<string, { t: number; explosion: boolean }>();
     for (const r of this.recs) {
+      if (r.k === "hit") lastHit.set(r.e.victimId, { t: r.t, explosion: !!r.e.explosion });
       if (r.k !== "kill") continue;
       const d = this.deaths.find((x) => x.id === r.e.victimId && x.t >= r.t - 0.25 && x.t <= r.t + 1); // a victim with no dead state after it: no pick
+      // its clip variant, as charModel.die takes it live: a headshot or a fall ("Queda", game.ts) H, a blast that hit it in the
+      // last 1.5 s B, else A; a seek past the hits still knows it
+      const h = lastHit.get(r.e.victimId);
+      if (d) d.kind = r.e.headshot || r.e.weapon === "Queda" ? "H" : h && r.t - h.t < 1.5 && h.explosion ? "B" : "A";
       if (d) d.carriers.push(r.e);
       if (d && d.t - r.t > 0.1) this.early.add(r.e);
     }
@@ -89,7 +97,7 @@ export class DemoNet implements NetAdapter {
   private applyDeaths(): void {
     for (const d of this.deaths) {
       const pick = this.demo.deaths?.[d.key] ?? d.pick;
-      for (const c of d.carriers) c.deathPick = pick;
+      for (const c of d.carriers) (c.deathPick = pick), (c.deathKind = d.kind);
     }
   }
 
@@ -348,9 +356,3 @@ function firstAfter(list: readonly number[], v: number): number {
   return lo;
 }
 
-/** string -> [0, 1) (FNV-1a) */
-function hash01(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-  return (h >>> 0) / 2 ** 32;
-}

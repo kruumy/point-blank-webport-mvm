@@ -173,12 +173,15 @@ export function pbHitDamage(opts: {
   return { damage: pbCalcDamage(scaled, dr, z === "head" ? 0 : opts.wallThickness ?? 0), helmetBlocked: false };
 }
 
+/** the hit lands no damage at all: a dead or spawn-protected target, a teammate's shot, the helmet protection window */
+export function hitBlocked(t: DamageRequest["target"], attacker: DamageRequest["attacker"], now: number): boolean {
+  return !t.alive || now < t.invulnUntil || (!!attacker && attacker !== t && attacker.team === t.team) || now < (t.helmetProtectUntil ?? 0);
+}
+
 export function computeDamage(req: DamageRequest): DamageResult {
   const t = req.target;
   const none: DamageResult = { dealt: 0, killed: false, headshot: false, blocked: true, helmetBlocked: false };
-  if (!t.alive || req.now < t.invulnUntil) return none;
-  if (req.attacker && req.attacker !== t && req.attacker.team === t.team) return none;
-  if (req.now < (t.helmetProtectUntil ?? 0)) return none;
+  if (hitBlocked(t, req.attacker, req.now)) return none;
 
   let dmg: number;
   let helmetBlocked = false;

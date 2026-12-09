@@ -8,7 +8,7 @@ import { zoomOf } from "../game/replicatedZoom.ts";
 /** ease: the curve flat at the key, so it slows out of it and into it, whatever the keys around do */
 export type Interp = "constant" | "linear" | "bezier" | "ease";
 /** a state's fields but who the actor is and the clocks; its pos as x, y and z, each keyed alone (After Effects' separate dimensions) */
-export type Chan = Exclude<keyof PlayerState, "id" | "name" | "team" | "bot" | "t" | "deathPick" | "pos"> | "x" | "y" | "z";
+export type Chan = Exclude<keyof PlayerState, "id" | "name" | "team" | "bot" | "t" | "deathPick" | "deathKind" | "pos"> | "x" | "y" | "z";
 export type KeyVals = { [C in Chan]?: C extends keyof PlayerState ? PlayerState[C] : number };
 /** a key's values as an edit may give them: a whole place as pos, split into x, y and z when set */
 export type KeyIn = KeyVals & { pos?: Vec3 };

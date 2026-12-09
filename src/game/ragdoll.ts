@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ConvexHull } from "three/examples/jsm/math/ConvexHull.js";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { jsonOnce } from "../jsonOnce";
 
@@ -56,6 +57,32 @@ const MAX_RAGDOLLS = 16;
 /** member of bit 3, sees the world only: not hit by world / KCC / bullet queries (types.ts groups), no self collision */
 const RAGDOLL_GROUPS = (0x0008 << 16) | 0x0001;
 const HEAD_PART = 34, ROOT_PART = 1;
+
+/** each body's hull, bone-local (spawn below scales and places the same points by the bone), built once per data */
+const hulls = new WeakMap<RagdollData, ConvexHull[]>();
+/** each body's bone in a model, found once */
+const hullBones = new WeakMap<THREE.Object3D, (THREE.Object3D | undefined)[]>();
+/**
+ * CHARA_HIT_PART of a world point on the posed character: the body whose convex hull holds it, or the nearest one (the
+ * largest distance to a hull's face planes: 0 or less inside). The same shapes the exe ray-casts. [INFERIDO] a point
+ * test, not the exe's ray-vs-shape test: the port's bullets hit its zone capsules, which give the point.
+ */
+export function hitPartAt(model: THREE.Object3D, rd: RagdollData, point: THREE.Vector3): number | null {
+  let hs = hulls.get(rd);
+  if (!hs) hulls.set(rd, (hs = rd.bodies.map((b) => new ConvexHull().setFromPoints(b.hull.map((h) => new THREE.Vector3(...h))))));
+  let bones = hullBones.get(model);
+  if (!bones) hullBones.set(model, (bones = rd.bodies.map((def) => model.getObjectByName(def.bone) ?? model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(def.bone)))));
+  let best: number | null = null, bd = Infinity;
+  rd.bodies.forEach((def, i) => {
+    const bone = bones[i];
+    if (!bone) return;
+    bone.updateWorldMatrix(true, false);
+    const local = bone.worldToLocal(_v.copy(point));
+    const d = Math.max(...hs[i].faces.map((f) => f.normal.dot(local) - f.constant));
+    if (d < bd) (bd = d), (best = def.part);
+  });
+  return best;
+}
 
 const data = new Map<string, Promise<RagdollData | null>>();
 export function loadRagdoll(charaName: string): Promise<RagdollData | null> {

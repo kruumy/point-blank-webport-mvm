@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DIR8 } from "./charAnim";
+import { DIR8, type DeathKind } from "./charAnim";
 import { PB_CHARA, PB_FPS_CAMERA } from "../gameplay/pbConfig";
 import { bindWeaponAnim, bindWeaponAnimNow } from "./charAnimLib";
 import { actorHasHelmet, actorHeadgearOn, noteBotEquip } from "./charEquip";
@@ -8,7 +8,7 @@ import { createCharVisual, preloadChara, spawnBlinkAlpha, type CharVisual } from
 import type { PlayerState } from "./netAdapter";
 import { firesOn } from "./remoteFire";
 import { replicatedZoom } from "./replicatedZoom";
-import type { Actor, ObsState, Team } from "./types";
+import type { Actor, HitZone, ObsState, Team } from "./types";
 import type { DeathHit } from "./ragdoll";
 import { createLaserBeam } from "../weapons/laser";
 import { weaponFxInfo } from "../weapons/sights";
@@ -184,7 +184,10 @@ export class RemoteActor implements Actor {
           if (!was && anim === this.visual.anim) this.restride();
         });
       }
-      if (!this.alive) this.visual.die(undefined, this.crouch);
+      if (!this.alive) {
+        this.setDeath(this.deathOf.pick, this.deathOf.kind); // the new body falls the same way
+        this.visual.die(undefined, this.crouch);
+      }
       this.onVisualChanged?.();
     });
   }
@@ -209,7 +212,8 @@ export class RemoteActor implements Actor {
     this.stateHelmetOff = !!s.helmetOff;
     // firing drops the protection (same rule as the local player, game.ts)
     if (s.firing && s.alive) this.protectLeft = 0;
-    if (!s.alive && this.alive && s.deathPick !== undefined) this.setDeathPick(s.deathPick);
+    if (!s.alive && this.alive) this.setDeath(s.deathPick, s.deathKind);
+    if (s.alive && !this.alive) this.deathOf = {}; // a respawn: the next death picks again
     this.alive = s.alive;
     this.crouch = s.crouch;
     let weaponChanged = false;
@@ -296,6 +300,7 @@ export class RemoteActor implements Actor {
   /** [RECRIADO] theater seek: a fresh living body, before the replay that leads up to the seek time */
   resetAnim(clock: number): void {
     this.alive = true;
+    this.deathOf = {}; // the state applied next brings its own death
     this.torsoAction = "idle";
     this.firing = false;
     this.fireAnimCd = 0;
@@ -311,9 +316,14 @@ export class RemoteActor implements Actor {
     if (anim && track) anim.stride = anim.stridePhase(strideSteps(track, t!));
   }
 
-  /** [RECRIADO] demo playback: the clip pick of the coming death (the kill event or the dead state, whichever arrives first) */
-  setDeathPick(pick: number | string): void {
-    this.visual.deathPick = pick;
+  /** the clip pick and variant of the coming or current death (a model swapped in while dead takes them again) */
+  private deathOf: { pick?: number | string; kind?: DeathKind } = {};
+  /** [RECRIADO] the clip pick (demo playback) and variant of the coming death: the kill event or the dead state, whichever
+   * arrives first; undefined keeps what is set */
+  setDeath(pick: number | string | undefined, kind: DeathKind | undefined): void {
+    this.deathOf = { pick: pick ?? this.deathOf.pick, kind: kind ?? this.deathOf.kind };
+    this.visual.deathPick = this.deathOf.pick ?? null;
+    this.visual.deathKind = this.deathOf.kind ?? null;
   }
 
   /** [RECRIADO] theater demo editor: the body to click on and its animator */
@@ -419,8 +429,8 @@ export class RemoteActor implements Actor {
   noteHit(h: DeathHit): void {
     this.visual.noteHit(h);
   }
-  playHurt(shotDir?: THREE.Vector3): void {
-    this.visual.hurt(shotDir);
+  playHurt(shotDir: THREE.Vector3 | undefined, zone: HitZone, point: THREE.Vector3 | undefined, roll: number): void {
+    this.visual.hurt(shotDir, zone, point, roll);
   }
   playDeath(shotDir?: THREE.Vector3): void {
     this.visual.die(shotDir, this.crouch);

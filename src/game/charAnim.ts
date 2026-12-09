@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { hash01 } from "../hash01";
 
 /*
  * Layered 3rd-person animation driven by the PB character AI tables (pb-extract-tools export-anim3pv.mjs, loaded by
@@ -62,6 +63,8 @@ export interface UpperAI {
 
 const DIRS = ["Front", "Back", "Left", "Right"] as const;
 type Dir = (typeof DIRS)[number];
+/** death clip variant by CHARA_DEATH_TYPE (0x9feac0 byte table 0x9fec38): A default / fast object, B explosion, H headshot / fall / poison */
+export type DeathKind = "A" | "B" | "H";
 export const DIR8 = ["Front", "FrontRight", "Right", "BackRight", "Back", "BackLeft", "Left", "FrontLeft"] as const;
 export type Dir8 = (typeof DIR8)[number];
 /** exe-2017 0x7e8570: the look pitch (rho + recoil) x 0.25 rotates each of IK, Spine1, Spine2, Spine3 around the
@@ -420,17 +423,20 @@ export class CharAnimator {
     return S[this.upStance] ?? S.AttackIdle ?? {};
   }
 
+  /** the upper state of this stance (else AttackIdle's) whose clip this character has */
+  private upperDef(state: string): AnimState | null {
+    const s = this.upperTable()[state] ?? this.upperT.stances.AttackIdle?.[state];
+    return s && this.clips.has(s.clip) ? s : null;
+  }
   /**
    * Play an upper one-shot state (Attack, SecondaryAttack, LoadMagazine, LoadBullet, Change, DamageFrontLeftA, ...).
    * `duration` (s) stretches the whole clip over that time (reload = weapon.pef ReloadTime), so it is never cut.
    */
   playUpper(state: string, duration?: number, since = 0): boolean {
     if (this.death) return false;
-    const T = this.upperTable();
-    const s = T[state] ?? this.upperT.stances.AttackIdle?.[state];
+    const s = this.upperDef(state);
     if (!s) return false;
-    const c = this.clips.get(s.clip);
-    if (!c) return false;
+    const c = this.clips.get(s.clip)!;
     // OnActionLoadMagazine 0xa0cd50: scale = i3AIState duration / ReloadTime (LoadBullet: / LoadBulletTime)
     // the whole clip, not s.dur: some AI durations do not match their clip (DSR-1 ReloadB, XM2010 ReloadC) and the weapon's clip runs whole [INFERIDO]
     const scale = duration && duration > 0 ? c.duration / duration : 1;
@@ -526,26 +532,32 @@ export class CharAnimator {
   }
   get time(): number { return this.t; }
   /**
-   * Flinch on a hit. `from` = side the bullet came from, relative to the actor: DamageFrontLeftA / DamageFrontRightA /
-   * DamageBackA (all three exported per AI). [INFERIDO]: the exe rule that picks the clip is not decoded; the names
-   * are read as "hit from the front-left / front-right / back". Without a direction: FrontLeftA, then BackA.
+   * Flinch on a hit: Damage<from><take> (0xa042a0 picks both, charModel.hurt; the take is rand & 1). Falls back to the A
+   * take, then FrontLeftA, then BackA (an AI without the clip). A flinch already showing is cut only past part of its
+   * length (0xa04493): the same one at half, another one at a fifth.
    */
-  hurt(from?: "FrontLeft" | "FrontRight" | "Back"): void {
-    const first = from ? `Damage${from}A` : "DamageFrontLeftA";
-    this.playUpper(first) || this.playUpper("DamageFrontLeftA") || this.playUpper("DamageBackA");
+  hurt(from: "FrontLeft" | "FrontRight" | "Back", take: "A" | "B"): void {
+    const state = [`Damage${from}${take}`, `Damage${from}A`, "DamageFrontLeftA", "DamageBackA"].find((s) => this.upperDef(s));
+    if (!state) return;
+    const cur = this.oneShot?.state.startsWith("Damage") ? this.oneShot : null;
+    if (cur && cur.track.action.time < cur.track.action.getClip().duration * (cur.state === state ? 0.5 : 0.2)) return;
+    this.playUpper(state);
   }
 
-  /** Death: dir = hit direction relative to the actor ("Front" = shot from the front). */
-  /** `pick` in [0, 1) chooses among the candidate clips (a demo replays the same pick; live play is random); a clip name forces that clip */
-  die(dir: Dir = "Front", crouch = false, pick: number | string = Math.random()): string | null {
-    const cands = [...this.clips.keys()].filter((k) =>
-      crouch ? new RegExp(`^Sit_Death${dir}`).test(k) : new RegExp(`^Stand_Death${dir}`).test(k)
-    );
-    // no clip for that side (crouched: only Front and Back exist): any standing one with a side, never a menu-only Stand_Death_X
+  /**
+   * Death: <Stand|Sit>_Death<dir><kind>, as _FindDeathAnim (0x9feac0) / 0xa00400: dir = side the shot came from, relative to
+   * the actor; kind = A (bullet), B (blast), H (headshot, fall). Front A has takes A1-A3 and Front H takes H1-H2, one at
+   * random (rand % 3, rand % 2). `pick` in [0, 1) chooses the take (a demo replays the same pick; live play is random); a
+   * clip name forces that clip.
+   */
+  die(dir: Dir = "Front", crouch = false, pick: number | string = Math.random(), kind: DeathKind = "A"): string | null {
+    const re = new RegExp(`^${crouch ? "Sit" : "Stand"}_Death${dir}${kind}\\d?$`);
+    const cands = [...this.clips.keys()].filter((k) => re.test(k)).sort();
+    // no such clip (a model without the full set): any standing one with a side, never a menu-only "<group>:death:<name>"
     const pool = cands.length ? cands : [...this.clips.keys()].filter((k) => /^Stand_Death(Front|Back|Left|Right)/.test(k));
     // [RECRIADO] a named clip this character lacks (a mod's, its mod not loaded): one of the pool chosen by the name, so a
     // replay always falls the same way
-    const at = typeof pick === "number" ? pick : ([...pick].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0) / 2 ** 32; // FNV-1a
+    const at = typeof pick === "number" ? pick : hash01(pick);
     const name = typeof pick === "string" && this.clips.has(pick) ? pick
       : pool.length ? pool[Math.min(pool.length - 1, Math.floor(at * pool.length))] : this.clips.has("death") ? "death" : null;
     if (!name) return null;

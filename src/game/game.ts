@@ -1,4 +1,5 @@
 import { lockPointer } from "../lockPointer.ts";
+import { hash01 } from "../hash01.ts";
 import type { DemoRecorder } from "../mvm/demo";
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
@@ -13,7 +14,7 @@ import { DEAD_BODY_STATE, DEATH_BLEND_S, deathBone } from "./deathCam";
 import { actorEquip, actorHasBeret, actorHasHelmet, actorHeadgearOn, equipKey, watchRespawnEquip, type RespawnAckSource } from "./charEquip";
 import { HelmetDrops } from "./helmetDrop";
 import { RagdollSystem, ragdolls, setRagdollSystem } from "./ragdoll";
-import { computeDamage, rangeFalloff, type RoomRule } from "./damage";
+import { computeDamage, hitBlocked, rangeFalloff, type RoomRule } from "./damage";
 import { PB_CAMERA_SHAKE, PB_CHARA, PB_FPS_CAMERA } from "../gameplay/pbConfig";
 import { DEFAULT_WATCH, WATCH, observerRules, type ObserverRules } from "../lobby/core/roomRules";
 import { DEAD_TARGET_HOLD, FLY_SPEED, OBS_CAM, entryView, flyMove, hpColumns, hpFill, hpRowY, nextAfterDead, nextView, observeList, observedNickText, stepTarget, type ObsView } from "./observer";
@@ -70,6 +71,9 @@ import { BombVisual } from "./bombVisual";
 import { BotBombDriver } from "./botBomb";
 import { CurrentMap, MAP_LABELS } from "../config";
 
+/** the rand bits of a flinch (charModel.hurt), from the hit: the shooter, every other peer and each demo replay draw the same
+ *  one (the point as the wire's float32 carries it) */
+const hurtRoll = (victimId: string, p: THREE.Vector3) => hash01(`${victimId}@${Math.fround(p.x)},${Math.fround(p.y)},${Math.fround(p.z)}`);
 /** the end screen's own leave countdown (GameResult OK_Btn caption) */
 const FINAL_SECONDS = 46;
 /** a spawn point is blocked with another actor this close (m, horizontal: two capsules + margin) */
@@ -883,7 +887,7 @@ export class Game implements BotHost {
       // hurt grunt have to be played HERE or the target stands there stiff while the blood sprays. Its state (hp,
       // alive) is the victim's to decide, but the reaction to a bullet we ourselves landed is ours to draw.
       if (res.dealt > 0) {
-        target.playHurt?.(this.hitDir(attacker, target));
+        target.playHurt?.(this.hitDir(attacker, target), zone, point, hurtRoll(target.id, point));
         this.charSfx?.hurt(target.feet(new THREE.Vector3()), zone === "head", target === this.me);
       }
       if (attacker === this.me) this.hud.hitmarker(zone === "head" ? "head" : "hit");
@@ -910,7 +914,7 @@ export class Game implements BotHost {
     target.onDamaged?.(attacker, res.dealt, zone);
     // the 3PV flinch (Damage* upper state) — the victim's own client cannot send it back, so whoever lands the hit
     // plays it on the model it sees. Local player has no 3PV body (first-person viewmodel), hence the optional call.
-    if (res.dealt > 0) target.playHurt?.(this.hitDir(attacker, target));
+    if (res.dealt > 0) target.playHurt?.(this.hitDir(attacker, target), zone, point, hurtRoll(target.id, point));
     // head grunt for any victim; CH_Critical + MV_Heart_Beat only for the local victim (0x78cd2d / 0x78cd67)
     if (res.dealt > 0) this.charSfx?.hurt(target.feet(new THREE.Vector3()), zone === "head", target === this.me);
     if (target === this.me) this.charSfx?.ownHurt(target.feet(new THREE.Vector3()), this.myCharaIsFemale(), target.hp, res.dealt);
@@ -962,6 +966,7 @@ export class Game implements BotHost {
       const ev: KillEvent = { killerId: killer?.id ?? null, victimId: victim.id, weapon, headshot, t: performance.now() };
       this.net.sendKill(ev);
     } else if (victim instanceof Bot) {
+      if (weapon === "Queda") victim.setDeath(undefined, "H"); // CHARA_DEATH_TYPE FALLING: the H clips (0x9fec38)
       victim.kill();
       // online: the dead state of the slot carries the killer, every peer turns it into the kill
       if (this.net.mode === "net") this.net.sendBotKill?.({ killerId: killer?.id ?? null, victimId: victim.id, weapon, headshot, t: performance.now() });
@@ -988,7 +993,7 @@ export class Game implements BotHost {
       const st = this.pbWeapons()?.db.find(weapon);
       c.noteHit({ dir, point, head: headshot, damage: st?.damage ?? 0, classType: st?.classType ?? 0, explosion: st?.family === "GRENADE" || weapon === "C4" });
     }
-    c.die(dir ?? undefined, false);
+    c.die(dir ?? undefined, false, weapon === "Queda" ? "H" : undefined); // a fall dies the headshot way (CHARA_DEATH_TYPE FALLING, 0x9fec38)
     this.scene.add(c.root);
     this.corpse = c;
   }
@@ -2054,9 +2059,14 @@ export class Game implements BotHost {
         return;
       }
       if (e.victimId !== this.me.id) {
-        // third-party: this remote may die of it (its ragdoll push / death clip side)
+        // third-party: this remote may die of it (its ragdoll push / death clip side), and flinches as every client shows it
+        // (the shooter plays its own in applyHit, on a hit that deals damage); a blocked hit or a helmet that took it leaves it standing
         const victim = this.actorById(e.victimId);
-        if (victim && e.attackerId !== this.me.id) this.noteDeathHit(this.actorById(e.attackerId), victim, e.weapon, e.baseDamage, e.zone, new THREE.Vector3(e.point[0], e.point[1], e.point[2]));
+        if (victim && e.attackerId !== this.me.id) {
+          const attacker = this.actorById(e.attackerId), at = new THREE.Vector3(e.point[0], e.point[1], e.point[2]);
+          this.noteDeathHit(attacker, victim, e.weapon, e.baseDamage, e.zone, at);
+          if (!hitBlocked(victim, attacker ?? null, this.time) && !e.helmetBlocked) victim.playHurt?.(this.hitDir(attacker, victim), e.zone, at, hurtRoll(victim.id, at));
+        }
         // third-party: not the shooter (already popped locally in applyHit) and not the victim (handled below) —
         // original PB shows the drop to everyone in the room, so pop the same visual here too, exactly once.
         if (e.helmetBlocked && e.attackerId !== this.me.id) {
@@ -2136,7 +2146,7 @@ export class Game implements BotHost {
       const victim = this.actorById(e.victimId);
       if (!victim || victim === this.me) return;
       if (!e.feedOnly) {
-        if (e.deathPick !== undefined && victim instanceof RemoteActor) victim.setDeathPick(e.deathPick);
+        victim.setDeath?.(e.deathPick, e.deathKind ?? (e.weapon === "Queda" ? "H" : undefined)); // a fall: CHARA_DEATH_TYPE FALLING
         victim.alive = false;
       }
       this.match.registerKill({ killer: e.killerId ? this.actorById(e.killerId) : null, victim, weapon: e.weapon, headshot: e.headshot, time: this.time });

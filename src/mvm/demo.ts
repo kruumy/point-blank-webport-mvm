@@ -142,8 +142,8 @@ export async function deleteDemo(name: string): Promise<boolean> {
 /** writes the demo back over its file: the header with its edits, then the records */
 export async function saveDemo(d: Demo): Promise<void> {
   const { name: _n, dur: _d, recs, lost: _l, cut: _c, ...head } = d;
-  // deathPick is derived on load (demoNet.ts), not recorded
-  const line = (o: object) => JSON.stringify(o, (k, v) => (k === "deathPick" ? undefined : v)) + "\n";
+  // deathPick and deathKind are derived on load (demoNet.ts), not recorded
+  const line = (o: object) => JSON.stringify(o, (k, v) => (k === "deathPick" || k === "deathKind" ? undefined : v)) + "\n";
   const parts = [line(head)];
   for (const r of recs) parts.push(line(r));
   const gz = new Blob(parts).stream().pipeThrough(new CompressionStream("gzip"));
