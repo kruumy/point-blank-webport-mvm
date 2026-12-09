@@ -541,7 +541,8 @@ export class CharAnimator {
     const cands = [...this.clips.keys()].filter((k) =>
       crouch ? new RegExp(`^Sit_Death${dir}`).test(k) : new RegExp(`^Stand_Death${dir}`).test(k)
     );
-    const pool = cands.length ? cands : [...this.clips.keys()].filter((k) => /^Stand_Death/.test(k));
+    // no clip for that side (crouched: only Front and Back exist): any standing one with a side, never a menu-only Stand_Death_X
+    const pool = cands.length ? cands : [...this.clips.keys()].filter((k) => /^Stand_Death(Front|Back|Left|Right)/.test(k));
     // [RECRIADO] a named clip this character lacks (a mod's, its mod not loaded): one of the pool chosen by the name, so a
     // replay always falls the same way
     const at = typeof pick === "number" ? pick : ([...pick].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0) / 2 ** 32; // FNV-1a
