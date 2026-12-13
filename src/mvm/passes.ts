@@ -17,6 +17,9 @@ export function layerPasses(joined: readonly PassName[]): Layer[][] {
   return out;
 }
 
+/** a pass's bytes as its ffmpeg stream takes them (rawvideo -pix_fmt) */
+export type PixelFormat = "rgba" | "rgb24" | "gray16le";
+
 /** one simulated frame, split by what each pass keeps */
 export interface PassFrame {
   scene: THREE.Scene;
@@ -105,6 +108,21 @@ void main() {
   gl_FragColor = vec4(n * 0.5 + 0.5, 1.0);
 }`;
 
+// [RECRIADO] rgb24 as it comes off the GPU: the frame's bytes in a row, four to a texel of a (3w/2) x (h/2) target (w, h even)
+const RGB_FS = /* glsl */ `
+uniform sampler2D t;
+uniform int w, tw;
+float byteAt(int b) {
+  int p = b / 3;
+  vec4 c = texelFetch(t, ivec2(p % w, p / w), 0);
+  int k = b - p * 3;
+  return k == 0 ? c.r : k == 1 ? c.g : c.b;
+}
+void main() {
+  int b = (int(gl_FragCoord.y) * tw + int(gl_FragCoord.x)) * 4;
+  gl_FragColor = vec4(byteAt(b), byteAt(b + 1), byteAt(b + 2), byteAt(b + 3));
+}`;
+
 const quadMat = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, extra: THREE.ShaderMaterialParameters = {}) =>
   new THREE.ShaderMaterial({ vertexShader: QUAD_VS, fragmentShader, uniforms, depthTest: false, depthWrite: false, ...extra });
 const depthUniforms = () => ({ tDepth: { value: null }, tVm: { value: null }, near: { value: 0.1 }, far: { value: 1000 } });
@@ -162,6 +180,8 @@ export class Passes {
   private readonly wireLine = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, fog: false, toneMapped: false });
   private readonly out = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
   private readonly half = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  private readonly rgb = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  private readonly rgbMat = quadMat(RGB_FS, { t: { value: null }, w: { value: 1 }, tw: { value: 1 } });
   private readonly outMat = quadMat(OUT_FS, { t: { value: null }, gain: { value: 1 }, key: { value: 2 }, straight: { value: 0 }, keyRgb: { value: new THREE.Vector3(0, 1, 0) } });
   private readonly depthMat = quadMat(DEPTH_FS, { ...depthUniforms(), range: { value: 50 }, pack: { value: 0 }, size: { value: new THREE.Vector2() } });
   private readonly normalMat = quadMat(NORMAL_FS, { ...depthUniforms(), projInv: { value: new THREE.Matrix4() }, texel: { value: new THREE.Vector2() } });
@@ -190,28 +210,40 @@ export class Passes {
 
   /** one pass on the canvas; `drawDefault` runs only for the depth of field, whose focus the default frame moves */
   show(pass: Exclude<PassName, "default">, f: PassFrame, drawDefault: () => void): void {
-    this.run([pass], f, null, drawDefault, pass);
+    this.run([pass], [], f, null, drawDefault, pass);
   }
 
-  /** every pass of this frame; the bytes (rgba, grey16le for depth) come back while the next frames draw. `monitor` goes on the canvas */
-  capture(passes: readonly PassName[], f: PassFrame, gain: number, drawDefault: () => void, monitor: PassName): Promise<Bytes>[] {
-    return this.run(passes, f, gain, drawDefault, monitor);
+  /** every pass of this frame, each as `formats` says (grey16le only for depth), in the order asked for. `monitor` goes on the canvas */
+  capture(passes: readonly PassName[], formats: readonly PixelFormat[], f: PassFrame, gain: number, drawDefault: () => void, monitor: PassName): Bytes[] {
+    return this.run(passes, formats, f, gain, drawDefault, monitor);
   }
 
-  private run(passes: readonly PassName[], f: PassFrame, gain: number | null, drawDefault: () => void, monitor: PassName): Promise<Bytes>[] {
+  private run(passes: readonly PassName[], formats: readonly PixelFormat[], f: PassFrame, gain: number | null, drawDefault: () => void, monitor: PassName): Bytes[] {
     const read = gain !== null;
-    const r = this.r, { scene, camera } = f, has = (p: PassName) => passes.includes(p), reads = new Map<PassName, Promise<Bytes>>();
+    const r = this.r, { scene, camera } = f, has = (p: PassName) => passes.includes(p), reads = new Map<PassName, Bytes>();
     r.getDrawingBufferSize(this.size);
     const { x: w, y: h } = this.size;
     for (const t of [this.def, this.geo, this.vm, this.soft, this.wire, this.out]) if (t.width !== w || t.height !== h) t.setSize(w, h);
     if (this.half.width !== Math.ceil(w / 2) || this.half.height !== h) this.half.setSize(Math.ceil(w / 2), h);
-    // pass = read the target back as that pass's file; null = only drawn (the canvas)
-    const emit = (pass: PassName | null, mat: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) => {
+    const draw = (mat: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) => {
       this.quad.material = mat;
       r.setRenderTarget(target);
       r.render(this.quad, this.cam);
-      // the GPU copies the pixels out in order, so the target is free for the next pass at once
-      if (target && pass) reads.set(pass, r.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height, new Uint8Array(target.width * target.height * 4)) as Promise<Bytes>);
+    };
+    // a pass's file read back (depth packed two pixels a texel), packed to rgb24 when asked. A plain readPixels: Chromium copies
+    // it out ~3x faster than three's async read, whose getBufferSubData is the slow part
+    const emit = (pass: PassName, mat: THREE.ShaderMaterial) => {
+      let t = pass === "depth" ? this.half : this.out;
+      draw(mat, t);
+      if (formats[passes.indexOf(pass)] === "rgb24") {
+        if (this.rgb.width !== w * 3 / 2 || this.rgb.height !== h / 2) this.rgb.setSize(w * 3 / 2, h / 2); // w, h even when read
+        const v = this.rgbMat.uniforms;
+        v.t.value = t.texture; v.w.value = w; v.tw.value = this.rgb.width;
+        draw(this.rgbMat, t = this.rgb);
+      }
+      const bytes = new Uint8Array(t.width * t.height * 4);
+      r.readRenderTargetPixels(t, 0, 0, t.width, t.height, bytes);
+      reads.set(pass, bytes);
     };
     // no alpha: mattes keyed on green, effects over black (their light adds, a key would not); straight alpha for editors, effects stay premultiplied
     const image = (pass: PassName, t: THREE.Texture, matte: Matte) => {
@@ -221,11 +253,11 @@ export class Passes {
       (u.keyRgb.value as THREE.Vector3).set(...(keyed ? f.hudKey : ([0, 1, 0] as const)));
       if (read) {
         u.gain.value = pass === "wireframe" ? 1 : gain; u.key.value = !matte ? 2 : f.alpha ? 0 : matte === 1 ? 1 : 2; u.straight.value = f.alpha && matte === 1 ? 1 : 0;
-        emit(pass, this.outMat, this.out);
+        emit(pass, this.outMat);
       }
       if (pass === monitor) {
         u.gain.value = 1; u.key.value = !matte ? 2 : f.alpha ? 3 : matte === 1 ? 1 : 2; u.straight.value = 0;
-        emit(null, this.outMat, null);
+        draw(this.outMat, null);
       }
     };
     // a colour pass through the depth of field, by the depth now in geo
@@ -311,8 +343,8 @@ export class Passes {
         u.tDepth.value = this.geo.depthTexture; u.tVm.value = this.vm.depthTexture; u.near.value = camera.near; u.far.value = camera.far;
         if (mat === this.depthMat) { u.range.value = f.depthRange; u.size.value.set(w, h); }
         else { u.projInv.value.copy(camera.projectionMatrixInverse); u.texel.value.set(1 / w, 1 / h); }
-        if (read) { if (pass === "depth") u.pack.value = 1; emit(pass, mat, pass === "depth" ? this.half : this.out); }
-        if (pass === monitor) { if (pass === "depth") u.pack.value = 0; emit(null, mat, null); }
+        if (read) { if (pass === "depth") u.pack.value = 1; emit(pass, mat); }
+        if (pass === monitor) { if (pass === "depth") u.pack.value = 0; draw(mat, null); }
       }
       if (has("wireframe")) {
         // the gun after a depth clear, so walls cannot hide it (as in the default pass)
@@ -366,7 +398,8 @@ export class Passes {
     for (const t of [this.def, this.geo, this.vm, this.soft, this.wire]) { t.depthTexture?.dispose(); t.dispose(); }
     this.out.dispose();
     this.half.dispose();
-    for (const m of [this.outMat, this.depthMat, this.normalMat, this.matteMat, this.overMat, this.wireFill, this.wireLine]) m.dispose();
+    this.rgb.dispose();
+    for (const m of [this.outMat, this.depthMat, this.normalMat, this.matteMat, this.overMat, this.rgbMat, this.wireFill, this.wireLine]) m.dispose();
     this.quad.geometry.dispose();
   }
 }

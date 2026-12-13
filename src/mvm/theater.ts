@@ -14,7 +14,8 @@ import { jsonOnce } from "../jsonOnce";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
 import { DOF_REF, Post, type DofParams } from "./post";
-import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName } from "./passes";
+import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName, type PixelFormat } from "./passes";
+import type { UploadIn, UploadOut } from "./frameUpload.worker";
 import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
 import { renderOnTop } from "../render/onTop";
@@ -1707,7 +1708,11 @@ export class Theater {
     const name = this.movieName();
     const passes = this.recorded();
     if (!passes.length) { this.toast("Pick at least one pass"); return; }
-    const streams = passes.map((p) => ({ name: this.layersOf(p).join("-"), input: p === "depth" ? "gray16le" : "rgba", alpha: this.mattePass(p) && this.alphaFormat() }));
+    // a stream without alpha goes as rgb24: what ffmpeg would keep of rgba, a quarter fewer bytes to upload
+    const streams = passes.map((p) => {
+      const alpha = this.mattePass(p) && this.alphaFormat(), input: PixelFormat = p === "depth" ? "gray16le" : alpha ? "rgba" : "rgb24";
+      return { name: this.layersOf(p).join("-"), input, alpha };
+    });
     const start = await fetch(`${DEMO_API}/render/start`, { method: "POST", body: JSON.stringify({ w, h, fps, codec: this.renderOpts.codec, name, passes: streams }) });
     if (start.status === 503) {
       window.alert("Rendering needs ffmpeg, and none was found on PATH.\n\nInstall it (for example: winget install Gyan.FFmpeg), then restart start_server.cmd.");
@@ -1738,25 +1743,37 @@ export class Theater {
     const bf = brightnessFactor(), passer = (this.passes ??= new Passes(renderer));
     let ok = true;
     const inflight: Promise<void>[] = [];
-    // frames drawn whose pixels are still coming off the GPU
-    const reading: { n: number; bytes: Promise<Uint8Array<ArrayBuffer>[]> }[] = [];
-    const send = async (f: (typeof reading)[number]) => {
-      const all = await f.bytes;
-      all.forEach((bytes, k) => {
-        // a Blob body uploads ~8x faster than the typed array itself in Chromium; but the blob store (~2 GB here, freed only
-        // by a GC the tiny Blob objects never prompt) runs out on long renders: that frame goes again as the bytes themselves
-        const post = (body: BodyInit) => fetch(`${DEMO_API}/render/frame?id=${jobs[k].id}&n=${f.n}`, { method: "POST", body });
-        inflight.push(post(new Blob([bytes])).catch(() => post(bytes)).then(async (r) => {
-          if (!r.ok && ok) { ok = false; this.toast(`Render failed: ${(await r.json().catch(() => ({}))).error ?? r.status}`, 0); }
-        }).catch((e: unknown) => { if (ok) { ok = false; this.toast(`Render failed: ${String(e)}`, 0); } }));
+    // one upload worker per stream: the deltas and their uploads run beside the drawing (made inside the try, so a failure ends the render)
+    const upload = (j: (typeof jobs)[number]) => {
+      const w = new Worker(new URL("./frameUpload.worker.ts", import.meta.url), { type: "module", name: "pb-render-upload" });
+      const done = new Map<number, (error: string | null) => void>();
+      let dead: string | null = null;
+      w.onmessage = (e: MessageEvent<UploadOut>) => { done.get(e.data.n)?.(e.data.error); done.delete(e.data.n); };
+      w.onerror = (e) => { dead = `upload worker: ${e.message || "failed to load"}`; for (const f of done.values()) f(dead); done.clear(); };
+      w.postMessage({ url: `${DEMO_API}/render/frame?id=${j.id}` } satisfies UploadIn);
+      const push = (n: number, bytes: Uint8Array<ArrayBuffer>) => new Promise<string | null>((sent) => {
+        if (dead) { sent(dead); return; }
+        done.set(n, sent);
+        w.postMessage({ n, bytes } satisfies UploadIn, [bytes.buffer]);
       });
+      return { w, push };
+    };
+    const uploads: ReturnType<typeof upload>[] = [];
+    // frames a stream may have in flight: each holds its pixels and their delta in the worker, so ~256 MB in all
+    const frameBytes = streams.reduce((s, x) => s + w * h * { rgba: 4, rgb24: 3, gray16le: 2 }[x.input], 0);
+    const ahead = Math.max(1, Math.min(6, Math.floor(256e6 / (2 * frameBytes))));
+    const send = async (n: number, all: Uint8Array<ArrayBuffer>[]) => {
+      all.forEach((bytes, k) => inflight.push(uploads[k].push(n, bytes).then((error) => {
+        if (error && ok) { ok = false; this.toast(`Render failed: ${error}`, 0); }
+      })));
       // ffmpeg's own pace holds the rest back
-      while (inflight.length >= 2 * jobs.length) await inflight.shift();
+      while (inflight.length >= ahead * jobs.length) await inflight.shift();
     };
     const t0 = performance.now(), bar = this.root.querySelector<HTMLElement>(".prog .pbar i")!, text = this.root.querySelector<HTMLElement>(".prog .ptext")!;
     bar.style.width = "0";
     text.textContent = "Starting…";
     try {
+      uploads.push(...jobs.map(upload));
       this.seek(a); // the exact seek: the in point looks as it did in the preview
       for (let i = 0; i < frames && ok && !this.cancelRender; i++) {
         if (i) this.advance(step);
@@ -1766,21 +1783,19 @@ export class Theater {
         const want = this.passOf(this.preview), shown = passes.includes(want) ? want : passes[0];
         const hud = hudRoot ? await this.hudCap.capture(hudRoot, w, h) : null;
         renderPbShadows(this.host.renderer, this.host.game.scene, this.host.camera);
-        reading.push({ n: i, bytes: Promise.all(passer.capture(passes, this.passFrame(hud), bf, () => this.drawFrame(step), shown)) });
-        // the GPU draws the next frame while this one's pixels come back and upload
-        if (reading.length > 2) await send(reading.shift()!);
+        // the next frames draw while this one's deltas are made and uploaded
+        await send(i, passer.capture(passes, streams.map((s) => s.input), this.passFrame(hud), bf, () => this.drawFrame(step), shown));
         const fps = (i + 1) / ((performance.now() - t0) / 1000), left = Math.round((frames - i - 1) / fps);
         bar.style.width = `${((i + 1) / frames) * 100}%`;
         text.innerHTML = `<span>Frame <b>${i + 1}</b> / ${frames}</span><span>${fps.toFixed(1)} fps</span><span>${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left</span>
           <span style="flex:1"></span><span class="hint">Showing ${this.passLabel(shown)}${passes.length > 1 ? ` (${passes.map((p) => PASSES.indexOf(p === "default" ? "world" : p) + 1).join(" ")})` : ""} · Esc stops</span>`;
       }
       // a cancel keeps the frames already drawn, so every file ends on the same frame
-      while (ok && reading.length) await send(reading.shift()!);
       await Promise.all(inflight);
     } catch (e) {
       if (ok) { ok = false; this.toast(`Render failed: ${String(e)}`, 0); }
     } finally {
-      for (const f of reading) f.bytes.catch(() => {}); // dropped with the failed render
+      for (const u of uploads) u.w.terminate(); // every frame they took is answered (inflight awaited), or the render failed
       // a cancel still finishes the file: every frame sent so far has been written in order (inflight awaited above)
       const ends = await Promise.all(jobs.map(async (j) => {
         const e = await fetch(`${DEMO_API}/render/${ok ? "end" : "abort"}?id=${j.id}`, { method: "POST" }).catch(() => null);

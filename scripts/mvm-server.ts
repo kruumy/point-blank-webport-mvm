@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { constants as zconst, gunzip } from "node:zlib";
 import { basename, join, resolve } from "node:path";
 import type { DemoInfo } from "../src/mvm/demo.ts";
+import { deltaDecode, deltaValid } from "../src/mvm/frameDelta.ts";
 import { listMods, overlayDirs, overlayFile, saveOrder, serveAsset, serveModCode } from "./mods.ts";
 
 const ROOT = resolve("mvm");
@@ -21,6 +22,8 @@ const safe = (n: string) => SAFE.test(n) && !RESERVED.test(n);
 
 // IWXMVM's video codecs (CaptureManager.cpp): the ProRes profiles at q 1
 const prores = (profile: number, pix: string) => ({ ext: "mov", args: ["-c:v", "prores", "-profile:v", String(profile), "-q:v", "1", "-pix_fmt", pix] });
+// the page's pixel formats (src/mvm/passes.ts PixelFormat), as ffmpeg names them
+const BYTES_PER_PIXEL = { rgba: 4, rgb24: 3, gray16le: 2 } as const;
 const CODECS: Record<string, { ext: string; args: string[] }> = {
   prores4444xq: prores(5, "yuv444p10le"),
   prores4444: prores(4, "yuv444p10le"),
@@ -33,6 +36,8 @@ interface Job {
   proc: ChildProcessWithoutNullStreams; file: string; log: string; done: Promise<number>;
   /** the page keeps a few uploads in flight, so frames can arrive out of order: written strictly by index */
   next: number; pending: Map<number, { data: Buffer; written: () => void }>; writing: boolean;
+  /** frames come as deltas of the one before (src/mvm/frameDelta.ts): the last frame written, zeros before the first */
+  prev: Uint8Array;
   idle?: ReturnType<typeof setTimeout>;
 }
 // a page that went away mid-render (reload, closed tab) sends no end: its ffmpeg is finished with the frames it got
@@ -162,11 +167,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const id = url.searchParams.get("id") ?? "";
     if (name === "start") {
       // passes: the theater's render passes (src/mvm/passes.ts), one ffmpeg each, fed the same frame numbers
-      type Pass = { name: string; input: string; alpha: boolean };
+      type Pass = { name: string; input: keyof typeof BYTES_PER_PIXEL; alpha: boolean };
       const o = JSON.parse((await body(req)).toString("utf8")) as { w: number; h: number; fps: number; codec: string; name: string; passes: Pass[] };
       const codec = CODECS[o.codec];
       const ok = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
-      const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && (p.input === "rgba" || p.input === "gray16le") && typeof p.alpha === "boolean";
+      const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && Object.hasOwn(BYTES_PER_PIXEL, p.input) && typeof p.alpha === "boolean";
       if (!codec || !ok(o.w, 16, 7680) || !ok(o.h, 16, 4320) || o.w % 2 || o.h % 2 || !ok(o.fps, 1, 1000) || !safe(o.name)
         || !Array.isArray(o.passes) || !ok(o.passes.length, 1, 8) || !o.passes.every(passOk) || new Set(o.passes.map((p) => p.name)).size !== o.passes.length) return send(res, 400, { error: "bad render settings" });
       if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
@@ -184,7 +189,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         const args = p.alpha && codec.args.includes("yuv444p10le") ? codec.args.map((a) => (a === "yuv444p10le" ? "yuva444p10le" : a)) : codec.args;
         const proc = spawn("ffmpeg", ["-y", "-f", "rawvideo", "-pix_fmt", p.input, "-s", `${o.w}x${o.h}`, "-r", String(o.fps), "-i", "-",
           "-vf", "vflip", ...args, "-r", String(o.fps), file]);
-        const job: Job = { proc, file, log: "", done: new Promise((ok) => { proc.on("close", (c) => ok(c ?? -1)); proc.on("error", () => ok(-1)); }), next: 0, pending: new Map(), writing: false };
+        const job: Job = { proc, file, log: "", done: new Promise((ok) => { proc.on("close", (c) => ok(c ?? -1)); proc.on("error", () => ok(-1)); }), next: 0, pending: new Map(), writing: false,
+          prev: new Uint8Array(o.w * o.h * BYTES_PER_PIXEL[p.input]) };
         proc.on("error", (e) => { job.log += `\n${String(e)}`; }); // a failed spawn: unhandled, it would take the dev server down
         proc.stderr.on("data", (d: Buffer) => { job.log = (job.log + d.toString()).slice(-4000); });
         proc.stdin.on("error", () => {}); // ffmpeg died: the next frame / end reports it
@@ -199,9 +205,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (!job) return send(res, 404, { error: "no such render" });
     if (name === "frame") {
       const n = Number(url.searchParams.get("n"));
-      if (!Number.isInteger(n) || n < job.next || job.pending.has(n) || job.pending.size > 64) return send(res, 400, { error: "bad frame index" });
+      if (!Number.isInteger(n) || job.pending.size > 64) return send(res, 400, { error: "bad frame index" });
+      // the page sends each frame once; a repeat is its retry of an upload this end already has (the answer was lost)
+      if (n < job.next || job.pending.has(n)) { await body(req); return send(res, 200); }
       keepAlive(id, job);
       const data = await body(req);
+      if (!deltaValid(job.prev.length, data)) return send(res, 400, { error: `bad frame data: ${data.length} bytes for a ${job.prev.length}-byte frame` });
       // ended or aborted while this frame uploaded: nothing would ever answer it
       if (!jobs.has(id)) return send(res, 410, { error: "render ended" });
       if (job.proc.exitCode !== null) return send(res, 500, { error: job.log });
@@ -229,8 +238,9 @@ async function drainFrames(job: Job): Promise<void> {
   job.writing = true;
   for (let f = job.pending.get(job.next); f; f = job.pending.get(job.next)) {
     job.pending.delete(job.next++);
+    job.prev = deltaDecode(job.prev, f.data);
     // ffmpeg gone: no drain will ever come
-    if (!job.proc.stdin.write(f.data)) await Promise.race([new Promise((ok) => job.proc.stdin.once("drain", ok)), job.done]);
+    if (!job.proc.stdin.write(job.prev)) await Promise.race([new Promise((ok) => job.proc.stdin.once("drain", ok)), job.done]);
     f.written();
   }
   job.writing = false;
