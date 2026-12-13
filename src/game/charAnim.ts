@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { hash01 } from "../hash01";
+import { hash01 } from "../hash01.ts";
 
 /*
  * Layered 3rd-person animation driven by the PB character AI tables (pb-extract-tools export-anim3pv.mjs, loaded by
@@ -285,6 +285,8 @@ export class CharAnimator {
   private upperT: UpperAI;
   /** AI name of the bound weapon tables (null = model.glb stand-in) */
   private aiName: string | null = null;
+  /** the weapon (id or name) whose own AI is bound; "" for a class fallback AI (charAnimLib CLASS_FALLBACK_AI) */
+  private aiKey = "";
   /** weapon.pef _ZoomType 2|3 selects the Zoom AI when aiming (_CharaChangeAIContext 0xa1beb0) */
   private zoomAI = true;
   private cls: UpperClass = "assault";
@@ -366,9 +368,11 @@ export class CharAnimator {
     return this.oneShot ? this.oneShot.state : `${this.upStance}.${this.upState}`;
   }
 
-  /** Weapon class from charModel.setWeapon. Ignored while bound tables already are of that class. */
-  setClass(cls: UpperClass): void {
-    if (this.aiName && classOfDriver(this.upperT.driver) === cls) {
+  /** Weapon class from charModel.setWeapon. Ignored while that weapon's own AI is bound: its family's class and its AI's driver
+   *  need not agree (a grenade is a handgun stand-in, its Throwing AI no class; RPG-7, dual SMGs and shotguns, bows).
+   *  A class fallback AI is kept only while it is of that class (it was picked with the outgoing weapon's class) */
+  setClass(cls: UpperClass, key: string | number): void {
+    if (this.aiName && (this.aiKey ? this.aiKey === String(key) : classOfDriver(this.upperT.driver) === cls)) {
       this.cls = cls;
       return;
     }
@@ -381,12 +385,13 @@ export class CharAnimator {
   }
 
   /** Bind the PB tables of one weapon AI with its clips (charAnimLib.bindWeaponAnim). */
-  useTables(lower: LowerTables, upper: UpperAI, aiName: string, clips: Map<string, THREE.AnimationClip>, zoomType?: number): void {
+  useTables(lower: LowerTables, upper: UpperAI, aiName: string, key: string | number | null, clips: Map<string, THREE.AnimationClip>, zoomType?: number): void {
     this.zoomAI = zoomType === undefined || zoomType === 2 || zoomType === 3;
     for (const [k, c] of clips) this.clips.set(k, c);
     this.lowerT = lower;
     this.upperT = upper;
     this.aiName = aiName;
+    this.aiKey = key === null ? "" : String(key);
     this.cls = classOfDriver(upper.driver);
     this.lowKey = "";
     this.lowState = "";

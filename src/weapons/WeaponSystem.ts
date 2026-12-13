@@ -13,7 +13,7 @@ import { ScopeOverlay } from "./scope";
 import { LaserSight } from "./laser";
 import { loadWeaponFx, weaponFxInfo } from "./sights";
 import {
-  C5_TRIGGER_DELAY, CLAYMORE_CONE_COS, CLAYMORE_DETECT_RANGE, DUAL_GRENADE_TIMES, noReadySound, FlashTinnitus, emitFlashbang, isDualGrenade, isServerThrowable, flashFor, localFlash, smokeField, throwableBaseId, throwKind, type FlashBurst, type ThrowKind,
+  C5_TRIGGER_DELAY, CLAYMORE_CONE_COS, CLAYMORE_DETECT_RANGE, DUAL_GRENADE_TIMES, noReadySound, FlashTinnitus, emitFlashbang, isDualGrenade, isServerThrowable, flashFor, localFlash, smokeField, throwAttackSecs, throwableBaseId, throwKind, type FlashBurst, type ThrowKind,
 } from "./throwables";
 import type {
   FireEvent, HitEvent, HitTarget, HitZone, LoadoutIds, PbItemEffects, ReloadEvent, SlotIndex, SwitchEvent,
@@ -537,7 +537,7 @@ export class WeaponSystem {
   private observeThrow(def: WeaponDef): void {
     const vm = this.viewmodel;
     if (!vm) return;
-    this.obsThrowTotal = vm.throwDuration(throwKind(def) === "c5") ?? (isDualGrenade(def.id) ? 1.6667 : 1);
+    this.obsThrowTotal = vm.throwDuration(throwKind(def) === "c5") ?? throwAttackSecs(def.id);
     vm.throwTotal = this.obsThrowTotal;
     vm.throwReady = false;
     this.obsThrowT = 0;
@@ -2101,13 +2101,17 @@ export class WeaponSystem {
     this.nextFire = this.time + s.def.fireDelay;
     const dual = isDualGrenade(s.def.id);
     // the Attack (AttackC) state runs to its end before the weapon is ready again (slot 0x210): K-400 1 s, K-413 1.667 s
-    this.throwTotal = this.viewmodel?.throwDuration(kind === "c5") ?? (dual ? 1.6667 : 1);
+    this.throwTotal = this.viewmodel?.throwDuration(kind === "c5") ?? throwAttackSecs(s.def.id);
     if (this.viewmodel) this.viewmodel.throwTotal = this.throwTotal;
     // weapon.pef _FireSound (K-400: WM_Throw_Fire) on Fire; the Medical_Kit pef has none (the grenade pack played a bomb throw)
     if (kind !== "heal") this.audio.fire(s.def);
     // release (0x62e8d0 -> 0x631330): fire-anim t > AttackTimeA1 - 0.05 (K-400 0.1 -> 0.05 s); WeaponDualGrenade
     // (0x632370) throws the right grenade at t > 0.4 and the left one at t > 1.233, one press, both rounds
     const rel = dual ? [...DUAL_GRENADE_TIMES] : [Math.max(0, (s.def.params.throwDelay ?? 0.1) - 0.05)];
+    // the attack starts here, not when a grenade leaves the hand: the net "fire" (the others' Attack clip) goes with it, once a press;
+    // the ammo is what the press leaves, as a shot's
+    const ray = this.throwRay();
+    this.emit(this.fireL, { weapon: s.def, slot: this.cur, kind: "throw", origin: ray.origin, direction: ray.dir, ammo: Math.max(0, s.ammo - rel.length), reserve: s.reserve });
     const spawn = (): void => {
       if (s.ammo <= 0) return;
       const p = s.def.params;
@@ -2120,8 +2124,6 @@ export class WeaponSystem {
       // Claymore: no fuse until an enemy comes near (updateMines); it sticks where it lands (AttachableItem)
       if (g && kind === "mine") this.mines.set(g, { look: dir.clone().normalize(), triggered: false });
       if (g) this.onThrowNet?.({ state: "throw", g, pos: origin, vel });
-      this.emit(this.fireL, { weapon: s.def, slot: this.cur, kind: "throw", origin, direction: vel.clone().normalize(),
-        ammo: s.ammo, reserve: s.reserve });
     };
     for (const at of rel) this.later(at, spawn);
   }

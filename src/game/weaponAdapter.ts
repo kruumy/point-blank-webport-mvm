@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as PBW from "../weapons";
-import { throwKind } from "../weapons/throwables";
 import type { HitZone } from "./types";
 
 /*
@@ -59,8 +58,6 @@ export interface WeaponFireEvent {
   recoilPitch: number; // radians, applied to camera by the game
   recoilYaw: number;
   melee: boolean;
-  /** grenade throw (the WeaponSystem throw event) */
-  thrown?: boolean;
   /** knife heavy attack (RMB); replicated so an observer sees the same swing */
   heavy?: boolean;
 }
@@ -368,8 +365,7 @@ export class PbWeaponsBridge implements WeaponSystem {
 
   onFire(cb: (e: WeaponFireEvent) => void) {
     return this.ws.onFire((e) =>
-      // a medical kit is not a grenade: no "Granada!" call (WeaponGrenade::Throw 0x62ebb3 is for the throwables)
-      cb({ weapon: e.weapon.name, origin: e.origin, dirs: [e.direction], recoilPitch: 0, recoilYaw: 0, melee: e.kind === "melee", thrown: e.kind === "throw" && throwKind(e.weapon) !== "heal", heavy: e.heavy })
+      cb({ weapon: e.weapon.name, origin: e.origin, dirs: [e.direction], recoilPitch: 0, recoilYaw: 0, melee: e.kind === "melee", heavy: e.heavy })
     );
   }
 

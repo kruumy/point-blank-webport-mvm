@@ -256,7 +256,7 @@ export async function bindWeaponAnim(anim: CharAnimator | null | undefined, key:
 
 function useClips(anim: CharAnimator, ix: Anim3pvIndex, key: string | number, ai: string, clips: Map<string, THREE.AnimationClip>): void {
   const id = ix.weapons[String(key)] ? String(key) : Object.keys(ix.weapons).find((k) => ix.weapons[k] === ai);
-  anim.useTables(ix.lower, holdTables(dualTables(ix.ai[ai], clips, ai), clips, ai), ai, clips, id !== undefined ? ix.zoomType[id] ?? 0 : undefined);
+  anim.useTables(ix.lower, holdTables(dualTables(ix.ai[ai], clips, ai), clips, ai), ai, weaponAi(ix, key) === ai ? key : null, clips, id !== undefined ? ix.zoomType[id] ?? 0 : undefined);
 }
 
 /** `keys`' clips from bundles already loaded; undefined while one is not */

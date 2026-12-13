@@ -109,6 +109,8 @@ export class RemoteActor implements Actor {
   fireGap = 0;
   /** the held weapon repeats while "firing" (auto / burst); unknown weapon = true, the old behaviour */
   fireHeld = true;
+  /** the held weapon is a hand throwable (game.ts): a pin out ends in its throw */
+  throwsByHand = false;
   boltTime: number | undefined;
   // the remote's own reload scale is not networked: [INFERIDO] 1
   reloadTime: number | undefined;
@@ -151,7 +153,7 @@ export class RemoteActor implements Actor {
   private beam: THREE.Mesh | null = null;
 
   // timing before the first apply: its fire / reload edge plays at once
-  constructor(readonly id: string, s: PlayerState, private scene: THREE.Scene, timing?: Partial<Pick<RemoteActor, "fireGap" | "fireHeld" | "boltTime" | "reloadTime" | "reloadPerShell">>) {
+  constructor(readonly id: string, s: PlayerState, private scene: THREE.Scene, timing?: Partial<Pick<RemoteActor, "fireGap" | "fireHeld" | "throwsByHand" | "boltTime" | "reloadTime" | "reloadPerShell">>) {
     Object.assign(this, timing);
     if (s.bot) noteBotEquip(id); // an AI seat: no 5138 reaches us, so no head item from the player who held the seat before
     this.name = s.name;
@@ -276,7 +278,9 @@ export class RemoteActor implements Actor {
       else if (torso === "change" && !weaponChanged && !this.demo) this.visual.change();
       else if (torso === "ready") this.visual.throwReady();
     }
-    if (firesOn({ wasFiring, firing: this.firing, torsoWas, torso, alive: this.alive })) this.playFire(!!s.heavy);
+    // a pin out ends only in the throw, a swap or death: [INFERIDO] demos before the fire went with the release have no "fire" at it
+    const released = this.throwsByHand && this.alive && torsoWas === "ready" && torso !== "ready" && torso !== "change" && !weaponChanged;
+    if (released || firesOn({ wasFiring, firing: this.firing, torsoWas, torso, alive: this.alive })) this.playFire(!!s.heavy);
     // RMB extension: the ExtensionActivate / Deactivate clip of the weapon model plays on the edge (not on a weapon change)
     const ext = !!s.ext;
     if (ext !== this.extOn) {

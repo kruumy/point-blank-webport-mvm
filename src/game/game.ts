@@ -64,6 +64,7 @@ import type { LoadoutIds, PbItemEffects } from "../weapons/types";
 import type { Tint } from "../weapons/effects";
 import { NICK_COLORS } from "./battleChatModel.ts";
 import { isMissionWeapon } from "../weapons/mission";
+import { handThrown, throwAttackSecs, throwKind } from "../weapons/throwables";
 import { DevMenu } from "./devMenu";
 import { BOMB, BombMode, type BombInput, type Vec3 as BombVec3 } from "./bombMode";
 import { barOf, isEnemyObjective, type ObjectiveSide } from "./objectives.ts";
@@ -1926,8 +1927,6 @@ export class Game implements BotHost {
       this.lastHeavy = !!e.heavy;
       this.me.invulnUntil = Math.min(this.me.invulnUntil, this.time); // firing drops spawn protection
       this.player.addRecoil(e.recoilPitch, e.recoilYaw);
-      // WeaponGrenade::Throw 0x62ebb3: the thrower's own "Granada!" (AUTO 1: voice only) + radio 0x1f to the team
-      if (e.thrown) this.sendRadio(radioId(3, 1));
       this.shadowVisual.fire(!!e.heavy);
     });
     this.weapons.onHit((e) => {
@@ -1964,8 +1963,10 @@ export class Game implements BotHost {
       this.recState(s);
       let r = this.remotes.get(s.id);
       const timing = {
-        fireGap: held?.fireDelay ?? 0,
+        // [INFERIDO] a throw runs to its end: no fire inside it is another (demos before the fire went with the release have one per grenade)
+        fireGap: held && handThrown(held) ? Math.max(held.fireDelay, throwAttackSecs(held.id)) : held?.fireDelay ?? 0,
         fireHeld: !held || held.fireMode === "auto" || held.fireMode === "burst",
+        throwsByHand: !!held && handThrown(held),
         // observeFire chambers no knife / grenade (Ballistic Knife, bow arrows carry NeedToLoadBullet)
         boltTime: held && held.family !== "KNIFE" && held.family !== "GRENADE" ? held.params.loadBulletTime : undefined,
         reloadTime: held?.params.reloadTime,
@@ -2153,12 +2154,16 @@ export class Game implements BotHost {
     });
   }
 
-  /** our own throws out (net) and into the demo (offline too) */
+  /** our own throws: the call to the team, and out (net) and into the demo (offline too) */
   private wireThrows(): void {
     const pw = this.pbWeapons();
-    if (!pw || !(this.net.sendThrow || this.rec)) return;
+    if (!pw) return;
     const mySlot = /^slot(\d+)$/.exec(this.net.localId) ? Number(this.net.localId.slice(4)) : 0;
     pw.onThrowNet = ({ state, g, pos, vel }) => {
+      // WeaponGrenade::Throw 0x62ebb3, each grenade that leaves: the thrower's own "Granada!" (AUTO 1: voice only) + radio 0x1f to the team;
+      // a medical kit is not a grenade
+      if (state === "throw" && throwKind(g.weapon) !== "heal") this.sendRadio(radioId(3, 1));
+      if (!this.net.sendThrow && !this.rec) return;
       let idx = this.localThrowIdx.get(g);
       if (idx === undefined) {
         idx = ((mySlot & 0x0f) << 4) | (this.throwSeq++ & 0x0f);

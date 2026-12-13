@@ -179,6 +179,12 @@ export const DUAL_GRENADE_TIMES: readonly [number, number] = [0.4, 1.233];
 export function isDualGrenade(itemId: number): boolean {
   return DUAL_GRENADE_IDS.has(itemId);
 }
+/** a hand throwable (exe Throwing* class: pin out, thrown on the release); not the RPG-7 or a grenade shell */
+export const handThrown = (w: { className: string }): boolean => w.className.startsWith("Throwing");
+/** the Throwing AI's Attack state length without the PB tables (K-400 AttackC 1 s, K-413 1.667 s): a throw runs to its end */
+export function throwAttackSecs(itemId: number): number {
+  return isDualGrenade(itemId) ? 1.6667 : 1;
+}
 
 /** true for a server throwable: its id must not be looked up in the 2017 packs as is (see ROWS) */
 export function isServerThrowable(itemId: number): boolean {

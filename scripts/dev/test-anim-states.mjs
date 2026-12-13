@@ -109,19 +109,18 @@ async function animFor(weapon) {
   const ai = aiForWeapon(ix, weapon, 'assault');
   const clips = await clipsOf(clipsFor(ix, ai));
   const table = dualTables(ix.ai[ai], clips, ai); // dual wield (214002): Left/Right layers merged, as bindWeaponAnim
-  anim.useTables(ix.lower, table, ai, clips, ix.zoomType[weapon] ?? 0);
+  anim.useTables(ix.lower, table, ai, weapon, clips, ix.zoomType[weapon] ?? 0);
   return { anim, ai, table, zoomType: ix.zoomType[weapon] };
 }
 
 // ---- 2-4. per weapon
-const pefW = JSON.parse(fs.readFileSync(path.join(HERE, '../../public/assets/config/weapon.json'), 'utf8')).WeaponList.Weapon;
-const pefById = new Map();
-for (const c of Object.keys(pefW)) for (const e of Object.values(pefW[c] ?? {})) if (e && typeof e === 'object' && e.ITEMID) pefById.set(e.ITEMID, e);
 const base = { yaw: 0, pitch: 0, crouch: false, grounded: true };
 console.log('2-4. states -> clips (yaw 0 looks down -Z: forward = (0,0,-1), right = (1,0,0))');
 const catalog = JSON.parse(fs.readFileSync(path.join(HERE, '../../public/assets/cross/weapons/weapons.json'), 'utf8')).weapons;
 const idOf = (ai) => +Object.entries(ix.weapons).find(([, a]) => a === ai)?.[0];
 const nameOf = (id) => catalog.find((w) => w.id === id)?.name ?? String(id);
+// weapon.pef ReloadTime: the catalog row's pb block (config/weapon.json is no longer exported)
+const pefById = new Map(catalog.map((w) => [w.id, { ReloadTime: w.pb?.reloadTime }]));
 const pick = [103004, 103002, idOf('ShotGun/870MCS'), idOf('SniperRifle/AS_50'), idOf('HandGun/K5'), 214002, idOf('Knife/M-7'), idOf('SMG/MP5K')];
 for (const id of pick) {
   const weapon = nameOf(id);

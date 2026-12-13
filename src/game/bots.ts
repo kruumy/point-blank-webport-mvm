@@ -278,7 +278,7 @@ export class Bot implements Actor {
     this.burstPause = 0;
     this.visual.root.visible = true;
     this.visual.respawn();
-    this.visual.setWeapon(this.weapon.name);
+    this.visual.setWeapon(this.weapon.id); // the id, as the bind below: the animator keeps that weapon's AI when its class lands
     void bindWeaponAnim(this.visual.anim, this.weapon.id, undefined, this.visual.animSkel);
     this.syncVisual(0);
   }

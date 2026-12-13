@@ -457,7 +457,7 @@ export class CharVisual {
     void (async () => {
       const fam = family ?? (await weaponFamily(key));
       if (tok !== this.weaponTok) return;
-      this.anim?.setClass(upperClassOf(fam));
+      this.anim?.setClass(upperClassOf(fam), key);
       // no hand (placeholder body) or a failed model load: forget the key so the next setWeapon mounts it, instead
       // of treating the weapon as already in hand (the hand stayed empty for the rest of the life)
       if (!this.hand) { this.weaponKey = ""; return; }
