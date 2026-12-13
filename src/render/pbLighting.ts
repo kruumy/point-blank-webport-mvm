@@ -50,6 +50,10 @@ export interface PbLightingJson {
   envRef?: string;
 }
 
+/** [RECRIADO] theater looks: the surfaces' look, by index (pbMatMode): the game's own, plain colour, studio-lit colour, texture only */
+export const MAT_MODES = ["Game", "Clay", "Matcap", "Unlit"] as const;
+export type MatMode = 0 | 1 | 2 | 3;
+
 // ---- shared engine constants (one set per loaded map) --------------------------------------------------------------
 
 const U = {
@@ -86,6 +90,10 @@ const U = {
   pbPointPos: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) },
   pbPointColor: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) },
   pbPointFactor: { value: [0, 0, 0, 0] },
+  pbMatMode: { value: 0 as MatMode }, // [RECRIADO] theater looks: the surfaces' look (MAT_PARS)
+  pbMatColor: { value: new THREE.Vector3(0.7, 0.7, 0.7) }, // [RECRIADO] theater looks: the clay / matcap colour
+  pbBaked: { value: 1 }, // [RECRIADO] theater looks: 1 = the world lit by its lightmaps, 0 = by the sun and pbAmbient alone (WORLD_DYN)
+  pbShadowSoft: { value: 0 }, // [RECRIADO] theater looks: extra shadow blur, in shadow map texels
 };
 /** [RECRIADO] the live engine constants, for the theater looks (src/mvm/looks.ts) */
 export const pbUniforms = U;
@@ -296,16 +304,27 @@ const SHADOW_PARS = /* glsl */ `
 uniform float pbShadowOn;
 uniform sampler2D pbShadowMap;
 uniform vec4 pbShadowFactor;
+uniform float pbShadowSoft;
 varying vec4 vPbShadow;
 float pbShadowTap(vec2 uv, float z) { return clamp((unpackRGBAToDepth(texture2D(pbShadowMap, uv)) - z) * pbShadowFactor.z + pbShadowFactor.w, 0.0, 1.0); }
+float pbShadowAt(vec2 uv, float z) {
+  float s = pbShadowFactor.y;
+  vec2 f = fract(uv * pbShadowFactor.x);
+  return mix(mix(pbShadowTap(uv, z), pbShadowTap(uv + vec2(s, 0.0), z), f.x),
+             mix(pbShadowTap(uv + vec2(0.0, s), z), pbShadowTap(uv + vec2(s), z), f.x), f.y);
+}
 float pbShadowLit() {
   if (pbShadowOn < 0.5) return 1.0;
   vec3 p = vPbShadow.xyz / vPbShadow.w;
   if (p.z >= 1.0 || any(lessThan(p.xy, vec2(0.0))) || any(greaterThan(p.xy, vec2(1.0)))) return 1.0;
-  float s = pbShadowFactor.y;
-  vec2 f = fract(p.xy * pbShadowFactor.x);
-  float lit = mix(mix(pbShadowTap(p.xy, p.z), pbShadowTap(p.xy + vec2(s, 0.0), p.z), f.x),
-                  mix(pbShadowTap(p.xy + vec2(0.0, s), p.z), pbShadowTap(p.xy + vec2(s), p.z), f.x), f.y);
+  float lit = pbShadowAt(p.xy, p.z);
+  if (pbShadowSoft > 0.0) { // [RECRIADO] theater looks: 8 more filtered taps on a ring, pbShadowSoft texels out
+    for (int i = 0; i < 8; i++) {
+      float odd = float(i % 2), a = (float(i) + 0.5 * odd) * 0.785398; // the odd taps half a step around and halfway in
+      lit += pbShadowAt(p.xy + vec2(cos(a), sin(a)) * pbShadowSoft * pbShadowFactor.y * (1.0 - 0.5 * odd), p.z);
+    }
+    lit /= 9.0;
+  }
   vec2 e = min(p.xy, 1.0 - p.xy);
   return mix(1.0, lit, clamp(min(e.x, e.y) * 10.0, 0.0, 1.0)); // [RECRIADO] fades out at the map's edge, no hard line
 }`;
@@ -330,6 +349,21 @@ vec3 pbPoints(vec3 P, vec3 N, vec3 B, vec3 tint) {
 
 /** [RECRIADO] lightmap level in a chara's shadow, tuned by eye against the baked shadows (0.25 read too dark) */
 const PB_SHADE = "0.32";
+
+// [RECRIADO] theater looks (MAT_MODES): clay swaps the texture colour for pbMatColor under the game's lighting; matcap shades
+// pbMatColor by a fixed studio light in view space (a light that turns with the camera, like a sculpting app); unlit is the texture alone
+const MAT_PARS = /* glsl */ `
+uniform int pbMatMode;
+uniform vec3 pbMatColor;
+vec3 pbMatcap(vec3 Nw) {
+  vec3 n = normalize(mat3(viewMatrix) * Nw);
+  vec3 key = normalize(vec3(-0.5, 0.6, 0.65));
+  float d = max(dot(n, key), 0.0), fill = max(dot(n, normalize(vec3(0.7, -0.1, 0.7))), 0.0);
+  float spec = pow(max(dot(reflect(vec3(0.0, 0.0, -1.0), n), key), 0.0), 24.0), rim = pow(1.0 - max(n.z, 0.0), 3.0);
+  return pbMatColor * (0.15 + 0.75 * d + 0.2 * fill) * mix(0.7, 1.0, n.y * 0.5 + 0.5) + vec3(0.3 * spec + 0.2 * rim);
+}
+// the colour the look writes: the lit game colour c, the texture colour D, the shading normal N (world)
+vec3 pbMatOut(vec3 c, vec3 D, vec3 N) { return pbMatMode == 2 ? pbMatcap(N) : pbMatMode == 3 ? D : c; }`;
 
 // the merged world has no vertex normals: the face normal from screen derivatives, turned to the eye
 const FACE_NORMAL = /* glsl */ `
@@ -417,11 +451,16 @@ varying vec3 vPbWorldPos;
 ${SHADOW_PARS}
 ${POINT_PARS}
 ${FACE_NORMAL}
+uniform vec3 pbAmbient;
+uniform float pbBaked;
 ${FOG_PARS}
+${MAT_PARS}
 void main() {
   vec4 D = texture2D(map, vPbUv);
+  vec3 pbTex = D.rgb;
+  if (pbMatMode == 1) D.rgb = pbMatColor;
   vec3 L = texture2D(luxMap, vPbUv1).rgb;
-  bool dyn = pbShadowOn + float(pbPointCount) > 0.5;
+  bool dyn = pbShadowOn + float(pbPointCount) > 0.5 || pbBaked < 1.0;
   vec3 N = dyn ? pbFaceNormal(vPbWorldPos) : vec3(0.0, 1.0, 0.0);
   // [RECRIADO] down to PB_SHADE, as dark as the baked shadows (the exe's rgb * (1 - g_vAmbient.x) is far lighter); shaded texels stay
   if (pbShadowOn > 0.5 && dot(pbLightDir, N) > 0.01) {
@@ -430,11 +469,13 @@ void main() {
   }
   // [RECRIADO] the sun is baked into the lightmap with everything else: its bright end stands for the sunlit parts
   L *= mix(pbLuxShade, pbLuxLit, smoothstep(0.25, 0.7, dot(L, vec3(0.3333))));
+  // [RECRIADO] theater looks: the sun and sky light (the players' own) instead of the bake; half, as 2 * D * L doubles it; a sun under the horizon lights nothing
+  if (pbBaked < 1.0) L = mix(0.5 * (pbAmbient + pbLightDiffuse.rgb * max(dot(pbLightDir, N), 0.0) * smoothstep(0.0, 0.05, pbLightDir.y) * pbShadowLit()), L, pbBaked);
   float a = D.a * pbLightDiffuse.a;
   if (a <= alphaTest) discard;
   vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0)); // Phong_DLX_Dir_
   if (dyn) c += pbPoints(vPbWorldPos, N, c, vec3(1.0));
-  gl_FragColor = vec4(pbFog(clamp(c, 0.0, 1.0)), a);
+  gl_FragColor = vec4(pbFog(clamp(pbMatOut(c, pbTex, pbMatMode == 2 ? pbFaceNormal(vPbWorldPos) : N), 0.0, 1.0)), a);
 }`;
 
 const CHARA_VS = /* glsl */ `
@@ -496,12 +537,15 @@ varying vec2 vPbUv;
 varying vec3 vPbNormal;
 varying vec3 vPbWorldPos;
 ${FOG_PARS}
+${MAT_PARS}
 ${SHADOW_PARS}
 ${POINT_PARS}
 float d3dPow(float x, float y) { return y <= 0.0 ? 1.0 : pow(x, y); }
 void main() {
   vec4 D = hasMap > 0.5 ? texture2D(map, vPbUv) : vec4(1.0);
   D.rgb *= baseColor;
+  vec3 pbTex = D.rgb;
+  if (pbMatMode == 1) D.rgb = pbMatColor;
   vec3 N = vPbNormal;                        // interpolated, not renormalised (ps_2_x uses t1 directly)
   if (hasNormal * pbNormalOn > 0.5) {
     // Phong_DN*: n = x*T - y*B + sqrt(1-x^2-y^2)*N. The vertex tangent/binormal in the
@@ -538,8 +582,8 @@ void main() {
   vec3 k = (D.rgb + ndl) * 0.3 + 1.0;
   vec3 c = LD.rgb * (ndl * (D.rgb * k + spec)) + D.rgb * pbAmbient;   // Phong_D_Dir_
   if (pbPointCount > 0) c += pbPoints(vPbWorldPos, N, D.rgb, mtlDiffuse.rgb); // g_vLightDiffuse1 = light x material diffuse
-  if (hasEmissive * pbReflectOn > 0.5) c += texture2D(emissiveMap, vPbUv).rgb * emissiveColor * 4.0; // Phong_*E*: E * g_vMtlEmissive * 4
-  if (hasRef * pbHasEnv * pbReflectOn > 0.5) {
+  if (pbMatMode == 0 && hasEmissive * pbReflectOn > 0.5) c += texture2D(emissiveMap, vPbUv).rgb * emissiveColor * 4.0; // Phong_*E*: E * g_vMtlEmissive * 4
+  if (pbMatMode == 0 && hasRef * pbHasEnv * pbReflectOn > 0.5) {
     // Phong_*RM*: rgb += texCUBE(g_texReflect, g_mInvView * reflect(nrm(viewPos), N)) * reflectMask.rgb (additive, unlit). Done in world space:
     // the world coordinates are the D3D ones (cubemap +Y face = sky, measured), so no axis swap. [INFERIDO] face orientation / no x flip.
     vec3 Rw = reflect(normalize(vPbWorldPos - cameraPosition), normalize(N));
@@ -568,7 +612,7 @@ void main() {
       c += rim * vec3(0.85, 0.9, 1.0) * 0.5 * mapLight;
     }
   }
-  c = clamp(c, 0.0, 1.0);
+  c = clamp(pbMatOut(c, pbTex, N), 0.0, 1.0);
   gl_FragColor = vec4(useFog > 0.5 ? pbFog(c) : c, a);
 }`;
 
@@ -578,6 +622,7 @@ void main() {
 const dynamicUniforms = () => ({
   pbShadowOn: U.pbShadowOn, pbShadowMap: U.pbShadowMap, pbShadowMatrix: U.pbShadowMatrix, pbShadowFactor: U.pbShadowFactor,
   pbPointCount: U.pbPointCount, pbPointPos: U.pbPointPos, pbPointColor: U.pbPointColor, pbPointFactor: U.pbPointFactor,
+  pbMatMode: U.pbMatMode, pbMatColor: U.pbMatColor, pbShadowSoft: U.pbShadowSoft,
 });
 
 /** Textures are sampled raw like DX9 (the value in the file is the value the shader sees). */
@@ -616,6 +661,8 @@ export function pbWorldMaterial(src: THREE.MeshStandardMaterial): THREE.ShaderMa
       pbLightDiffuse: U.pbLightDiffuse,
       pbLuxLit: U.pbLuxLit,
       pbLuxShade: U.pbLuxShade,
+      pbAmbient: U.pbAmbient,
+      pbBaked: U.pbBaked,
       pbLightDir: U.pbLightDir,
       pbFogMode: U.pbFogMode,
       pbFogColor: U.pbFogColor,
@@ -624,6 +671,7 @@ export function pbWorldMaterial(src: THREE.MeshStandardMaterial): THREE.ShaderMa
       ...dynamicUniforms(),
     },
   });
+  m.userData.pbWorld = true; // pbShadow.ts: a world caster in the theater's look
   return common(src, m);
 }
 
@@ -667,12 +715,17 @@ varying vec3 vPbWorldPos;
 ${SHADOW_PARS}
 ${POINT_PARS}
 ${FACE_NORMAL}
+uniform vec3 pbAmbient;
+uniform float pbBaked;
 varying vec2 vPbLayer;
 ${FOG_PARS}
+${MAT_PARS}
 void main() {
   vec4 D = texture(mapArr, vec3(vPbUv, vPbLayer.x));
+  vec3 pbTex = D.rgb;
+  if (pbMatMode == 1) D.rgb = pbMatColor;
   vec3 L = texture(luxArr, vec3(vPbUv1, vPbLayer.y)).rgb;
-  bool dyn = pbShadowOn + float(pbPointCount) > 0.5;
+  bool dyn = pbShadowOn + float(pbPointCount) > 0.5 || pbBaked < 1.0;
   vec3 N = dyn ? pbFaceNormal(vPbWorldPos) : vec3(0.0, 1.0, 0.0);
   // [RECRIADO] down to PB_SHADE, as dark as the baked shadows (the exe's rgb * (1 - g_vAmbient.x) is far lighter); shaded texels stay
   if (pbShadowOn > 0.5 && dot(pbLightDir, N) > 0.01) {
@@ -681,11 +734,13 @@ void main() {
   }
   // [RECRIADO] the sun is baked into the lightmap with everything else: its bright end stands for the sunlit parts
   L *= mix(pbLuxShade, pbLuxLit, smoothstep(0.25, 0.7, dot(L, vec3(0.3333))));
+  // [RECRIADO] theater looks: the sun and sky light (the players' own) instead of the bake; half, as 2 * D * L doubles it; a sun under the horizon lights nothing
+  if (pbBaked < 1.0) L = mix(0.5 * (pbAmbient + pbLightDiffuse.rgb * max(dot(pbLightDir, N), 0.0) * smoothstep(0.0, 0.05, pbLightDir.y) * pbShadowLit()), L, pbBaked);
   float a = D.a * pbLightDiffuse.a;
   if (a <= alphaTest) discard;
   vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0)); // Phong_DLX_Dir_
   if (dyn) c += pbPoints(vPbWorldPos, N, c, vec3(1.0));
-  gl_FragColor = vec4(pbFog(clamp(c, 0.0, 1.0)), a);
+  gl_FragColor = vec4(pbFog(clamp(pbMatOut(c, pbTex, pbMatMode == 2 ? pbFaceNormal(vPbWorldPos) : N), 0.0, 1.0)), a);
 }`;
 
 /** World material over texture arrays (render/mapMerge.ts); `src` = a pbWorldMaterial whose state (side, alpha test...) it keeps. */
@@ -700,6 +755,8 @@ export function pbWorldArrayMaterial(src: THREE.ShaderMaterial, mapArr: THREE.Te
       pbLightDiffuse: U.pbLightDiffuse,
       pbLuxLit: U.pbLuxLit,
       pbLuxShade: U.pbLuxShade,
+      pbAmbient: U.pbAmbient,
+      pbBaked: U.pbBaked,
       pbLightDir: U.pbLightDir,
       pbFogMode: U.pbFogMode,
       pbFogColor: U.pbFogColor,
@@ -708,6 +765,7 @@ export function pbWorldArrayMaterial(src: THREE.ShaderMaterial, mapArr: THREE.Te
       ...dynamicUniforms(),
     },
   });
+  m.userData.pbWorld = true; // pbShadow.ts: a world caster in the theater's look
   return common(src, m);
 }
 

@@ -32,6 +32,7 @@ import { iconOf, loadCrossIcons, paintRect } from "../lobby/screens/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
 import { aoOn } from "./lookFx";
 import { LookStage, deleteLook, listLooks, listSkies, readLook, writeLook, type Look } from "./looks";
+import { MAT_MODES } from "../render/pbLighting";
 
 export interface TheaterHost {
   game: Game;
@@ -2108,7 +2109,7 @@ export class Theater {
       else if (d) this.dof[d] = +t.value || 0;
       else return;
       if (t.type === "range") t.nextElementSibling!.textContent = t.value;
-      if (d === "mode" || k === "fogMode" || k === "fogHeightOn") this.drawSide(); // their own controls per mode
+      if (d === "mode" || k === "fogMode" || k === "fogHeightOn" || k === "matMode") this.drawSide(); // their own controls per mode
     }, sig);
     // right-click a look / depth of field control: back to the map's own value / the default
     this.root.addEventListener("contextmenu", (e) => {
@@ -3708,10 +3709,16 @@ export class Theater {
         <div class="row"><input name="lookname" placeholder="Look name" value="${esc(this.lookName)}" style="flex:1;min-width:0">${btn("lookSave", "Save")}${btn("lookReset", "Map default")}</div>
         ${head("World")}${row("Lit areas", color("worldLitColor") + slider("worldLit", 0, 3, 0.05))}
         ${row("Shade", color("worldShadeColor") + slider("worldShade", 0, 3, 0.05))}
-        ${head("Players")}${row("Sun", color("sunColor") + slider("sunStrength", 0, 3, 0.05))}
+        ${row("Baked light", slider("bakedLight", 0, 1, 0.05))}
+        <div class="hint">Baked light under 1: the Sun and its Tint (sky light) below light the world too, so moving the sun moves its light and shadows. Lit areas and Shade tint only the baked part.</div>
+        ${head("Sun")}${row("Sun", color("sunColor") + slider("sunStrength", 0, 3, 0.05))}
         ${row("Azimuth", slider("sunAzimuth", -180, 180, 1))}
         ${row("Elevation", slider("sunElevation", -90, 90, 1))}
         ${row("Tint", color("ambientColor") + slider("ambientStrength", 0, 3, 0.05))}
+        ${head("Shadows")}${row("World casts", toggle("worldShadows"))}
+        ${row("Range", slider("shadowRange", 10, 300, 1))}
+        ${row("Softness", slider("shadowSoft", 0, 6, 0.25))}
+        <div class="hint">World casts: walls and props cast real-time shadows from the sun. Range: the width in metres of the shadowed area around the camera; wider is blurrier.</div>
         ${head("Fog")}${row("Mode", opts("fogMode", [[0, "Off"], [3, "Linear"], [1, "Exponential"], [2, "Exponential²"]]))}
         ${row("Colour", color("fogColor"))}
         ${l.fogMode === 3 ? row("Near / far", num("fogNear", 1) + num("fogFar", 1)) : ""}
@@ -3722,6 +3729,9 @@ export class Theater {
         ${head("Sky")}${row("Sky", opts("sky", [["", "Map's own"], ["none", "None"], ...this.skyNames.map((n): [string, string] => [n, n])]))}
         ${row("Tint", color("skyColor") + slider("skyStrength", 0, 3, 0.05))}
         ${row("Background", color("background"))}
+        ${head("Materials")}${row("Surfaces", opts("matMode", MAT_MODES.map((n, i): [number, string] => [i, n])))}
+        ${l.matMode === 1 || l.matMode === 2 ? row("Colour", color("matColor")) : ""}
+        ${l.matMode ? `<div class="hint">${["", "Clay: one colour for every surface, under the map's own lighting and shadows.", "Matcap: one colour lit by a studio light that turns with the camera.", "Unlit: the textures alone, without lighting."][l.matMode]}</div>` : ""}
         ${head("Effects")}${row("Occlusion", slider("aoStrength", 0, 1, 0.05))}
         ${row("AO radius", slider("aoRadius", 0.1, 3, 0.05))}
         ${head("Depth of field")}${row("Focus", `<select data-dof="mode" style="flex:1;min-width:0">${([[0, "Off"], [1, "Manual"], [2, "Mouse"], [3, "Player"], [4, "Nearest player"]] as const).map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select>`)}

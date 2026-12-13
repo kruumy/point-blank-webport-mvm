@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { disposeTree, loadSky } from "../realLevel";
-import { configurePbRenderer, pbUniforms as U } from "../render/pbLighting";
+import { configurePbRenderer, type MatMode, MAT_MODES, pbUniforms as U } from "../render/pbLighting";
+import { SHADOW_BOX, pbShadowLook } from "../render/pbShadow";
 import { DEMO_API } from "./demo";
 import { LOOK_FX_DEFAULT, type LookFxParams } from "./lookFx";
 
@@ -17,6 +18,10 @@ export interface Look extends LookFxParams {
   /** "" = the map's own, "none", or another map's id */
   sky: string; skyColor: string; skyStrength: number;
   background: string;
+  /** [RECRIADO] the surfaces' look, an index of MAT_MODES; matColor: the clay / matcap colour */
+  matMode: number; matColor: string;
+  /** [RECRIADO] 1 = the world lit by its lightmaps, 0 = by the sun and tint alone; the shadow box width (m), world casters, extra blur (texels) */
+  bakedLight: number; shadowRange: number; worldShadows: number; shadowSoft: number;
 }
 
 type V3 = [number, number, number];
@@ -57,7 +62,7 @@ export class LookStage {
       sunColor, sunStrength, ambientColor, ambientStrength, worldLitColor, worldLit, worldShadeColor, worldShade,
       fogMode: U.pbFogMode.value, fogColor: hex([fc.x, fc.y, fc.z]), fogNear: f.x, fogFar: f.y, fogDensity: f.z,
       fogPlayers: 0, fogHeightOn: 0, fogHeight: 0, fogFade: 10,
-      sky: "", skyColor: "#ffffff", skyStrength: 1, background: bg, ...LOOK_FX_DEFAULT,
+      sky: "", skyColor: "#ffffff", skyStrength: 1, background: bg, matMode: 0, matColor: "#b3b3b3", bakedLight: 1, shadowRange: SHADOW_BOX, worldShadows: 0, shadowSoft: 0, ...LOOK_FX_DEFAULT,
     };
     this.look = { ...this.base };
     this.mapSkyFog = [U.pbSkyFogMode.value, U.pbSkyFogColor.value.clone(), U.pbSkyFogParams.value.clone()];
@@ -68,6 +73,7 @@ export class LookStage {
 
   set(change: Partial<Look>): void {
     const k = this.look = { ...this.look, ...change };
+    k.matMode = Math.round(k.matMode) in MAT_MODES ? Math.round(k.matMode) : 0; // a file's number may be anything
     const az = THREE.MathUtils.degToRad(k.sunAzimuth), el = THREE.MathUtils.degToRad(k.sunElevation);
     U.pbLightDir.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
     const w = U.pbLightDiffuse.value.w; // alpha of the world / chara output, not a colour
@@ -80,6 +86,12 @@ export class LookStage {
     U.pbFogParams.value.set(k.fogNear, k.fogFar, k.fogDensity);
     U.pbFogPlayers.value = k.fogPlayers ? 1 : 0;
     U.pbFogHeight.value.set(k.fogHeightOn ? 1 : 0, k.fogHeight, k.fogFade);
+    U.pbMatMode.value = k.matMode as MatMode;
+    U.pbMatColor.value.set(...rgb(k.matColor));
+    U.pbBaked.value = Math.min(1, Math.max(0, k.bakedLight));
+    U.pbShadowSoft.value = Math.max(0, k.shadowSoft);
+    pbShadowLook.box = Math.max(4, k.shadowRange);
+    pbShadowLook.world = !!k.worldShadows;
     U.pbSkyFogMode.value = k.fogMode;
     U.pbSkyFogColor.value.copy(U.pbFogColor.value);
     U.pbSkyFogParams.value.copy(U.pbFogParams.value);

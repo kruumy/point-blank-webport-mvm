@@ -107,7 +107,7 @@ function applyBakedLightmaps(root: THREE.Object3D): void {
     if (!(obj instanceof THREE.Mesh)) return;
     const src = obj.material as THREE.MeshStandardMaterial;
     // the rest of the world root (wires, plain meshes) keeps three's material, under the world fog all the same
-    if (!src.userData?.lightMap || !src.aoMap) { for (const m of [obj.material].flat()) addPbFog(m); return; }
+    if (!src.userData?.lightMap || !src.aoMap) { for (const m of [obj.material].flat()) { addPbFog(m); m.userData.pbWorld = true; } return; } // pbWorld: a theater look's world caster (render/pbShadow.ts)
     let dst = converted.get(src);
     if (!dst) {
       dst = pbWorldMaterial(src);

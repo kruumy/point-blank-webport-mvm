@@ -242,6 +242,7 @@ function pbMaterial(src: THREE.Material, mtl: PbMtl, done: Map<THREE.Material, T
   if (!m) {
     const s = src as THREE.MeshStandardMaterial;
     m = s.userData?.lightMap && s.aoMap ? pbWorldMaterial(s) : pbCharaMaterial(s, mtl, { value: 1 });
+    m.userData.pbWorld = true; // a world caster in the theater's look (render/pbShadow.ts), lightmapped or not
     done.set(src, m);
   }
   return m;
