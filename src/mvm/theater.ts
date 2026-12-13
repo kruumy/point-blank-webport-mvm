@@ -1720,7 +1720,7 @@ export class Theater {
     if (this.rendering) return;
     const { w, h, fps } = this.renderOpts;
     const a = this.inPt, b = this.outPt;
-    if (b - a < 0.1) { this.toast("Set an in / out range first (B / N)"); return; }
+    if (b <= a) { this.toast("Set an in / out range first (B / N)"); return; }
     const name = this.movieName();
     const passes = this.recorded();
     if (!passes.length) { this.toast("Pick at least one pass"); return; }
@@ -1756,7 +1756,7 @@ export class Theater {
     this.layout();
     const hudRoot = passes.some((p) => (p === "default" ? this.layersOf("world") : this.layersOf(p)).includes("hud")) ? document.getElementById("pbhud") : null;
     const step = 1 / fps; // game time, like IWXMVM: the playback speed is a preview setting only
-    const frames = Math.round((b - a) / step);
+    const frames = Math.max(1, Math.round((b - a) / step)); // a range under a frame still renders its in point
     const bf = brightnessFactor(), passer = (this.passes ??= new Passes(renderer));
     let ok = true;
     const inflight: Promise<void>[] = [];
@@ -2505,7 +2505,7 @@ export class Theater {
     const A = this.selActor(), sc = this.net.scene, tid = this.root.querySelector<HTMLSelectElement>('[name="sc-aim"]')?.value, B = tid ? sc.actors.get(tid) : undefined;
     if (!A || !B) return;
     const from = this.inPt, to = this.outPt;
-    if (to - from < 0.05) { this.toast("Set an in / out range to track over (B / N)", 1600); return; }
+    if (to <= from) { this.toast("Set an in / out range to track over (B / N)", 1600); return; }
     const times = A.made ? Array.from({ length: Math.floor((to - from) / 0.1) + 1 }, (_, i) => r3(from + i * 0.1)) : A.keys.filter((k) => k.t >= from - 1e-4 && k.t <= to + 1e-4).map((k) => k.t);
     const aims = times.map((t) => {
       const p = sc.stateAt(A, t).pos, q = sc.stateAt(B, t).pos, dx = q[0] - p[0], dz = q[2] - p[2];
@@ -4134,21 +4134,17 @@ export class Theater {
     return this.dofActor ?? this.host.game.observedId;
   }
 
-  /** [RECRIADO] view distance to the closest living player whose chest is in the frame; not the one the first-person view looks through */
+  /** [RECRIADO] view depth of the closest player's chest, in frame or not (picked by distance); not the one the first-person view looks through */
   private nearestDepth(): number | null {
-    const g = this.host.game, cam = this.host.camera, p = new THREE.Vector3(), q = new THREE.Vector3();
-    cam.updateMatrixWorld(); // this frame's pose, not the last render's
-    let best: number | null = null;
+    const g = this.host.game, cam = this.host.camera.getWorldPosition(new THREE.Vector3()), p = new THREE.Vector3();
+    let best: string | null = null, bestD = Infinity;
     for (const [id, r] of g.remotes) {
       const v = r.charVisual;
       if (!v || (this.mode === "pov" && id === g.observedId) || !r.visualRoot.parent || !r.visualRoot.visible) continue;
-      const at = v.boneWorld("Spine3", p) ?? v.root.getWorldPosition(p).add(new THREE.Vector3(0, 1.2, 0));
-      const z = -q.copy(at).applyMatrix4(cam.matrixWorldInverse).z;
-      if (z <= cam.near || (best !== null && z >= best)) continue;
-      const n = at.project(cam);
-      if (Math.abs(n.x) <= 1 && Math.abs(n.y) <= 1) best = z;
+      const d = (v.boneWorld("Spine3", p) ?? v.root.getWorldPosition(p).add(new THREE.Vector3(0, 1.2, 0))).distanceTo(cam);
+      if (d < bestD) { bestD = d; best = id; }
     }
-    return best;
+    return this.actorDepth(best);
   }
 
   /** view distance to a player's chest (Spine3), alive or ragdolled */
