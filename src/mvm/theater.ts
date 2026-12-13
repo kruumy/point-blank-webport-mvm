@@ -1729,6 +1729,7 @@ export class Theater {
     const ratio = renderer.getPixelRatio(), audio = THREE.AudioContext.getContext();
     this.rendering = true;
     this.pathViz.visible = false;
+    this.setOutline(null); // the selection is the editor's: the frames are drawn without it (frame() puts it back afterwards)
     this.gizmo.detach(); // its invisible pickers still take drags; the next frame() puts it back
     this.cancelRender = false;
     this.playing = false;
