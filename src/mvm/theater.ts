@@ -620,9 +620,8 @@ export class Theater {
   constructor(private readonly net: DemoNet, private readonly host: TheaterHost) {
     const demo = net.demo;
     this.outPt = demo.dur;
-    // the camera work saved with the demo
+    // the camera work saved with the demo (the campath lives only while the theater is open)
     const st = demo.stage;
-    if (st?.campath) { this.path.keys = st.campath.map((k) => ({ ...k, pos: [...k.pos] as CamKey["pos"] })); this.path.unwrapAll(); }
     this.camTrack = st?.track ?? null;
     this.markers = st?.markers?.map((m) => ({ ...m })) ?? [];
     this.refreshDemo();
@@ -885,10 +884,10 @@ export class Theater {
   }
 
   // ---- campath ----
-  /** the camera work, which a save writes beside the scene */
-  private stage() { return { keys: this.path.keys, track: this.camTrack, markers: this.markers }; }
-  /** what undo restores: the camera work and the in / out points (these are never saved) */
-  private undoState(): string { return JSON.stringify({ ...this.stage(), in: this.inPt, out: this.outPt }); }
+  /** the camera work a save writes beside the scene */
+  private stage() { return { track: this.camTrack, markers: this.markers }; }
+  /** what undo restores: the camera work, the campath and the in / out points (these are never saved) */
+  private undoState(): string { return JSON.stringify({ ...this.stage(), keys: this.path.keys, in: this.inPt, out: this.outPt }); }
   /** the selection now, for an undo step */
   private picksNow(): Picks {
     return { actor: this.actorSel, multi: [...this.actorMulti], keys: [...this.dsKeys], blocks: [...this.dsBlocks], sel: this.sel,
@@ -2128,7 +2127,7 @@ export class Theater {
     this.wireDope();
     this.wireGraph();
     // closing or reloading the tab with unsaved work: the browser asks first
-    window.addEventListener("beforeunload", (e) => { if (this.unsaved()) e.preventDefault(); }, { signal: this.ac.signal });
+    window.addEventListener("beforeunload", (e) => { if (this.losing()) e.preventDefault(); }, { signal: this.ac.signal });
   }
 
   private key(e: KeyboardEvent): void {
@@ -2246,7 +2245,7 @@ export class Theater {
       case "lookDel": void this.deleteLook(); break;
       case "lookReset": this.looks.set(this.looks.base); this.lookName = ""; this.drawSide(); break;
       case "exit": {
-        if (!this.unsaved() || window.confirm("Exit and lose your unsaved changes?")) this.host.exit();
+        if (!this.losing() || window.confirm(this.unsaved() ? "Exit and lose your unsaved changes?" : "Exit and lose the campath? It is never saved.")) this.host.exit();
         break;
       }
     }
@@ -4133,6 +4132,8 @@ export class Theater {
 
   /** scene or player edits, or camera work, not in the file yet */
   private unsaved(): boolean { return this.dirty || JSON.stringify(this.stage()) !== this.openState; }
+  /** what leaving the theater throws away: unsaved changes, or a campath (it is never saved) */
+  private losing(): boolean { return this.unsaved() || this.path.keys.length > 0; }
   private showSave(): void {
     const v = this.unsaved();
     for (const a of ["save", "discard"]) { const el = this.root.querySelector<HTMLElement>(`[data-a="${a}"]`); if (el) el.style.display = v ? "" : "none"; }
@@ -4150,11 +4151,22 @@ export class Theater {
     this.actorMulti = this.actorMulti.filter((x) => this.net.scene.actors.has(x));
     this.keySel = []; this.dsBlocks = [];
     // the camera work as saved
-    const st = JSON.parse(this.openState) as { keys: CamKey[]; track: string | null; markers: Marker[] };
-    this.path.keys = st.keys; this.camTrack = st.track; this.markers = st.markers; this.sel = -1;
-    if (this.mode === "dolly" && this.path.keys.length < 2) this.leaveDolly();
-    // undo steps from before the discard would bring its edits back half-way
-    this.undoStack = []; this.redoStack = [];
+    const st = JSON.parse(this.openState) as { track: string | null; markers: Marker[] };
+    this.camTrack = st.track; this.markers = st.markers;
+    // scene steps from before the discard would bring its edits back half-way; the campath / range steps stay, with the saved
+    // track and markers in them, and those that then change nothing are dropped
+    const keep = (steps: (CamStep | Snap)[]): CamStep[] => {
+      const out: CamStep[] = [];
+      let next = this.undoState(); // the state each step leads to, walking out from now
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const s = steps[i];
+        if (!("cam" in s)) continue;
+        const cam = JSON.stringify({ ...JSON.parse(s.cam), track: st.track, markers: st.markers });
+        if (cam !== next) { out.unshift({ ...s, cam }); next = cam; }
+      }
+      return out;
+    };
+    this.undoStack = keep(this.undoStack); this.redoStack = keep(this.redoStack);
     this.refreshDemo();
     this.setDirty(false);
     this.seek(this.time);
@@ -4204,9 +4216,7 @@ export class Theater {
     try {
       // everything this save writes, taken now: the demo itself takes it only once the file is written (Discard goes back to the last file)
       const d = this.net.demo, file = this.net.snapshot(), stage = JSON.stringify(this.stage()), ver = this.sceneVer, len = this.net.scene.len;
-      const st = this.path.keys.length || this.camTrack || this.markers.length
-        ? { ...(this.path.keys.length ? { campath: this.path.keys } : {}), ...(this.camTrack ? { track: this.camTrack } : {}), ...(this.markers.length ? { markers: this.markers } : {}) }
-        : undefined;
+      const st = this.camTrack || this.markers.length ? { ...(this.camTrack ? { track: this.camTrack } : {}), ...(this.markers.length ? { markers: this.markers } : {}) } : undefined;
       const out: Demo = { ...d, ...file, stage: st };
       const edits = demoEdits(out); // what this save writes, not an edit made while it runs
       await saveDemo(out);

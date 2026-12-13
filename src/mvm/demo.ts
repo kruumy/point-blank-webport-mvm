@@ -1,7 +1,6 @@
 import type { HeadEquip } from "../game/actorEquip";
 import type { HitEvent, KillEvent, PlayerState, ThrowEvent } from "../game/netAdapter";
 import type { ActorDef, Chan, Interp, KeyVals } from "./scene";
-import type { CamKey } from "./campath";
 
 /** [RECRIADO] Point Blank has no demo format: a demo here is what a guest of the match receives (net/battle.ts), the
  * PlayerState of every actor and the reliable events, stamped with the match clock. One gzip'd JSON line per record
@@ -36,8 +35,8 @@ export interface DemoHeader {
   actors?: ActorDef[];
   /** [RECRIADO] scene: its set length (s); the demo runs to the later of it and its last record */
   len?: number;
-  /** [RECRIADO] theater camera work saved with the demo */
-  stage?: { campath?: CamKey[]; track?: string; markers?: Marker[] };
+  /** [RECRIADO] theater camera work saved with the demo (the campath never is: an older demo's `campath` is ignored) */
+  stage?: { track?: string; markers?: Marker[] };
 }
 /** [RECRIADO] a named time on the timeline (Blender's markers) */
 export interface Marker { t: number; name: string }
