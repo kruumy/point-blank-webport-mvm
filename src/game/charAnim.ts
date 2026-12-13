@@ -593,6 +593,10 @@ export class CharAnimator {
   deathClips(): string[] {
     return [...this.clips.keys()].filter((k) => /^(Stand|Sit)_Death/.test(k) || k === "death" || /^[^:]+:death:./.test(k)).sort();
   }
+  /** [RECRIADO] the theater death picker's previews pose a copy of the body with these */
+  clip(name: string): THREE.AnimationClip | undefined {
+    return this.clips.get(name);
+  }
 
   respawn(): void {
     if (this.death) {

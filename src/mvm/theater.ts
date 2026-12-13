@@ -20,7 +20,8 @@ import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
 import { renderOnTop } from "../render/onTop";
 import { renderPbShadows, withMatricesDone } from "../render/pbShadow";
-import { animSkelFor, charaChoices, preloadCharacters } from "../game/charModel";
+import { animSkelFor, charaChoices, preloadCharacters, type CharVisual } from "../game/charModel";
+import { DEATH_ASPECT, deathParts, deathPreview, disposeDeathPreview, type DeathPreview } from "./deathPicker";
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
 import { pbBotSpeed } from "../game/botMove";
@@ -346,6 +347,15 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .wcat{display:flex;flex-wrap:wrap;gap:3px;margin:0 2px 6px}#mvm .cmenu .wcat button{padding:2px 9px;border:1px solid var(--ln);border-radius:10px;font-size:11px;color:var(--mu)}#mvm .cmenu .wcat button.on{color:var(--am);border-color:var(--am)}#mvm .cmenu .wcat button.on::before{content:none}
 #mvm .wlist{overflow:auto;display:flex;flex-direction:column;min-height:0}#mvm .cmenu .wlist button{display:flex;align-items:center;gap:8px}#mvm .cmenu .wlist button.act{background:var(--bg3)}#mvm .wlist [hidden],#mvm .cmenu .wlist button[hidden]{display:none}
 #mvm .wbox{position:relative;width:60px;height:20px;flex:none}#mvm .wbox i{position:absolute}#mvm .wlist .wn{flex:1;overflow:hidden;text-overflow:ellipsis}#mvm .wlist em{font-style:normal;font-size:10.5px;color:var(--mu)}#mvm .cmenu h6{margin:4px 8px 2px;font-size:11px;font-weight:600;color:var(--mu)}#mvm .cmenu hr{border:0;border-top:1px solid var(--ln);margin:3px 0;width:100%}
+#mvm .cmenu:has(.dpick){max-height:86vh}#mvm .dpick{display:flex;flex-direction:column;gap:6px;padding:2px}
+#mvm .dhead{display:flex;gap:12px;align-items:stretch;position:sticky;top:-4px;z-index:1;background:var(--bg2);padding:4px 0 6px;border-bottom:1px solid var(--ln)}
+#mvm .dlive{flex:none;width:216px;height:162px;border-radius:4px;background:radial-gradient(ellipse at 50% 70%,#2c3238,#1a1d21 75%)}#mvm .dlive canvas{display:block}
+#mvm .dinfo{display:flex;flex-direction:column;gap:4px;flex:none;width:190px;padding-top:4px}#mvm .dinfo b{font-size:14px;color:var(--tx)}#mvm .dinfo span{font-size:11.5px;color:var(--mu);line-height:1.35}
+#mvm .cmenu .dauto{margin-top:auto;padding:5px 10px 5px 22px;border:1px solid var(--ln);border-radius:4px;white-space:normal}#mvm .cmenu .dauto.on{border-color:var(--am)}
+#mvm .dtabs{display:flex;gap:2px}#mvm .cmenu .dtabs button{padding:3px 12px;border-radius:3px;color:var(--mu)}#mvm .cmenu .dtabs button.on{color:var(--tx);background:var(--bg3)}#mvm .cmenu .dtabs button.on::before{content:none}
+#mvm .drow{display:flex;align-items:flex-start;gap:8px}#mvm .drow>b{flex:none;width:40px;padding-top:24px;font-size:11px;font-weight:600;color:var(--mu)}#mvm .drow>div{display:flex;flex-wrap:wrap;gap:4px;max-width:${6 * 96}px}
+#mvm .cmenu .dt{display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px;border:1px solid transparent;border-radius:4px;font-size:11px;color:var(--mu)}#mvm .cmenu .dt canvas{width:84px;height:63px;border-radius:3px;background:#1a1d21}
+#mvm .cmenu .dt:hover{background:var(--bg3);color:var(--tx)}#mvm .cmenu .dt.on{border-color:var(--am);color:var(--am)}#mvm .cmenu .dt.on::before{content:none}#mvm .cmenu .ddel{align-self:flex-start}
 #mvm .side button.pick{flex:1;min-width:0;display:flex;align-items:center;gap:6px;text-align:left}#mvm .pick .wn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mvm .pick em{font-style:normal;font-size:10.5px;color:var(--am)}#mvm .pick::after{content:"▾";color:var(--mu)}#mvm .pick[disabled]{color:var(--mu);cursor:default}#mvm .pick[disabled]:hover{background:var(--bg2)}
 #mvm .graph{margin-top:-6px}#mvm .graph[hidden]{display:none}#mvm canvas.ge{width:100%;height:150px;display:block;border-radius:3px;background:#121417;cursor:crosshair}
 #mvm .glanes{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--mu);padding-top:3px}#mvm .glanes label{display:flex;gap:4px;align-items:center}#mvm .glanes i{width:8px;height:8px;border-radius:2px;display:inline-block}
@@ -3267,26 +3277,80 @@ export class Theater {
       return;
     }
     if (R.c === "torsoAction") items.push("Action", ...ACTIONS.map(([v, label]) => ({ label, on: run.v === v, run: () => set("Action", { torsoAction: v }) })), "-");
-    const death = R.c === "alive" ? this.net.deathAt(A.id, run.a + 1e-3) : null;
-    // the clips are the character's; one not in the shot now lends its list from any body
-    const anim = (this.host.game.remotes.get(A.id) ?? this.host.game.remotes.values().next().value)?.charVisual.anim;
-    if (death && anim) {
-      const set = (clip: string | null) => this.sceneEdit("Death animation", [A.id], () => this.net.setDeathClip(death.key, clip));
-      const item = (c: string, label: string) => ({ label, on: death.clip === c, run: () => set(c) });
-      items.push("Death animation", { label: "By the hit's direction", on: typeof death.clip !== "string", run: () => set(null) });
-      // "<group>:death:<name>" clips under their group's heading, after Point Blank's own
-      const groups = new Map<string, string[]>();
-      for (const c of anim.deathClips()) {
-        const i = c.indexOf(":");
-        if (i < 0) items.push(item(c, c.replace(/_/g, " ")));
-        else groups.set(c.slice(0, i), [...(groups.get(c.slice(0, i)) ?? []), c]);
-      }
-      for (const [g, cs] of groups) items.push(g, ...cs.map((c) => item(c, c.slice(`${g}:death:`.length))));
-      items.push("-");
-    }
     // an Action block is whichever action it holds (zoom, plant, ...), not the row's noun
-    items.push({ label: `Delete ${R.c === "torsoAction" && typeof run.v === "string" ? ACTIONS.find(([v]) => v === run.v)?.[1].toLowerCase() ?? run.v : R.noun.replace(/^an? /, "")}`, run: () => this.deleteBlock(hit.row, run) });
-    this.menu(e, items);
+    const del = { label: `Delete ${R.c === "torsoAction" && typeof run.v === "string" ? ACTIONS.find(([v]) => v === run.v)?.[1].toLowerCase() ?? run.v : R.noun.replace(/^an? /, "")}`, run: () => this.deleteBlock(hit.row, run) };
+    const death = R.c === "alive" ? this.net.deathAt(A.id, run.a + 1e-3) : null;
+    // the clips are the character's; one not in the shot now lends its body from any other
+    const own = this.host.game.remotes.get(A.id), cv = (own ?? this.host.game.remotes.values().next().value)?.charVisual;
+    if (death && cv?.anim && cv.model) { this.deathMenu(e, A.id, death, cv.model, cv.anim, own?.charVisual === cv, del); return; }
+    this.menu(e, [...items, del]);
+  }
+
+  /**
+   * [RECRIADO] a death's animation: a tile per clip the body has, its fall ghosted (DeathPreview), the one under the pointer
+   * playing large; Point Blank's own by stance and the side the shot came from, a mod's "<group>:death:<name>" under its group.
+   * `mine`: the body is this player's own, so the clip it plays now is the hit's pick.
+   */
+  private deathMenu(e: At, id: string, death: { key: string; clip: string | number | null }, model: THREE.Object3D, anim: NonNullable<CharVisual["anim"]>, mine: boolean, del: { label: string; run: () => void }): void {
+    const names = anim.deathClips(), cur = typeof death.clip === "string" ? death.clip : null;
+    const set = (clip: string | null) => this.sceneEdit("Death animation", [id], () => this.net.setDeathClip(death.key, clip));
+    const items: MenuItem[] = [{ label: "By the hit's direction", on: !cur, run: () => set(null) }, del];
+    const label = (c: string): [string, string] => {
+      const p = deathParts(c), g = c.indexOf(":death:");
+      return p ? [`${p.kind}${p.take ? ` ${p.take}` : ""}`, `${p.sit ? "Crouching" : "Standing"}, shot from the ${p.dir.toLowerCase()}`] : g > 0 ? [c.slice(g + 7), c.slice(0, g)] : [c.replace(/_/g, " "), "Other"];
+    };
+    const tile = (c: string): string => {
+      items.push({ label: c, on: c === cur, run: () => set(c) });
+      return `<button data-cm="${items.length - 1}" data-clip="${esc(c)}" class="dt${c === cur ? " on" : ""}" title="${esc(c)}"><canvas></canvas><span>${esc(label(c)[0])}</span></button>`;
+    };
+    const pb = names.filter((c) => deathParts(c)), rest = names.filter((c) => !deathParts(c));
+    const pane = (sit: boolean) => `<div class="dpane" data-st="${+sit}"${sit === (deathParts(cur ?? "")?.sit ?? false) ? "" : " hidden"}>${["Front", "Back", "Left", "Right"].map((d) => {
+      const cs = pb.filter((c) => deathParts(c)!.sit === sit && deathParts(c)!.dir === d);
+      return cs.length ? `<div class="drow"><b>${d}</b><div>${cs.map(tile).join("")}</div></div>` : "";
+    }).join("")}</div>`;
+    const groups = new Map<string, string[]>();
+    for (const c of rest) groups.set(label(c)[1], [...(groups.get(label(c)[1]) ?? []), c]);
+    const sit = deathParts(cur ?? "")?.sit ?? false;
+    const html = `<div class="dpick"><div class="dhead"><div class="dlive"></div><div class="dinfo"><b></b><span></span>
+      <button data-cm="0" class="dauto${cur ? "" : " on"}">By the hit's direction</button></div></div>
+      ${pb.length ? `<div class="dtabs">${["Standing", "Crouching"].map((t, i) => `<button data-st="${i}" class="${+sit === i ? "on" : ""}">${t}</button>`).join("")}</div>${pane(false)}${pane(true)}` : ""}
+      ${[...groups].map(([g, cs]) => `<h6>${esc(g)}</h6><div class="drow"><div>${cs.map(tile).join("")}</div></div>`).join("")}
+      <hr><button data-cm="1" class="ddel">${esc(del.label)}</button></div>`;
+    this.menu(e, items, html);
+    const el = this.root.querySelector<HTMLElement>(".cmenu .dpick")!;
+    let pv: DeathPreview | null = null;
+    try { pv = deathPreview(model, new Map(names.flatMap((n) => { const c = anim.clip(n); return c ? [[n, c] as const] : []; })), 216); }
+    catch (err) { console.warn("[theater] death picker previews unavailable, names only", err); }
+    if (pv) {
+      const p = pv;
+      el.querySelector(".dlive")!.append(p.canvas);
+      this.menuOff = () => p.stop();
+      const k = Math.min(window.devicePixelRatio || 1, 2);
+      for (const b of el.querySelectorAll<HTMLElement>(".dt")) {
+        const c = b.querySelector("canvas")!;
+        c.width = Math.round(84 * k); c.height = Math.round((84 / DEATH_ASPECT) * k);
+        p.thumb(b.dataset.clip!, c);
+      }
+    }
+    // the hit's pick: the clip this body plays now, when it is this player's and the playhead is in this death
+    const picked = !cur && mine && this.net.deathAt(id, this.time)?.key === death.key ? anim.deathClip : null;
+    // c: the clip under the pointer, "" the hit's-direction button, null nothing (the death's own)
+    const info = (c: string | null) => {
+      const auto = c === "" || (c === null && !cur), shown = auto ? picked : c ?? cur;
+      const [name, line] = auto ? ["By the hit's direction", picked ? `Now: ${label(picked)[0].toLowerCase()}, ${label(picked)[1].toLowerCase()}` : "Falls away from where the shot hit, as in the game"] : label(shown!);
+      el.querySelector(".dinfo b")!.textContent = name;
+      el.querySelector(".dinfo span")!.textContent = line;
+      pv?.show(shown);
+    };
+    info(null);
+    el.addEventListener("pointerover", (ev) => { const b = (ev.target as HTMLElement).closest<HTMLElement>(".dt, .dauto"); if (b) info(b.dataset.clip ?? ""); });
+    el.addEventListener("pointerleave", () => info(null));
+    el.querySelector(".dtabs")?.addEventListener("click", (ev) => {
+      const st = (ev.target as HTMLElement).closest<HTMLElement>("[data-st]")?.dataset.st;
+      if (st === undefined) return;
+      for (const x of el.querySelectorAll<HTMLElement>(".dtabs button")) x.classList.toggle("on", x.dataset.st === st);
+      for (const x of el.querySelectorAll<HTMLElement>(".dpane")) x.hidden = x.dataset.st !== st;
+    });
   }
 
   /** right-click on a key row's diamond: its row's blend or delete; on a picked one, for all picked */
@@ -3343,6 +3407,8 @@ export class Theater {
   /** a menu of `items` at the pointer; `body`, given, is its markup instead (its [data-cm] buttons run items by index) */
   private menu(e: At, items: MenuItem[], body?: string): void {
     const el = this.root.querySelector<HTMLElement>(".cmenu")!, z = this.uiZoom;
+    this.menuOff?.();
+    this.menuOff = null;
     this.menuItems = items;
     el.style.minWidth = "";
     el.innerHTML = body ?? items.map((it, i) => (typeof it !== "string" ? `<button data-cm="${i}" class="${it.on ? "on" : ""}">${esc(it.label)}</button>` : it === "-" ? "<hr>" : `<h6>${esc(it)}</h6>`)).join("");
@@ -3351,7 +3417,9 @@ export class Theater {
     el.style.left = `${Math.max(0, Math.min(e.clientX, window.innerWidth - el.offsetWidth * z)) / z}px`;
     el.style.top = `${Math.max(0, Math.min(e.clientY, window.innerHeight - el.offsetHeight * z)) / z}px`;
   }
-  private closeMenu(): void { this.root.querySelector<HTMLElement>(".cmenu")!.hidden = true; this.menuItems = []; this.menuSel = null; }
+  private closeMenu(): void { this.root.querySelector<HTMLElement>(".cmenu")!.hidden = true; this.menuItems = []; this.menuSel = null; this.menuOff?.(); this.menuOff = null; }
+  /** what the open menu holds that needs letting go (the death picker's renderer) */
+  private menuOff: (() => void) | null = null;
   /** the select whose options the menu shows */
   private menuSel: HTMLSelectElement | null = null;
 
@@ -4251,6 +4319,8 @@ export class Theater {
     this.post?.dispose();
     this.passes?.dispose();
     this.hudCap.dispose();
+    this.closeMenu();
+    disposeDeathPreview();
     for (const k of ["opacity", "inset", "width", "height", "transform-origin", "transform"]) document.getElementById("pbhud")?.style.removeProperty(k);
     this.cancelRender = true;
     this.ac.abort();
