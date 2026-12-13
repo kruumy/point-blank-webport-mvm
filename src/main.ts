@@ -294,8 +294,8 @@ export async function startGame(opts: StartGameOptions = {}): Promise<GameHandle
     localTeam: opts.localTeam,
     localName: opts.localName,
     localRank: opts.localRank,
-    // the theater's clock is the demo's: no kill / time limit ends it
-    match: opts.theater ? { killLimit: 0, timeLimit: 1e9, endScreen: Infinity } : opts.match,
+    // the theater's clock is the demo's: no kill / time limit ends it, and no countdown (only a live match scores its kills)
+    match: opts.theater ? { killLimit: 0, timeLimit: 1e9, endScreen: Infinity, countdown: 0 } : opts.match,
     onMatchEnd: opts.onMatchEnd,
     onLeave: opts.onLeave,
     respawnInventory: opts.respawnInventory,

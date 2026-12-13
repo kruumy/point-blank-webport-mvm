@@ -116,7 +116,7 @@ export class Scene {
     this.actors.clear(); this.events = []; this.compiled.clear(); this.thrown.clear(); this.chanIdx.clear(); this.pristine.clear();
     this.len = len;
     this.orig = recs;
-    this.nextO = recs.length;
+    this.nextO = Math.max(this.nextO, recs.length); // never back: undoing a Discard brings back keys numbered before it
     recs.forEach((r, o) => {
       if (r.k === "state") this.actor(r.s).keys.push({ t: r.t, v: splitPos(r.s as KeyIn), rec: true, ...(r.ips ? { ips: r.ips } : {}), o });
       else if (r.k !== "key") this.events.push({ r, o });

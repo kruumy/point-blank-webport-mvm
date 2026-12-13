@@ -79,7 +79,8 @@ function modelSections(charas: readonly CharaChoice[], familyOf: Record<string, 
 }
 /** the selection, kept with each undo step (Blender); cam: indices into that step's nodes */
 type Picks = { actor: string | null; multi: string[]; keys: { r: number; o: number }[]; blocks: { r: number; a: number; b: number }[]; sel: number; cam: number[]; graph?: GPick[] };
-type Snap = SceneSnap & { edits: string; io: [number, number]; label?: string; pick?: Picks };
+/** stage: the camera track and markers as JSON, on a step that changes them too (Discard) */
+type Snap = SceneSnap & { edits: string; io: [number, number]; label?: string; pick?: Picks; stage?: string; clean?: number };
 /** a campath / range undo step: its state as JSON (compared to tell a no-op) and the selection then */
 type CamStep = { cam: string; pick: Picks };
 /** a death a block edit moved: where it started, its clip, and where it starts now (each block moves by its own amount) */
@@ -578,6 +579,8 @@ export class Theater {
   private clip: { keys: { t: number; v: KeyVals; ips?: Key["ips"] }[]; blocks: { row: number; a: number; b: number; v: KeyVals }[] } = { keys: [], blocks: [] };
   /** the scene length as last saved (the file's records and made actors are the demo's own until a save): Discard goes back to it */
   private savedLen = 0;
+  /** saves so far: an undo step whose `clean` equals it leads back to the file as last saved */
+  private saves = 0;
   /** the demo edits as last saved: Discard goes back to them */
   private savedEdits: string;
   /** a held Ctrl + arrow: its way, when it steps next (performance.now ms), and whether it went back by rough seeks */
@@ -930,6 +933,7 @@ export class Theater {
       if (s.pick) this.setPicks(s.pick);
       this.toast(`${redo ? "Redo" : "Undo"}${s.label ? `: ${s.label}` : ""}`, 900);
       this.sceneChanged();
+      if (s.clean === this.saves) this.setDirty(false); // back to the file as saved (a redone Discard)
       return;
     }
     (redo ? this.undoStack : this.redoStack).push({ cam: this.undoState(), pick: this.picksNow() });
@@ -1096,9 +1100,11 @@ export class Theater {
   }
   /** puts a scene undo step back; returns what they were */
   private restoreSnap(s: Snap): Snap {
-    const now = { ...this.net.scene.restore(s), edits: demoEdits(this.net.demo), io: [this.inPt, this.outPt] as [number, number], label: s.label };
+    const now = { ...this.net.scene.restore(s), edits: demoEdits(this.net.demo), io: [this.inPt, this.outPt] as [number, number], label: s.label,
+      ...(s.stage ? { stage: JSON.stringify(this.stage()) } : {}), ...(this.unsaved() ? {} : { clean: this.saves }) };
     this.setEdits(s.edits);
     [this.inPt, this.outPt] = s.io;
+    if (s.stage) ({ track: this.camTrack, markers: this.markers } = JSON.parse(s.stage) as { track: string | null; markers: Marker[] });
     return now;
   }
   /** the demo edits as demoEdits wrote them, each changed one set back through DemoNet */
@@ -4139,39 +4145,26 @@ export class Theater {
     for (const a of ["save", "discard"]) { const el = this.root.querySelector<HTMLElement>(`[data-a="${a}"]`); if (el) el.style.display = v ? "" : "none"; }
   }
 
-  /** back to the edits last saved: each one set back through DemoNet, then the seek replays the bodies with them */
+  /** back to the edits last saved, as one undo step: each edit set back through DemoNet, then the seek replays the bodies with them */
   private discard(): void {
-    const d = this.net.demo;
+    const d = this.net.demo, sc = this.net.scene;
+    // every actor on either side: those only the save has come back from nothing on undo
+    const s = { ...this.snapNow([...sc.actors.keys()], "Discard"), stage: JSON.stringify(this.stage()) };
     this.setEdits(this.savedEdits);
     // the scene as the file holds it (the demo's records are the last save's)
-    this.net.scene.load(d.recs, d.actors, this.savedLen);
-    this.net.rebuild();
-    this.sceneVer++;
-    if (!this.selActor()) this.actorSel = null;
-    this.actorMulti = this.actorMulti.filter((x) => this.net.scene.actors.has(x));
-    this.keySel = []; this.dsBlocks = [];
-    // the camera work as saved
-    const st = JSON.parse(this.openState) as { track: string | null; markers: Marker[] };
-    this.camTrack = st.track; this.markers = st.markers;
-    // scene steps from before the discard would bring its edits back half-way; the campath / range steps stay, with the saved
-    // track and markers in them, and those that then change nothing are dropped
-    const keep = (steps: (CamStep | Snap)[]): CamStep[] => {
-      const out: CamStep[] = [];
-      let next = this.undoState(); // the state each step leads to, walking out from now
-      for (let i = steps.length - 1; i >= 0; i--) {
-        const s = steps[i];
-        if (!("cam" in s)) continue;
-        const cam = JSON.stringify({ ...JSON.parse(s.cam), track: st.track, markers: st.markers });
-        if (cam !== next) { out.unshift({ ...s, cam }); next = cam; }
-      }
-      return out;
-    };
-    this.undoStack = keep(this.undoStack); this.redoStack = keep(this.redoStack);
-    this.refreshDemo();
+    sc.load(d.recs, d.actors, this.savedLen);
+    for (const id of sc.actors.keys()) if (!s.actors.some(([x]) => x === id)) s.actors.push([id, null]);
+    ({ track: this.camTrack, markers: this.markers } = JSON.parse(this.openState) as { track: string | null; markers: Marker[] });
+    this.undoStack.push(s);
+    if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoStack = [];
+    // the picks first, so the redraws draw none that is gone (a key's order number is reused by the file's)
+    this.actorMulti = this.actorMulti.filter((x) => sc.actors.has(x));
+    this.keySel = []; this.dsKeys = []; this.dsBlocks = [];
+    if (this.actorSel && !sc.actors.has(this.actorSel)) { this.actorSel = null; this.setOutline(null); }
+    this.sceneChanged();
     this.setDirty(false);
-    this.seek(this.time);
-    this.drawSide(); // the player list's names
-    this.toast("Changes discarded");
+    this.toast("Changes discarded (Ctrl+Z brings them back)");
   }
 
   /** the dock pulled up by `pull` px and the side panel `side` px wide, kept inside the window (the viewport keeps a third of it) */
@@ -4224,6 +4217,7 @@ export class Theater {
       this.savedEdits = edits;
       this.savedLen = len;
       this.openState = stage;
+      this.saves++;
       this.setDirty(demoEdits(d) !== edits || this.sceneVer !== ver);
       this.toast("Demo saved");
     } catch (e) {
