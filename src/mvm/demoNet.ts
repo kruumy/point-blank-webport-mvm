@@ -25,8 +25,9 @@ export class DemoNet implements NetAdapter {
   private readonly tracks = new Map<string, { t: number[]; s: PlayerState[] }>();
   /** every death in the demo: its first and last dead state and the records that carry its pick */
   private readonly deaths: Death[] = [];
-  /** kills ahead of their victim's death: killing there, the alive states after would stand it up to die again */
-  private early = new WeakSet<KillEvent>();
+  /** kills ahead of their victim's death, or apart from any with the victim alive after: killing there, the alive states after would stand
+   * the body up to die again at its dead block (a moved kill or death); the states own the body, these are kill-feed lines */
+  private feedOnly = new WeakSet<KillEvent>();
 
   readonly demo: Demo;
   /** [RECRIADO] what the demo is made of (keys, actors, events); the theater edits it, rebuild() plays the change */
@@ -48,7 +49,7 @@ export class DemoNet implements NetAdapter {
     demo.len = this.scene.len || undefined;
     demo.dur = this.scene.dur(this.recs);
     this.cursor = 0;
-    this.tracks.clear(); this.deaths.length = 0; this.early = new WeakSet(); this.leaves.clear(); this.leaveAt.clear(); this.equipAt.clear(); this.stateAt.clear();
+    this.tracks.clear(); this.deaths.length = 0; this.feedOnly = new WeakSet(); this.leaves.clear(); this.leaveAt.clear(); this.equipAt.clear(); this.stateAt.clear();
     this.recT.length = 0; this.throws.length = 0; this.props.length = 0; this.segments.clear(); this.heldCache.clear(); this.rosterList = null;
     const dead = new Map<string, Death>(); // actor -> the death in progress
     const push = <T>(m: Map<string, T[]>, id: string, v: T) => { const l = m.get(id); if (l) l.push(v); else m.set(id, [v]); };
@@ -88,7 +89,9 @@ export class DemoNet implements NetAdapter {
       const h = lastHit.get(r.e.victimId);
       if (d) d.kind = r.e.headshot || r.e.weapon === "Queda" ? "H" : h && r.t - h.t < 1.5 && h.explosion ? "B" : "A";
       if (d) d.carriers.push(r.e);
-      if (d && d.t - r.t > 0.1) this.early.add(r.e);
+      // no death of its own: it kills only where no state comes after it (a demo cut on the kill, a victim who left)
+      const tr = this.tracks.get(r.e.victimId), next = tr?.s[firstAfter(tr.t, r.t)];
+      if (d ? d.t - r.t > 0.1 : next?.alive) this.feedOnly.add(r.e);
     }
     this.applyDeaths();
   }
@@ -231,7 +234,7 @@ export class DemoNet implements NetAdapter {
       switch (r.k) {
         case "state": { const s = this.withChara(r.s); for (const f of this.state) f(s); break; }
         case "hit": { const e = { ...r.e, point: this.scene.hitPoint(r.e, r.t) }; for (const f of this.hit) f(e); break; }
-        case "kill": { const e = this.early.has(r.e) ? { ...r.e, feedOnly: true } : r.e; for (const f of this.kill) f(e); break; }
+        case "kill": { const e = this.feedOnly.has(r.e) ? { ...r.e, feedOnly: true } : r.e; for (const f of this.kill) f(e); break; }
         case "throw": for (const f of this.thrown) f(r.e); break;
         case "prop": for (const f of this.prop) f(r.i); break;
         case "leave": for (const f of this.leave) f(r.id); break;

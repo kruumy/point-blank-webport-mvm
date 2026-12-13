@@ -103,6 +103,8 @@ export class Scene {
     return !this.orig;
   }
   private readonly chanIdx = new Map<string, Map<Chan, number[]>>();
+  /** per channel index: the keys that start a death, and the user's position keys (gone with the index they were built from) */
+  private readonly bodyIdx = new WeakMap<Map<Chan, number[]>, { starts: number[]; placed: number[] }>();
   /** actors whose keys are all recorded states and unedited: they play the recorded records as they are */
   private readonly pristine = new Set<string>();
 
@@ -244,7 +246,8 @@ export class Scene {
       else if (c in DEFAULTS) w[c] = (DEFAULTS as Record<string, unknown>)[c];
     }
     const xyz = w as unknown as Record<"x" | "y" | "z", number>;
-    s.pos = [xyz.x, xyz.y, xyz.z];
+    // [INFERIDO] a body lies where it fell, as every recording has it (a dead player's position stays put): a moved death too
+    s.pos = (!s.alive && this.posAt(a, this.bodyFrom(a, t))) || [xyz.x, xyz.y, xyz.z];
     delete (w as Partial<typeof w>).x; delete (w as Partial<typeof w>).y; delete (w as Partial<typeof w>).z;
     // the moving body's legs: from its path, unless a key of the user's says otherwise
     const auto = AUTO.filter((c) => !this.userSet(a, c, t));
@@ -257,7 +260,24 @@ export class Scene {
       if (auto.includes("running")) s.running = moving && sp > WALK;
       if (auto.includes("moveDir")) s.moveDir = moveDir8(vel, s.yaw);
     }
+    if (!s.alive) s.vel = [0, 0, 0]; // the held body: its path's speed is no motion of its own
     return s;
+  }
+
+  /** [INFERIDO] where the body `a` is dead in at t lies from: its death's first key, or a later position key of the user's in it (the body moved) */
+  private bodyFrom(a: SceneActor, t: number): number {
+    const m = this.index(a), K = a.keys;
+    let b = this.bodyIdx.get(m);
+    if (!b) {
+      const L = m.get("alive") ?? [];
+      this.bodyIdx.set(m, b = {
+        starts: L.filter((i, j) => K[i].v.alive === false && (j === 0 || K[L[j - 1]].v.alive !== false)),
+        placed: K.flatMap((k, i) => (!k.rec && AXES.some((c) => k.v[c] !== undefined) ? [i] : [])),
+      });
+    }
+    const j = lastAtOrBefore(K, b.starts, t), p = lastAtOrBefore(K, b.placed, t);
+    if (j < 0) return t; // dead before any key says so: no fall to hold
+    return Math.max(K[b.starts[j]].t, p < 0 ? -Infinity : K[b.placed[p]].t);
   }
 
   /** the key of the user's in effect for channel c at t (its last one at or before t) */

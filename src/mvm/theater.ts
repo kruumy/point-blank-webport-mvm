@@ -3196,16 +3196,15 @@ export class Theater {
     if (R.c === "firing" && !d.copy) this.clearFire(id, d.run.a, to);
     // a death's start dragged takes its kill along too: apart, the kill would kill and the alive states stand the body back up
     if (d.copy || (!body && !(R.c === "alive" && d.mode === "a"))) return clips;
-    // what the block did moves with it: a burst's hits and kill, a death's kill-feed line; a recorded body lies where it fell
+    // what the block did moves with it: a burst's hits and kill, a death's kill-feed line (the body lies where it falls: Scene.stateAt)
     const own = (r: DemoRecord) => R.c === "firing" ? (r.k === "hit" && r.e.attackerId === id) || (r.k === "kill" && r.e.killerId === id) || (r.k === "throw" && r.e.actorId === id && r.e.state === "throw") : R.c === "alive" && r.k === "kill" && r.e.victimId === id;
-    // a death's kill: the one demoNet pairs with it (up to 1 s before), set back just ahead of it (a kill left apart is caught up again)
+    // a death's kill: the one demoNet pairs with it (up to 1 s before), set back just ahead of it (a kill left apart only shows in the feed)
     const lo = R.c === "alive" ? d.run.a - 1 : d.run.a, hi = R.c === "alive" ? d.run.a + 0.25 : d.run.b + 0.15;
     const kt = (t: number) => (R.c === "alive" ? d.da - Math.min(Math.max(d.run.a - t, 0), 0.05) : t + dt);
     const moved = new Set(sc.events.flatMap((e) => (own(e.r) && e.r.t >= lo && e.r.t <= hi ? [e.r] : [])));
     for (const r of [...moved]) { const b = r.k === "throw" ? this.boomOf(r) : undefined; if (b) moved.add(b); }
     sc.events = sc.events.map((e) => (moved.has(e.r) ? { r: { ...e.r, t: r3(Math.max(0, kt(e.r.t))) }, o: e.o } : e)).sort((p, q) => p.r.t - q.r.t || p.o - q.o);
     sc.touchEvents();
-    if (R.c === "alive" && !A.made) sc.setRange(id, d.da, Math.max(d.da, r3(d.db - 0.001)), { pos: [...sc.stateAt(A, d.da).pos] as Vec3, vel: [0, 0, 0] });
     return clips;
   }
 
