@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { constants as zconst, gunzip } from "node:zlib";
 import { basename, join, resolve } from "node:path";
 import type { DemoInfo } from "../src/mvm/demo.ts";
+import type { AeCameraKey, CameraOrigin } from "../src/mvm/aeCamera.ts";
 import { deltaDecode, deltaValid } from "../src/mvm/frameDelta.ts";
 import { listMods, overlayDirs, overlayFile, saveOrder, serveAsset, serveModCode } from "./mods.ts";
 
@@ -38,6 +39,8 @@ interface Job {
   next: number; pending: Map<number, { data: Buffer; written: () => void }>; writing: boolean;
   /** frames come as deltas of the one before (src/mvm/frameDelta.ts): the last frame written, zeros before the first */
   prev: Uint8Array;
+  /** the render's After Effects camera (cameras), kept alive by this job's frames */
+  camera: string | null;
   idle?: ReturnType<typeof setTimeout>;
 }
 // a page that went away mid-render (reload, closed tab) sends no end: its ffmpeg is finished with the frames it got
@@ -45,8 +48,48 @@ const IDLE_MS = 120_000;
 function keepAlive(jid: string, job: Job): void {
   clearTimeout(job.idle);
   job.idle = setTimeout(() => { jobs.delete(jid); job.proc.stdin.end(); }, IDLE_MS);
+  if (job.camera) cameraAlive(job.camera);
 }
 const jobs = new Map<string, Job>();
+/** a render's After Effects camera (src/mvm/aeCamera.ts), written when the page sends its keys at the end */
+interface CameraJob { file: string; name: string; w: number; h: number; fps: number; idle?: ReturnType<typeof setTimeout> }
+const cameras = new Map<string, CameraJob>();
+// as the ffmpeg jobs: a page gone mid-render never sends the keys. A camera-only render has no frames to refresh it: it gets an hour,
+// more than its 2,000,000-key cap takes (it draws nothing: about 900 frames a second measured)
+const CAMERA_ONLY_MS = 3_600_000;
+function cameraAlive(id: string, ms = IDLE_MS): void {
+  const c = cameras.get(id);
+  if (!c) return;
+  clearTimeout(c.idle);
+  c.idle = setTimeout(() => cameras.delete(id), ms);
+}
+
+/** [RECRIADO] an After Effects script: a one-node camera keyed every frame, added to the open comp */
+function aeCameraJsx(c: CameraJob, origin: CameraOrigin, keys: AeCameraKey[]): string {
+  return `// Point Blank theater camera (${c.w} x ${c.h}, ${c.fps} fps, ${keys.length} frames). In After Effects, open the comp,
+// then File > Scripts > Run Script File and pick this file: it adds the camera, keyed from the comp's start.
+// 1 px is 1 cm and ${origin === "map" ? "the map's origin" : "the camera's first frame"} is at the frame's centre; the comp should be ${c.w} x ${c.h} for it to line up.
+(function () {
+  var comp = app.project.activeItem;
+  if (!(comp instanceof CompItem)) { alert("Open a comp first: the camera goes into it."); return; }
+  var K = ${JSON.stringify(keys.map((k) => k.map((v) => +v.toFixed(4))))};
+  var t = [], p = [], o = [], z = [], i;
+  for (i = 0; i < K.length; i++) { t.push(i / ${c.fps}); p.push([K[i][0], K[i][1], K[i][2]]); o.push([K[i][3], K[i][4], K[i][5]]); z.push(K[i][6]); }
+  app.beginUndoGroup("Point Blank camera");
+  // named as the render's files (<name><n>_camera), and as long as its keys
+  var cam = comp.layers.addCamera(${JSON.stringify(c.name)}, [${c.w / 2}, ${c.h / 2}]);
+  cam.inPoint = 0;
+  cam.outPoint = Math.min(K.length / ${c.fps}, comp.duration);
+  cam.autoOrient = AutoOrientType.NO_AUTO_ORIENT;
+  cam.property("ADBE Transform Group").property("ADBE Position").setValuesAtTimes(t, p);
+  cam.property("ADBE Transform Group").property("ADBE Orientation").setValuesAtTimes(t, o);
+  cam.property("ADBE Camera Options Group").property("ADBE Camera Zoom").setValuesAtTimes(t, z);
+  app.endUndoGroup();
+})();
+`;
+}
+export const isCameraKeys = (v: unknown): v is AeCameraKey[] => Array.isArray(v) && v.length >= 1 && v.length <= 2_000_000
+  && v.every((k) => Array.isArray(k) && k.length === 7 && k.every(Number.isFinite));
 
 // the demo browser asks for every listed demo: each file is read once per change, not on every open
 const infoCache = new Map<string, { mtime: number; size: number; info: DemoInfo }>();
@@ -168,21 +211,28 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (name === "start") {
       // passes: the theater's render passes (src/mvm/passes.ts), one ffmpeg each, fed the same frame numbers
       type Pass = { name: string; input: keyof typeof BYTES_PER_PIXEL; alpha: boolean };
-      const o = JSON.parse((await body(req)).toString("utf8")) as { w: number; h: number; fps: number; codec: string; name: string; passes: Pass[] };
+      // camera: also an After Effects script of the render's camera (the passes may then be none)
+      const o = JSON.parse((await body(req)).toString("utf8")) as { w: number; h: number; fps: number; codec: string; name: string; passes: Pass[]; camera: boolean };
       const codec = CODECS[o.codec];
       const ok = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
       const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && Object.hasOwn(BYTES_PER_PIXEL, p.input) && typeof p.alpha === "boolean";
       if (!codec || !ok(o.w, 16, 7680) || !ok(o.h, 16, 4320) || o.w % 2 || o.h % 2 || !ok(o.fps, 1, 1000) || !safe(o.name)
-        || !Array.isArray(o.passes) || !ok(o.passes.length, 1, 8) || !o.passes.every(passOk) || new Set(o.passes.map((p) => p.name)).size !== o.passes.length) return send(res, 400, { error: "bad render settings" });
-      if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
+        || typeof o.camera !== "boolean" || !Array.isArray(o.passes) || !ok(o.passes.length, o.camera ? 0 : 1, 8) || !o.passes.every(passOk) || new Set(o.passes.map((p) => p.name)).size !== o.passes.length) return send(res, 400, { error: "bad render settings" });
+      if (o.passes.length && spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
       mkdirSync(DIRS.movies, { recursive: true });
       const fileOf = (n: number, p: Pass) => join(DIRS.movies, `${o.name}${n}${p.name === "default" ? "" : `_${p.name}`}.${codec.ext}`);
       // a number any file of an earlier or running render holds is taken, whatever its passes were: one number, one render, never overwritten
       // lower case: Windows file names are case-insensitive; running renders: their ffmpeg may not have made the file yet
-      const lc = o.name.toLowerCase(), names = [...readdirSync(DIRS.movies), ...[...jobs.values()].map((j) => basename(j.file))];
+      const lc = o.name.toLowerCase(), names = [...readdirSync(DIRS.movies), ...[...jobs.values(), ...cameras.values()].map((j) => basename(j.file))];
       const taken = new Set(names.map((f) => f.toLowerCase()).filter((f) => f.startsWith(lc)).map((f) => /^(\d+)[._]/.exec(f.slice(lc.length))?.[1]));
       let n = 1;
       while (taken.has(String(n))) n++;
+      let camera: string | null = null;
+      if (o.camera) {
+        camera = Math.random().toString(36).slice(2);
+        cameras.set(camera, { file: join(DIRS.movies, `${o.name}${n}_camera.jsx`), name: `${o.name}${n}_camera`, w: o.w, h: o.h, fps: o.fps });
+        cameraAlive(camera, o.passes.length ? IDLE_MS : CAMERA_ONLY_MS);
+      }
       const started = o.passes.map((p) => {
         const file = fileOf(n, p);
         // a matte survives only in the 4444 profiles' alpha plane
@@ -190,7 +240,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         const proc = spawn("ffmpeg", ["-y", "-f", "rawvideo", "-pix_fmt", p.input, "-s", `${o.w}x${o.h}`, "-r", String(o.fps), "-i", "-",
           "-vf", "vflip", ...args, "-r", String(o.fps), file]);
         const job: Job = { proc, file, log: "", done: new Promise((ok) => { proc.on("close", (c) => ok(c ?? -1)); proc.on("error", () => ok(-1)); }), next: 0, pending: new Map(), writing: false,
-          prev: new Uint8Array(o.w * o.h * BYTES_PER_PIXEL[p.input]) };
+          prev: new Uint8Array(o.w * o.h * BYTES_PER_PIXEL[p.input]), camera };
         proc.on("error", (e) => { job.log += `\n${String(e)}`; }); // a failed spawn: unhandled, it would take the dev server down
         proc.stderr.on("data", (d: Buffer) => { job.log = (job.log + d.toString()).slice(-4000); });
         proc.stdin.on("error", () => {}); // ffmpeg died: the next frame / end reports it
@@ -199,7 +249,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         keepAlive(jid, job);
         return { id: jid, file };
       });
-      return send(res, 200, { jobs: started });
+      return send(res, 200, { jobs: started, camera });
+    }
+    const cam = cameras.get(id);
+    if (cam && (name === "camera" || name === "abort")) {
+      cameras.delete(id);
+      clearTimeout(cam.idle);
+      if (name === "abort") return send(res, 200);
+      let b: { origin?: unknown; keys?: unknown };
+      try { b = JSON.parse((await body(req)).toString("utf8")) as typeof b; } catch { return send(res, 400, { error: "not JSON" }); }
+      const { origin, keys } = b ?? {};
+      if ((origin !== "map" && origin !== "start") || !isCameraKeys(keys)) return send(res, 400, { error: "camera: { origin: map | start, keys: [x, y, z, orientation x, y, z, zoom] per frame }" });
+      writeFileSync(cam.file, aeCameraJsx(cam, origin, keys), { flag: "wx" }); // wx: one number, one render, never overwritten
+      return send(res, 200, { file: cam.file });
     }
     const job = jobs.get(id);
     if (!job) return send(res, 404, { error: "no such render" });

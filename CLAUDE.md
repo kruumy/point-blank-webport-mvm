@@ -41,6 +41,7 @@ node --test scripts/test/modMerge.test.ts  # theater mod JSON merge
 node --test scripts/test/glbPatch.test.ts  # theater mod GLB patches
 node --test scripts/test/mods.test.ts      # theater mod conflict claims
 node --test scripts/test/frameDelta.test.ts  # theater render frame deltas
+node --test scripts/test/aeCamera.test.ts    # theater render's After Effects camera
 ```
 
 Smoke scripts in `scripts/dev/` and `src/**/dev/` import client code. Some need the generated assets. `npm run build` runs the typecheck first.

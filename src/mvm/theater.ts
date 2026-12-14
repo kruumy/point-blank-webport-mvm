@@ -14,6 +14,7 @@ import { jsonOnce } from "../jsonOnce";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
 import { DOF_REF, Post, type DofParams } from "./post";
+import { aeCameraKey, type AeCameraKey, type CameraOrigin } from "./aeCamera";
 import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName, type PixelFormat } from "./passes";
 import type { UploadIn, UploadOut } from "./frameUpload.worker";
 import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
@@ -267,6 +268,10 @@ const PASS_INFO: Record<PassName, { label: string; note: (alpha: boolean) => str
   wireframe: { label: "Wireframe", note: () => "Mesh edges on black, hidden lines removed",
     swatch: () => svg(`<rect width="30" height="20" fill="#050505"/><path d="M2 18L10 3l8 15zM10 3l16 3-8 12 10-1-2-11" fill="none" stroke="#e8e8e8" stroke-width=".8"/>`) },
 };
+// the camera row: a movie camera on its tripod, over the dark of a 3D viewport
+const CAMERA_SWATCH = svg(`<rect width="30" height="20" fill="#20242b"/><path d="M0 16h30M6 20l4-4m10 0l4 4" stroke="#3a404a" stroke-width=".7"/>
+  <rect x="8" y="6" width="11" height="7" rx="1" fill="#9aa3ad"/><path d="M19 8.2l4.5-2.2v7l-4.5-2.2z" fill="#c9ced6"/><circle cx="11" cy="4.4" r="1.9" fill="#6c7480"/><circle cx="15.6" cy="4.4" r="1.9" fill="#6c7480"/>
+  <path d="M13.5 13v3.4M13.5 16.4l-3 3.2m3-3.2l3 3.2" stroke="#9aa3ad" stroke-width=".9"/>`);
 /** layers only first person draws: his gun and his HUD */
 const povOnly = (p: PassName) => p === "viewmodel" || p === "hud";
 const LINK = `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 9.5l3-3M7 4.5l1.3-1.3a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.3 1.3a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8"/></svg>`;
@@ -1694,7 +1699,7 @@ export class Theater {
   }
 
   // ---- render ----
-  private renderOpts = { w: 1920, h: 1080, fps: 500, codec: "prores422lt", name: "", passes: ["world"] as PassName[], joined: ["players", "effects", "viewmodel"] as PassName[], depthRange: 50, hudScale: 100 };
+  private renderOpts = { w: 1920, h: 1080, fps: 500, codec: "prores422lt", name: "", passes: ["world"] as PassName[], joined: ["players", "effects", "viewmodel"] as PassName[], depthRange: 50, hudScale: 100, camera: false, camOrigin: "map" as CameraOrigin };
 
   /** [RECRIADO] the game's stage at the output's shape in the viewport slot (the window with the UI hidden): the preview is the render's frame */
   private layout(): void {
@@ -1722,20 +1727,21 @@ export class Theater {
     const a = this.inPt, b = this.outPt;
     if (b <= a) { this.toast("Set an in / out range first (B / N)"); return; }
     const name = this.movieName();
-    const passes = this.recorded();
-    if (!passes.length) { this.toast("Pick at least one pass"); return; }
+    const passes = this.recorded(), withCam = this.renderOpts.camera;
+    if (!passes.length && !withCam) { this.toast("Pick at least one pass"); return; }
     // a stream without alpha goes as rgb24: what ffmpeg would keep of rgba, a quarter fewer bytes to upload
     const streams = passes.map((p) => {
       const alpha = this.mattePass(p) && this.alphaFormat(), input: PixelFormat = p === "depth" ? "gray16le" : alpha ? "rgba" : "rgb24";
       return { name: this.layersOf(p).join("-"), input, alpha };
     });
-    const start = await fetch(`${DEMO_API}/render/start`, { method: "POST", body: JSON.stringify({ w, h, fps, codec: this.renderOpts.codec, name, passes: streams }) });
+    const start = await fetch(`${DEMO_API}/render/start`, { method: "POST", body: JSON.stringify({ w, h, fps, codec: this.renderOpts.codec, name, passes: streams, camera: withCam }) });
     if (start.status === 503) {
       window.alert("Rendering needs ffmpeg, and none was found on PATH.\n\nInstall it (for example: winget install Gyan.FFmpeg), then restart start_server.cmd.");
       return;
     }
     if (!start.ok) { this.toast(`Render failed to start: ${await start.text()}`); return; }
-    const { jobs } = await start.json() as { jobs: { id: string; file: string }[] };
+    const { jobs, camera: camJob } = await start.json() as { jobs: { id: string; file: string }[]; camera: string | null };
+    const camKeys: AeCameraKey[] = [];
     const { renderer, camera } = this.host;
     const ratio = renderer.getPixelRatio(), audio = THREE.AudioContext.getContext();
     this.rendering = true;
@@ -1797,15 +1803,18 @@ export class Theater {
         else { this.host.simulate(0); this.updateCamera(0); }
         // every pass from this one simulated frame: the files line up exactly
         // on screen: the previewed pass when it is recorded, else the first one (the digits switch it while it renders)
-        const want = this.passOf(this.preview), shown = passes.includes(want) ? want : passes[0];
-        const hud = hudRoot ? await this.hudCap.capture(hudRoot, w, h) : null;
-        renderPbShadows(this.host.renderer, this.host.game.scene, this.host.camera);
-        // the next frames draw while this one's deltas are made and uploaded
-        await send(i, passer.capture(passes, streams.map((s) => s.input), this.passFrame(hud), bf, () => this.drawFrame(step), shown));
+        const want = this.passOf(this.preview), shown = passes.includes(want) ? want : passes[0] ?? "default";
+        if (camJob) camKeys.push(aeCameraKey(camera, w, h));
+        if (jobs.length) {
+          const hud = hudRoot ? await this.hudCap.capture(hudRoot, w, h) : null;
+          renderPbShadows(this.host.renderer, this.host.game.scene, this.host.camera);
+          // the next frames draw while this one's deltas are made and uploaded
+          await send(i, passer.capture(passes, streams.map((s) => s.input), this.passFrame(hud), bf, () => this.drawFrame(step), shown));
+        } else if (i % 100 === 0) { this.drawFrame(step); await new Promise((r) => setTimeout(r)); } // the camera alone: a glimpse now and then, and Esc gets in
         const fps = (i + 1) / ((performance.now() - t0) / 1000), left = Math.round((frames - i - 1) / fps);
         bar.style.width = `${((i + 1) / frames) * 100}%`;
         text.innerHTML = `<span>Frame <b>${i + 1}</b> / ${frames}</span><span>${fps.toFixed(1)} fps</span><span>${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left</span>
-          <span style="flex:1"></span><span class="hint">Showing ${this.passLabel(shown)}${passes.length > 1 ? ` (${passes.map((p) => PASSES.indexOf(p === "default" ? "world" : p) + 1).join(" ")})` : ""} · Esc stops</span>`;
+          <span style="flex:1"></span><span class="hint">${jobs.length ? `Showing ${this.passLabel(shown)}` : "Camera only"}${passes.length > 1 ? ` (${passes.map((p) => PASSES.indexOf(p === "default" ? "world" : p) + 1).join(" ")})` : ""} · Esc stops</span>`;
       }
       // a cancel keeps the frames already drawn, so every file ends on the same frame
       await Promise.all(inflight);
@@ -1816,17 +1825,25 @@ export class Theater {
       // a cancel still finishes the file: every frame sent so far has been written in order (inflight awaited above)
       const ends = await Promise.all(jobs.map(async (j) => {
         const e = await fetch(`${DEMO_API}/render/${ok ? "end" : "abort"}?id=${j.id}`, { method: "POST" }).catch(() => null);
-        return { ok: !!e?.ok, status: e?.status, ...(await e?.json().catch(() => ({})) as { file?: string; log?: string }) };
+        return { ok: !!e?.ok, status: e?.status, ...(await e?.json().catch(() => ({})) as { file?: string; log?: string; error?: string }) };
       }));
+      // the camera's keys go only with frames (a cancel keeps those drawn, as the files do)
+      if (camJob) {
+        const keep = ok && camKeys.length, origin = this.renderOpts.camOrigin;
+        // shot start: the first frame's camera at the comp's centre, the rest moved with it
+        if (keep && origin === "start") { const [x0, y0, z0] = camKeys[0]; for (const k of camKeys) { k[0] += w / 2 - x0; k[1] += h / 2 - y0; k[2] -= z0; } }
+        const e = await fetch(`${DEMO_API}/render/${keep ? "camera" : "abort"}?id=${camJob}`, { method: "POST", body: keep ? JSON.stringify({ origin, keys: camKeys }) : null }).catch(() => null);
+        if (keep) ends.push({ ok: !!e?.ok, status: e?.status, ...(await e?.json().catch(() => ({})) as { file?: string; log?: string; error?: string }) });
+      }
       const bad = ends.find((e) => !e.ok);
       this.rendering = false;
       this.root.classList.remove("off", "rendering");
       void audio.resume();
       renderer.setPixelRatio(ratio);
       this.layout();
-      const saved = `${ends[0].file}${ends.length > 1 ? ` + ${ends.length - 1} more pass${ends.length > 2 ? "es" : ""}` : ""}`;
+      const saved = `${ends[0]?.file}${ends.length > 1 ? ` + ${ends.length - 1} more file${ends.length > 2 ? "s" : ""}` : ""}`;
       // a failed render keeps its own error on screen
-      if (ok) this.toast(!bad ? `${this.cancelRender ? "Stopped early, saved" : "Saved"} ${saved}` : `ffmpeg failed: ${bad.log ?? bad.status}`, 8000);
+      if (ok) this.toast(!bad ? `${this.cancelRender ? "Stopped early, saved" : "Saved"} ${saved}` : bad.log ? `ffmpeg failed: ${bad.log}` : `Saving failed: ${bad.error ?? (bad.status ? `HTTP ${bad.status}` : "no answer from the dev server")}`, 8000);
     }
   }
 
@@ -2012,7 +2029,7 @@ export class Theater {
     }, sig);
 
     this.root.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a],[data-tab],[data-key],[data-del],[data-eye],[data-join],[data-pass],[data-speed],[data-dupa],[data-dela],[data-sa],[data-kd]");
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a],[data-tab],[data-key],[data-del],[data-eye],[data-join],[data-pass],[data-cam],[data-speed],[data-dupa],[data-dela],[data-sa],[data-kd]");
       if (!b) return;
       if (b.dataset.speed) { this.speedIdx = +b.dataset.speed; this.drawBar(); return; }
       if (b.dataset.eye) { this.setPreview(b.dataset.eye as PassName); return; }
@@ -2031,6 +2048,7 @@ export class Theater {
         this.drawSide();
         return;
       }
+      if (b.dataset.cam) { this.renderOpts.camera = !this.renderOpts.camera; this.drawSide(); return; }
       if (b.dataset.tab) { this.tab = b.dataset.tab; this.drawSide(); return; }
       const rowAct = b.dataset.dupa ?? b.dataset.dela;
       if (rowAct !== undefined) {
@@ -2100,6 +2118,7 @@ export class Theater {
       else if (t.name === "name") { o.name = t.value; const el = this.root.querySelector(".files>div"); if (el) el.textContent = `${this.movieName()}#`; } // a redraw here would eat the click that blurred it
       else if (t.name === "depthrange") { o.depthRange = Math.max(1, +t.value || 50); t.value = String(o.depthRange); }
       else if (t.name === "hudscale") { o.hudScale = Math.max(25, Math.min(400, +t.value || 100)); t.value = String(o.hudScale); this.layout(); }
+      else if (t.name === "camorigin") o.camOrigin = t.value === "start" ? "start" : "map";
       else if (t.name === "lookname") this.lookName = t.value;
       else if (t.name === "dofactor") this.dofActor = t.value || null;
       else if ((t.name === "kfov" || t.name === "kroll") && this.path.keys[this.sel]) {
@@ -2210,8 +2229,8 @@ export class Theater {
       case "pathRange": if (this.path.keys.length > 1) this.edit(() => { this.inPt = this.path.start; this.outPt = this.path.end; }); this.drawSide(); break;
       case "setIn": this.edit(() => { if (this.time > this.outPt) this.outPt = Math.min(this.net.demo.dur, this.time + this.outPt - this.inPt); this.inPt = this.time; }); this.toast(`In ${fmt(this.inPt)}`); if (this.tab === "render") this.drawSide(); break;
       case "setOut": this.edit(() => { if (this.time < this.inPt) this.inPt = Math.max(0, this.time - (this.outPt - this.inPt)); this.outPt = this.time; }); this.toast(`Out ${fmt(this.outPt)}`); if (this.tab === "render") this.drawSide(); break;
-      case "passesDefault": Object.assign(this.renderOpts, { passes: ["world"], joined: ["players", "effects", "viewmodel"] }); this.drawSide(); break;
-      case "passesAll": this.renderOpts.passes = [...PASSES]; this.drawSide(); break;
+      case "passesDefault": Object.assign(this.renderOpts, { passes: ["world"], joined: ["players", "effects", "viewmodel"], camera: false }); this.drawSide(); break;
+      case "passesAll": Object.assign(this.renderOpts, { passes: [...PASSES], camera: true }); this.drawSide(); break;
       case "render": void this.renderMovie(); break;
       case "speed": { const pop = this.root.querySelector<HTMLElement>(".spop")!; pop.hidden = !pop.hidden; this.drawBar(); break; }
       case "save": void this.save(); break;
@@ -3812,7 +3831,7 @@ export class Theater {
           + row("Direction", slider("angle", -90, 90, 1, "dof")) + row("Stretch", slider("stretch", 1, 4, 0.05, "dof"))
           + `<div class="hint">In focus: how many metres stay sharp when focused ${DOF_REF} m away; smaller blurs more. The blur looks the same at any focus distance. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
     } else if (this.tab === "render") {
-      const alpha = this.alphaFormat(), on = this.recorded(), name = this.movieName();
+      const alpha = this.alphaFormat(), on = this.recorded(), name = this.movieName(), files = on.length + (o.camera ? 1 : 0);
       const span = Math.max(0, this.outPt - this.inPt), frames = Math.round(span * o.fps);
       const pass = (p: PassName, i: number) => {
         const info = PASS_INFO[p], head = this.layersOf(p)[0], joined = head !== p, rec = on.includes(this.passOf(p)), eye = this.preview === p;
@@ -3832,13 +3851,16 @@ export class Theater {
         <div class="row"><label>FPS</label><select name="fps">${FRAMERATES.map((f) => `<option ${f === o.fps ? "selected" : ""}>${f}</option>`).join("")}</select></div>
         <div class="row"><label>Format</label><select name="codec" style="flex:1;min-width:0">${CODECS.map(([v, l]) => `<option value="${v}" ${v === o.codec ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="row"><label>File</label><input name="name" placeholder="${esc(this.net.demo.name.replace(/\.pbdemo$/, ""))}" value="${esc(o.name)}" style="flex:1;min-width:0"></div>
-        <div class="sect" title="Every pass comes from the same frames, so the files line up exactly">Passes<span class="hint">${on.length} recorded</span>${btn("passesDefault", "Default only")}${btn("passesAll", "All")}</div>
-        <div class="passes">${PASSES.map(pass).join("")}</div>
+        <div class="sect" title="Every pass comes from the same frames, so the files line up exactly">Passes<span class="hint">${files} recorded</span>${btn("passesDefault", "Default only")}${btn("passesAll", "All")}</div>
+        <div class="passes">${PASSES.map(pass).join("")}
+          <div class="pass${o.camera ? " rec" : ""}" data-cam="1" title="A script that adds this 3D camera, keyed every frame, to the open After Effects comp (File > Scripts > Run Script File) · ${o.camera ? "recorded, click to leave it out" : "click to record it"}">
+            <span class="recdot"></span><span class="sw">${CAMERA_SWATCH}</span><span class="nm"><b>Camera</b></span><span class="hint" style="padding-right:8px">After Effects</span></div>
+          ${o.camera ? `<div class="pass-opt rec" title="Map: the camera where it is in the map, the map's origin at the comp's centre. Shot start: the camera starts at the comp's centre and moves from there">Position <select name="camorigin">${([["map", "Map"], ["start", "Shot start"]] as const).map(([v, l]) => `<option value="${v}" ${v === o.camOrigin ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}</div>
         <div class="hint">Click a pass to record it. The eye or 1 – ${PASSES.length} shows it.</div>`;
       foot.innerHTML = `<div class="sect" style="margin-top:0">Range<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)} · ${frames} frames</span></div>
         <div class="row">${btn("setIn", "Set in (B)")}${btn("setOut", "Set out (N)")}${btn("pathRange", "Campath")}</div>
-        ${on.length ? `<div class="files" title="Saved to point-blank-webport/mvm/movies; # is the first free number"><div>${esc(name)}#</div><span>${on.map((p) => `<i>${p === "default" ? "" : `_${this.layersOf(p).join("-")}`}.mov</i>`).join("")}</span></div>` : ""}
-        <button data-a="render" class="go" title="Game time, not real time: 1 s of demo is 1 s of video at any speed" ${on.length && frames ? "" : "disabled"}>${on.length ? `${icon("render", 14)}Render ${on.length} pass${on.length > 1 ? "es" : ""}` : "Pick a pass to render"}</button>`;
+        ${files ? `<div class="files" title="Saved to point-blank-webport/mvm/movies; # is the first free number"><div>${esc(name)}#</div><span>${on.map((p) => `<i>${p === "default" ? "" : `_${this.layersOf(p).join("-")}`}.mov</i>`).join("")}${o.camera ? "<i>_camera.jsx</i>" : ""}</span></div>` : ""}
+        <button data-a="render" class="go" title="Game time, not real time: 1 s of demo is 1 s of video at any speed" ${files && frames ? "" : "disabled"}>${files ? `${icon("render", 14)}Render ${files} file${files > 1 ? "s" : ""}` : "Pick a pass to render"}</button>`;
     } else {
       // grouped as the work goes: watch, frame the shot, build the scene, render ("" heads a group)
       const rows: [string, string][] = [
