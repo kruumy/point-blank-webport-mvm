@@ -42,6 +42,7 @@ node --test scripts/test/glbPatch.test.ts  # theater mod GLB patches
 node --test scripts/test/mods.test.ts      # theater mod conflict claims
 node --test scripts/test/frameDelta.test.ts  # theater render frame deltas
 node --test scripts/test/aeCamera.test.ts    # theater render's After Effects camera
+node --test scripts/test/lookFile.test.ts    # theater look files (depth of field included)
 node --test scripts/test/renderFrames.test.ts  # theater render's frame queue into ffmpeg (needs ffmpeg)
 ```
 

@@ -4,6 +4,7 @@ import { configurePbRenderer, type MatMode, MAT_MODES, pbUniforms as U } from ".
 import { SHADOW_BOX, pbShadowLook } from "../render/pbShadow";
 import { DEMO_API } from "./demo";
 import { LOOK_FX_DEFAULT, type LookFxParams } from "./lookFx";
+import { lookFile, parseLook, type Dof } from "./lookFile";
 
 /** colours "#rrggbb" in the engine's gamma space, strengths multiply them, angles in degrees */
 export interface Look extends LookFxParams {
@@ -26,7 +27,6 @@ export interface Look extends LookFxParams {
 
 type V3 = [number, number, number];
 
-const HEX = /^#[0-9a-f]{6}$/i;
 const round = (v: number, k = 1000) => Math.round(v * k) / k;
 const hex = (v: V3) => "#" + v.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0")).join("");
 const rgb = (h: string): V3 => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as V3;
@@ -150,21 +150,15 @@ export async function listSkies(): Promise<string[]> {
 
 const lookUrl = (name: string) => `${DEMO_API}/looks/${encodeURIComponent(name)}.json`;
 
-/** a file from disk: only the keys this version knows, with the right type; the rest keeps `base` */
-export async function readLook(name: string, base: Look): Promise<Look> {
+/** a file from disk over the current settings (lookFile.ts parseLook) */
+export async function readLook(name: string, cur: Look, dofCur: Dof): Promise<{ look: Look; dof: Dof }> {
   const r = await fetch(lookUrl(name));
   if (!r.ok) throw new Error(`look load ${r.status}`);
-  const j = (await r.json()) as Record<string, unknown> | null, out: Record<string, unknown> = { ...base };
-  for (const [k, v] of Object.entries(base)) {
-    const x = j?.[k];
-    const ok = typeof x === "number" ? Number.isFinite(x) : typeof x === "string" && (k === "sky" ? /^[\w-]*$/.test(x) : HEX.test(x));
-    if (ok && typeof x === typeof v) out[k] = x;
-  }
-  return out as unknown as Look;
+  return parseLook(await r.json(), cur, dofCur);
 }
 
-export async function writeLook(name: string, l: Look): Promise<void> {
-  const r = await fetch(lookUrl(name), { method: "PUT", body: JSON.stringify(l, null, 1) });
+export async function writeLook(name: string, l: Look, dof: Dof): Promise<void> {
+  const r = await fetch(lookUrl(name), { method: "PUT", body: JSON.stringify(lookFile(l, dof), null, 1) });
   if (!r.ok) throw new Error(`look save ${r.status}`);
 }
 

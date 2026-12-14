@@ -13,7 +13,8 @@ import { assetUrl } from "../assetMap";
 import { jsonOnce } from "../jsonOnce";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
-import { DOF_REF, Post, type DofParams } from "./post";
+import { Post, type DofParams } from "./post";
+import { DOF_DEFAULT, DOF_RANGE, DOF_REF, type Dof } from "./lookFile";
 import { aeCameraKey, type AeCameraKey, type CameraOrigin } from "./aeCamera";
 import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName } from "./passes";
 import { BYTES_PER_PIXEL, type PixelFormat } from "./pixelFormat";
@@ -148,11 +149,6 @@ export const THEATER_GRAPHICS: Partial<GameSettings> = {
   antialias: false, dynamicRes: false,
 };
 
-/** depth of field (post.ts), kept apart from the looks: mode 0 off, 1 manual distance, 2 under the mouse, 3 a player, 4 the nearest
- * player; inFocus = the depth (m) that stays sharp around a focus DOF_REF m away (scaled with the distance: the blur looks the same at any), blur growing past it, capped at maxBlur (% of the image height); near / far scale it in front of / behind the
- * focus; angle / stretch stretch it along a direction; speed = mouse focus easing (1/s) */
-const DOF_DEFAULT = { mode: 0, focus: DOF_REF, speed: 5, inFocus: 1, maxBlur: 1, near: 1, far: 1, angle: 0, stretch: 1 };
-type Dof = typeof DOF_DEFAULT;
 const FREE_SPEED = 6; // m/s
 const LOOK = 0.0025; // rad per mouse px at 70 deg
 // an exact seek replays this much from a reset world at a fixed step: longer than any death, reload or flinch clip
@@ -2282,7 +2278,7 @@ export class Theater {
       case "lookLoad": void this.loadLook(); break;
       case "lookSave": void this.saveLook(); break;
       case "lookDel": void this.deleteLook(); break;
-      case "lookReset": this.looks.set(this.looks.base); this.lookName = ""; this.drawSide(); break;
+      case "lookReset": this.looks.set(this.looks.base); this.dof = { ...DOF_DEFAULT }; this.lookName = ""; this.drawSide(); break;
       case "exit": {
         if (!this.losing() || window.confirm(this.unsaved() ? "Exit and lose your unsaved changes?" : "Exit and lose the campath? It is never saved.")) this.host.exit();
         break;
@@ -3791,11 +3787,12 @@ export class Theater {
         const v = set === "dof" ? this.dof[k as keyof Dof] : l[k as keyof Look];
         return `<input type="range" data-${set}="${k}" min="${min}" max="${Math.max(max, +v)}" step="${step}" value="${v}" style="flex:1;min-width:0"><span class="hint" style="width:34px;text-align:right">${v}</span>`;
       };
+      const dslider = (k: keyof Dof, step: number) => slider(k, ...DOF_RANGE[k], step, "dof");
       const num = (k: keyof Look, step: number, min: number | null = 0) => `<input type="number" data-look="${k}" ${min === null ? "" : `min="${min}"`} step="${step}" value="${l[k]}" style="width:70px">`;
       const toggle = (k: keyof Look) => `<input type="checkbox" data-look="${k}" ${l[k] ? "checked" : ""}>`;
       const opts = (k: keyof Look, list: [string | number, string][]) => `<select data-look="${k}" style="flex:1;min-width:0">${list.map(([v, t]) => `<option value="${v}" ${v === l[k] ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
       body.innerHTML = `<div class="row"><select name="looksel" style="flex:1;min-width:0">${(this.lookNames ?? []).map((n) => `<option ${n === this.lookName ? "selected" : ""}>${esc(n)}</option>`).join("") || "<option value=\"\">No saved looks</option>"}</select>${btn("lookLoad", "Load")}${btn("lookDel", "✕")}</div>
-        <div class="row"><input name="lookname" placeholder="Look name" value="${esc(this.lookName)}" style="flex:1;min-width:0">${btn("lookSave", "Save")}${btn("lookReset", "Map default")}</div>
+        <div class="row"><input name="lookname" placeholder="Look name" value="${esc(this.lookName)}" style="flex:1;min-width:0">${btn("lookSave", "Save")}${btn("lookReset", "Reset all")}</div>
         ${head("World")}${row("Lit areas", color("worldLitColor") + slider("worldLit", 0, 3, 0.05))}
         ${row("Shade", color("worldShadeColor") + slider("worldShade", 0, 3, 0.05))}
         ${row("Baked light", slider("bakedLight", 0, 1, 0.05))}
@@ -3824,13 +3821,13 @@ export class Theater {
         ${head("Effects")}${row("Occlusion", slider("aoStrength", 0, 1, 0.05))}
         ${row("AO radius", slider("aoRadius", 0.1, 3, 0.05))}
         ${head("Depth of field")}${row("Focus", `<select data-dof="mode" style="flex:1;min-width:0">${([[0, "Off"], [1, "Manual"], [2, "Mouse"], [3, "Player"], [4, "Nearest player"]] as const).map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
-        ${d.mode === 1 ? row("Distance", slider("focus", 0.2, 100, 0.1, "dof")) : ""}
-        ${d.mode === 2 ? row("Speed", slider("speed", 0.5, 30, 0.5, "dof")) + `<div class="hint">Focuses on what is under the cursor. Speed: how fast it follows.</div>` : ""}
+        ${d.mode === 1 ? row("Distance", dslider("focus", 0.1)) : ""}
+        ${d.mode === 2 ? row("Speed", dslider("speed", 0.5)) + `<div class="hint">Focuses on what is under the cursor. Speed: how fast it follows.</div>` : ""}
         ${d.mode === 4 ? `<div class="hint">Focuses on the closest player in the frame, bodies included.</div>` : ""}
         ${d.mode === 3 ? row("Player", `<select name="dofactor" style="flex:1;min-width:0">${this.net.roster().map((a) => `<option value="${esc(a.id)}" ${a.id === this.dofTarget() ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`) : ""}
-        ${d.mode ? row("In focus", slider("inFocus", 0.1, 2, 0.05, "dof"))
-          + row("Near blur", slider("near", 0, 3, 0.05, "dof")) + row("Far blur", slider("far", 0, 3, 0.05, "dof")) + row("Max blur", slider("maxBlur", 0, 5, 0.05, "dof"))
-          + row("Direction", slider("angle", -90, 90, 1, "dof")) + row("Stretch", slider("stretch", 1, 4, 0.05, "dof"))
+        ${d.mode ? row("In focus", dslider("inFocus", 0.05))
+          + row("Near blur", dslider("near", 0.05)) + row("Far blur", dslider("far", 0.05)) + row("Max blur", dslider("maxBlur", 0.05))
+          + row("Direction", dslider("angle", 1)) + row("Stretch", dslider("stretch", 0.05))
           + `<div class="hint">In focus: how many metres stay sharp when focused ${DOF_REF} m away; smaller blurs more. The blur looks the same at any focus distance. Direction turns the blur and Stretch widens it that way (1 is round; more is the anamorphic look).</div>` : ""}`;
     } else if (this.tab === "render") {
       const alpha = this.alphaFormat(), on = this.recorded(), name = this.movieName(), files = on.length + (o.camera ? 1 : 0);
@@ -4194,7 +4191,9 @@ export class Theater {
     const n = this.pickedLook();
     if (!n) return;
     try {
-      this.looks.set(await readLook(n, this.looks.base));
+      const { look, dof } = await readLook(n, this.looks.current, this.dof);
+      this.looks.set(look);
+      this.dof = dof;
       this.lookName = n;
       this.drawSide();
       this.toast(`Look "${n}" loaded`);
@@ -4209,7 +4208,7 @@ export class Theater {
     if (!n) { this.toast("Name the look first"); return; }
     if (this.lookNames?.includes(n) && !window.confirm(`Replace the look "${n}"?`)) return;
     try {
-      await writeLook(n, this.looks.current);
+      await writeLook(n, this.looks.current, this.dof);
       this.lookName = n;
       this.lookNames = null;
       this.drawSide();

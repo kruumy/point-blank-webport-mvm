@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { renderOnTop, withHidden } from "../render/onTop";
 import { pbUniforms, withFogBlack } from "../render/pbLighting";
 import { LookFx, aoOn, type LookFxParams } from "./lookFx";
+import { DOF_REF } from "./lookFile";
 
 /**
  * focus = view-space distance (m), or with focusUv the depth under that point of the image (0..1, origin bottom left),
@@ -34,8 +35,6 @@ void main() {
 // smears onto the background while a blurred foreground still spreads over what is behind it. Blurred in linear light, so
 // bright spots bloom into discs like a lens.
 const N = 80;
-/** the focus distance (m) at which inFocus is the sharp depth (theater.ts: the manual focus' default and the slider's hint) */
-export const DOF_REF = 10;
 const DOF_FS = /* glsl */ `
 #include <packing>
 uniform sampler2D tColor, tDepth, tFocus;
