@@ -9,6 +9,7 @@ import { basename, join, resolve } from "node:path";
 import type { DemoInfo } from "../src/mvm/demo.ts";
 import type { AeCameraKey, CameraOrigin } from "../src/mvm/aeCamera.ts";
 import { deltaDecode, deltaValid } from "../src/mvm/frameDelta.ts";
+import { BYTES_PER_PIXEL } from "../src/mvm/pixelFormat.ts";
 import { listMods, overlayDirs, overlayFile, saveOrder, serveAsset, serveModCode } from "./mods.ts";
 
 const ROOT = resolve("mvm");
@@ -23,8 +24,6 @@ const safe = (n: string) => SAFE.test(n) && !RESERVED.test(n);
 
 // IWXMVM's video codecs (CaptureManager.cpp): the ProRes profiles at q 1
 const prores = (profile: number, pix: string) => ({ ext: "mov", args: ["-c:v", "prores", "-profile:v", String(profile), "-q:v", "1", "-pix_fmt", pix] });
-// the page's pixel formats (src/mvm/passes.ts PixelFormat), as ffmpeg names them
-const BYTES_PER_PIXEL = { rgba: 4, rgb24: 3, gray16le: 2 } as const;
 const CODECS: Record<string, { ext: string; args: string[] }> = {
   prores4444xq: prores(5, "yuv444p10le"),
   prores4444: prores(4, "yuv444p10le"),
@@ -37,8 +36,12 @@ interface Job {
   proc: ChildProcessWithoutNullStreams; file: string; log: string; done: Promise<number>;
   /** the page keeps a few uploads in flight, so frames can arrive out of order: written strictly by index */
   next: number; pending: Map<number, { data: Buffer; written: () => void }>; writing: boolean;
-  /** frames come as deltas of the one before (src/mvm/frameDelta.ts): the last frame written, zeros before the first */
-  prev: Uint8Array;
+  /** the latest drainFrames run: done once every frame it could write is written (end waits for it: early frames are answered unwritten) */
+  drained: Promise<void>;
+  /** a frame's bytes */
+  size: number;
+  /** frames come as deltas of the one before (src/mvm/frameDelta.ts): the last frame written, zeros before the first; null: whole */
+  prev: Uint8Array | null;
   /** the render's After Effects camera (cameras), kept alive by this job's frames */
   camera: string | null;
   idle?: ReturnType<typeof setTimeout>;
@@ -210,12 +213,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const id = url.searchParams.get("id") ?? "";
     if (name === "start") {
       // passes: the theater's render passes (src/mvm/passes.ts), one ffmpeg each, fed the same frame numbers
-      type Pass = { name: string; input: keyof typeof BYTES_PER_PIXEL; alpha: boolean };
+      type Pass = { name: string; input: keyof typeof BYTES_PER_PIXEL; alpha: boolean; delta: boolean };
       // camera: also an After Effects script of the render's camera (the passes may then be none)
       const o = JSON.parse((await body(req)).toString("utf8")) as { w: number; h: number; fps: number; codec: string; name: string; passes: Pass[]; camera: boolean };
       const codec = CODECS[o.codec];
       const ok = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
-      const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && Object.hasOwn(BYTES_PER_PIXEL, p.input) && typeof p.alpha === "boolean";
+      const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && Object.hasOwn(BYTES_PER_PIXEL, p.input) && typeof p.alpha === "boolean" && typeof p.delta === "boolean";
       if (!codec || !ok(o.w, 16, 7680) || !ok(o.h, 16, 4320) || o.w % 2 || o.h % 2 || !ok(o.fps, 1, 1000) || !safe(o.name)
         || typeof o.camera !== "boolean" || !Array.isArray(o.passes) || !ok(o.passes.length, o.camera ? 0 : 1, 8) || !o.passes.every(passOk) || new Set(o.passes.map((p) => p.name)).size !== o.passes.length) return send(res, 400, { error: "bad render settings" });
       if (o.passes.length && spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
@@ -234,13 +237,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         cameraAlive(camera, o.passes.length ? IDLE_MS : CAMERA_ONLY_MS);
       }
       const started = o.passes.map((p) => {
-        const file = fileOf(n, p);
+        const file = fileOf(n, p), size = o.w * o.h * BYTES_PER_PIXEL[p.input];
         // a matte survives only in the 4444 profiles' alpha plane
         const args = p.alpha && codec.args.includes("yuv444p10le") ? codec.args.map((a) => (a === "yuv444p10le" ? "yuva444p10le" : a)) : codec.args;
+        // the page sends the rows top first (flipped on the GPU)
         const proc = spawn("ffmpeg", ["-y", "-f", "rawvideo", "-pix_fmt", p.input, "-s", `${o.w}x${o.h}`, "-r", String(o.fps), "-i", "-",
-          "-vf", "vflip", ...args, "-r", String(o.fps), file]);
-        const job: Job = { proc, file, log: "", done: new Promise((ok) => { proc.on("close", (c) => ok(c ?? -1)); proc.on("error", () => ok(-1)); }), next: 0, pending: new Map(), writing: false,
-          prev: new Uint8Array(o.w * o.h * BYTES_PER_PIXEL[p.input]), camera };
+          ...args, "-r", String(o.fps), file]);
+        const job: Job = { proc, file, log: "", done: new Promise((ok) => { proc.on("close", (c) => ok(c ?? -1)); proc.on("error", () => ok(-1)); }), next: 0, pending: new Map(), writing: false, drained: Promise.resolve(),
+          size, prev: p.delta ? new Uint8Array(size) : null, camera };
         proc.on("error", (e) => { job.log += `\n${String(e)}`; }); // a failed spawn: unhandled, it would take the dev server down
         proc.stderr.on("data", (d: Buffer) => { job.log = (job.log + d.toString()).slice(-4000); });
         proc.stdin.on("error", () => {}); // ffmpeg died: the next frame / end reports it
@@ -272,18 +276,22 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       if (n < job.next || job.pending.has(n)) { await body(req); return send(res, 200); }
       keepAlive(id, job);
       const data = await body(req);
-      if (!deltaValid(job.prev.length, data)) return send(res, 400, { error: `bad frame data: ${data.length} bytes for a ${job.prev.length}-byte frame` });
+      if (job.prev ? !deltaValid(job.size, data) : data.length !== job.size) return send(res, 400, { error: `bad frame data: ${data.length} bytes for a ${job.size}-byte frame` });
       // ended or aborted while this frame uploaded: nothing would ever answer it
       if (!jobs.has(id)) return send(res, 410, { error: "render ended" });
       if (job.proc.exitCode !== null) return send(res, 500, { error: job.log });
-      await new Promise<void>((written) => { job.pending.set(n, { data, written }); void drainFrames(job); });
+      // only the frame written next waits for it (the page's backpressure); a later one is answered once held, as holding it would hold
+      // its connection: with all six the browser keeps to a host held so, the frame they wait for could never arrive
+      const early = n > job.next;
+      const written = new Promise<void>((done) => { job.pending.set(n, { data, written: done }); drainFrames(job); });
+      if (!early) await written;
       return job.proc.exitCode === null ? send(res, 200) : send(res, 500, { error: job.log });
     }
     if (name === "end" || name === "abort") {
       jobs.delete(id);
       clearTimeout(job.idle);
       if (name === "abort") job.proc.kill();
-      else job.proc.stdin.end();
+      else { await job.drained; job.proc.stdin.end(); }
       const code = await job.done;
       // frames still held for an earlier index never get written: answer them
       for (const f of job.pending.values()) f.written();
@@ -295,17 +303,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   send(res, 404);
 }
 
-async function drainFrames(job: Job): Promise<void> {
+function drainFrames(job: Job): void {
   if (job.writing) return;
   job.writing = true;
-  for (let f = job.pending.get(job.next); f; f = job.pending.get(job.next)) {
-    job.pending.delete(job.next++);
-    job.prev = deltaDecode(job.prev, f.data);
-    // ffmpeg gone: no drain will ever come
-    if (!job.proc.stdin.write(job.prev)) await Promise.race([new Promise((ok) => job.proc.stdin.once("drain", ok)), job.done]);
-    f.written();
-  }
-  job.writing = false;
+  job.drained = (async () => {
+    for (let f = job.pending.get(job.next); f; f = job.pending.get(job.next)) {
+      job.pending.delete(job.next++);
+      const frame = job.prev ? (job.prev = deltaDecode(job.prev, f.data)) : f.data;
+      // ffmpeg gone: no drain will ever come
+      if (!job.proc.stdin.write(frame)) await Promise.race([new Promise((ok) => job.proc.stdin.once("drain", ok)), job.done]);
+      f.written();
+    }
+    job.writing = false; // in the tick of the last look: a frame queued after it starts a new run
+  })();
 }
 
 /** [RECRIADO] Dev-server half of the movie maker (src/mvm): demos on disk under mvm/, and the offline render piped into the

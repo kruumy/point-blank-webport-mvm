@@ -15,7 +15,8 @@ import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
 import { DOF_REF, Post, type DofParams } from "./post";
 import { aeCameraKey, type AeCameraKey, type CameraOrigin } from "./aeCamera";
-import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName, type PixelFormat } from "./passes";
+import { LAYERS, PASSES, Passes, hudKey, layerPasses, type PassFrame, type PassName } from "./passes";
+import { BYTES_PER_PIXEL, type PixelFormat } from "./pixelFormat";
 import type { UploadIn, UploadOut } from "./frameUpload.worker";
 import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
@@ -1729,10 +1730,11 @@ export class Theater {
     const name = this.movieName();
     const passes = this.recorded(), withCam = this.renderOpts.camera;
     if (!passes.length && !withCam) { this.toast("Pick at least one pass"); return; }
-    // a stream without alpha goes as rgb24: what ffmpeg would keep of rgba, a quarter fewer bytes to upload
+    // a stream without alpha goes as rgb24 (what ffmpeg would keep of rgba), or for the 4:2:2 profiles already as their YUV: half of rgba.
+    // Only the sparse passes (mattes, wireframe) go as deltas: the others change everywhere each frame
     const streams = passes.map((p) => {
-      const alpha = this.mattePass(p) && this.alphaFormat(), input: PixelFormat = p === "depth" ? "gray16le" : alpha ? "rgba" : "rgb24";
-      return { name: this.layersOf(p).join("-"), input, alpha };
+      const alpha = this.mattePass(p) && this.alphaFormat(), input: PixelFormat = p === "depth" ? "gray16le" : alpha ? "rgba" : this.alphaFormat() ? "rgb24" : "yuv422p";
+      return { name: this.layersOf(p).join("-"), input, alpha, delta: this.mattePass(p) || p === "wireframe" };
     });
     const start = await fetch(`${DEMO_API}/render/start`, { method: "POST", body: JSON.stringify({ w, h, fps, codec: this.renderOpts.codec, name, passes: streams, camera: withCam }) });
     if (start.status === 503) {
@@ -1767,13 +1769,13 @@ export class Theater {
     let ok = true;
     const inflight: Promise<void>[] = [];
     // one upload worker per stream: the deltas and their uploads run beside the drawing (made inside the try, so a failure ends the render)
-    const upload = (j: (typeof jobs)[number]) => {
+    const upload = (j: (typeof jobs)[number], k: number) => {
       const w = new Worker(new URL("./frameUpload.worker.ts", import.meta.url), { type: "module", name: "pb-render-upload" });
       const done = new Map<number, (error: string | null) => void>();
       let dead: string | null = null;
       w.onmessage = (e: MessageEvent<UploadOut>) => { done.get(e.data.n)?.(e.data.error); done.delete(e.data.n); };
       w.onerror = (e) => { dead = `upload worker: ${e.message || "failed to load"}`; for (const f of done.values()) f(dead); done.clear(); };
-      w.postMessage({ url: `${DEMO_API}/render/frame?id=${j.id}` } satisfies UploadIn);
+      w.postMessage({ url: `${DEMO_API}/render/frame?id=${j.id}`, delta: streams[k].delta } satisfies UploadIn);
       const push = (n: number, bytes: Uint8Array<ArrayBuffer>) => new Promise<string | null>((sent) => {
         if (dead) { sent(dead); return; }
         done.set(n, sent);
@@ -1783,7 +1785,7 @@ export class Theater {
     };
     const uploads: ReturnType<typeof upload>[] = [];
     // frames a stream may have in flight: each holds its pixels and their delta in the worker, so ~256 MB in all
-    const frameBytes = streams.reduce((s, x) => s + w * h * { rgba: 4, rgb24: 3, gray16le: 2 }[x.input], 0);
+    const frameBytes = streams.reduce((s, x) => s + w * h * BYTES_PER_PIXEL[x.input], 0);
     const ahead = Math.max(1, Math.min(6, Math.floor(256e6 / (2 * frameBytes))));
     const send = async (n: number, all: Uint8Array<ArrayBuffer>[]) => {
       all.forEach((bytes, k) => inflight.push(uploads[k].push(n, bytes).then((error) => {
@@ -2107,7 +2109,7 @@ export class Theater {
         if (t.name === "sc-team" || name) this.sceneEdit("Rename / team", [id], () => this.net.scene.setDef(id, t.name === "sc-team" ? { team: +t.value ? 1 : 0 } : { name }));
         return;
       }
-      // even sizes: the 4:2:2 ProRes profiles halve the width of the colour planes
+      // even sizes: the 4:2:2 formats halve the width of the colour planes
       if (t.name === "w" || t.name === "h") { const v = Math.max(16, Math.min(t.name === "w" ? 7680 : 4320, Math.round(+t.value / 2) * 2 || 2)); o[t.name] = v; t.value = String(v); this.layout(); }
       else if (t.name === "watch") { t.blur(); this.setMode(this.mode === "third" ? "third" : "pov", t.value); } // focus kept would swallow the theater's keys
       else if (t.name === "speed") t.blur(); // the drag's end; on input it would cut the drag short

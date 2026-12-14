@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { QUAD_VS, canvasTarget } from "./post";
 import { withHidden } from "../render/onTop";
 import { FX_LAYER } from "../render/layers";
+import type { PixelFormat } from "./pixelFormat";
 
 export const PASSES = ["world", "players", "effects", "viewmodel", "hud", "depth", "normals", "wireframe"] as const;
 /** "default": the world's pass with every layer joined, drawn as the game draws the frame (one scene render, not composited) */
@@ -16,9 +17,6 @@ export function layerPasses(joined: readonly PassName[]): Layer[][] {
   for (const l of LAYERS) if (out.length && joined.includes(l)) out[out.length - 1].push(l); else out.push([l]);
   return out;
 }
-
-/** a pass's bytes as its ffmpeg stream takes them (rawvideo -pix_fmt) */
-export type PixelFormat = "rgba" | "rgb24" | "gray16le";
 
 /** one simulated frame, split by what each pass keeps */
 export interface PassFrame {
@@ -123,6 +121,27 @@ void main() {
   gl_FragColor = vec4(byteAt(b), byteAt(b + 1), byteAt(b + 2), byteAt(b + 3));
 }`;
 
+// [RECRIADO] yuv422p as it comes off the GPU: the Y, U, V planes' bytes in a row, four to a texel of a w x (h/2) target (w, h even).
+// BT.601 limited range, chroma the pair's mean: what ffmpeg makes of untagged rgb24 (55 dB PSNR against it through ProRes 422)
+const YUV_FS = /* glsl */ `
+uniform sampler2D t;
+uniform int w, h, tw;
+vec3 rgb(int x, int y) { return texelFetch(t, ivec2(x, y), 0).rgb; }
+float byteAt(int b) {
+  int n = w * h;
+  if (b < n) return (16.0 + dot(rgb(b % w, b / w), vec3(65.481, 128.553, 24.966))) / 255.0;
+  b -= n;
+  bool v = b >= n / 2;
+  if (v) b -= n / 2;
+  int cw = w / 2, x = b % cw * 2, y = b / cw;
+  vec3 c = (rgb(x, y) + rgb(x + 1, y)) * 0.5;
+  return (128.0 + dot(c, v ? vec3(112.0, -93.786, -18.214) : vec3(-37.797, -74.203, 112.0))) / 255.0;
+}
+void main() {
+  int b = (int(gl_FragCoord.y) * tw + int(gl_FragCoord.x)) * 4;
+  gl_FragColor = vec4(byteAt(b), byteAt(b + 1), byteAt(b + 2), byteAt(b + 3));
+}`;
+
 const quadMat = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, extra: THREE.ShaderMaterialParameters = {}) =>
   new THREE.ShaderMaterial({ vertexShader: QUAD_VS, fragmentShader, uniforms, depthTest: false, depthWrite: false, ...extra });
 const depthUniforms = () => ({ tDepth: { value: null }, tVm: { value: null }, near: { value: 0.1 }, far: { value: 1000 } });
@@ -181,7 +200,12 @@ export class Passes {
   private readonly out = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
   private readonly half = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
   private readonly rgb = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
-  private readonly rgbMat = quadMat(RGB_FS, { t: { value: null }, w: { value: 1 }, tw: { value: 1 } });
+  // the packed formats: their shader and target size (w x h frame)
+  private readonly packs = {
+    // h: unread by RGB_FS, there so both packs take the same uniforms
+    rgb24: { mat: quadMat(RGB_FS, { t: { value: null }, w: { value: 1 }, h: { value: 1 }, tw: { value: 1 } }), size: (w: number, h: number) => [w * 3 / 2, h / 2] },
+    yuv422p: { mat: quadMat(YUV_FS, { t: { value: null }, w: { value: 1 }, h: { value: 1 }, tw: { value: 1 } }), size: (w: number, h: number) => [w, h / 2] },
+  };
   private readonly outMat = quadMat(OUT_FS, { t: { value: null }, gain: { value: 1 }, key: { value: 2 }, straight: { value: 0 }, keyRgb: { value: new THREE.Vector3(0, 1, 0) } });
   private readonly depthMat = quadMat(DEPTH_FS, { ...depthUniforms(), range: { value: 50 }, pack: { value: 0 }, size: { value: new THREE.Vector2() } });
   private readonly normalMat = quadMat(NORMAL_FS, { ...depthUniforms(), projInv: { value: new THREE.Matrix4() }, texel: { value: new THREE.Vector2() } });
@@ -194,7 +218,10 @@ export class Passes {
     blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor,
     stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: 1,
   });
-  private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.outMat);
+  private readonly plain = new THREE.PlaneGeometry(2, 2);
+  // the quad sampling upside down (QUAD_VS draws it as it is, whatever its transform)
+  private readonly flipped = (() => { const g = new THREE.PlaneGeometry(2, 2), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); return g; })();
+  private readonly quad = new THREE.Mesh(this.plain, this.outMat);
   private readonly cam = new THREE.OrthographicCamera();
   private readonly size = new THREE.Vector2();
   private readonly clear = new THREE.Color();
@@ -230,16 +257,20 @@ export class Passes {
       r.setRenderTarget(target);
       r.render(this.quad, this.cam);
     };
-    // a pass's file read back (depth packed two pixels a texel), packed to rgb24 when asked. A plain readPixels: Chromium copies
-    // it out ~3x faster than three's async read, whose getBufferSubData is the slow part
+    // a pass's file drawn upside down (rows top first, as ffmpeg takes them; depth packed two pixels a texel), packed when its format
+    // is, and read back. A plain readPixels: Chromium's async read (pixel buffer, fence, getBufferSubData) measured slower even a frame
+    // late, overlapping the GPU's work
     const emit = (pass: PassName, mat: THREE.ShaderMaterial) => {
       let t = pass === "depth" ? this.half : this.out;
-      draw(mat, t);
-      if (formats[passes.indexOf(pass)] === "rgb24") {
-        if (this.rgb.width !== w * 3 / 2 || this.rgb.height !== h / 2) this.rgb.setSize(w * 3 / 2, h / 2); // w, h even when read
-        const v = this.rgbMat.uniforms;
-        v.t.value = t.texture; v.w.value = w; v.tw.value = this.rgb.width;
-        draw(this.rgbMat, t = this.rgb);
+      this.quad.geometry = this.flipped;
+      try { draw(mat, t); } finally { this.quad.geometry = this.plain; }
+      const format = formats[passes.indexOf(pass)];
+      if (format === "rgb24" || format === "yuv422p") {
+        const { mat: pack, size } = this.packs[format], [pw, ph] = size(w, h); // w, h even when read
+        if (this.rgb.width !== pw || this.rgb.height !== ph) this.rgb.setSize(pw, ph);
+        const v = pack.uniforms;
+        v.t.value = t.texture; v.w.value = w; v.h.value = h; v.tw.value = pw;
+        draw(pack, t = this.rgb);
       }
       const bytes = new Uint8Array(t.width * t.height * 4);
       r.readRenderTargetPixels(t, 0, 0, t.width, t.height, bytes);
@@ -399,7 +430,8 @@ export class Passes {
     this.out.dispose();
     this.half.dispose();
     this.rgb.dispose();
-    for (const m of [this.outMat, this.depthMat, this.normalMat, this.matteMat, this.overMat, this.rgbMat, this.wireFill, this.wireLine]) m.dispose();
-    this.quad.geometry.dispose();
+    for (const m of [this.outMat, this.depthMat, this.normalMat, this.matteMat, this.overMat, this.packs.rgb24.mat, this.packs.yuv422p.mat, this.wireFill, this.wireLine]) m.dispose();
+    this.plain.dispose();
+    this.flipped.dispose();
   }
 }
