@@ -34,6 +34,7 @@ const { missionLines, missionPanelOn, newlyDone, taskSnapshot } = await import("
 const { missionPanelState } = await import("../pbHud/model.ts");
 const { MISSION_PANEL, missionIcon, missionPanelBox, wrapText } = await import("../pbHud/layout.ts");
 const { KILL_MARKS } = await import("../pbHud/killmarks.ts");
+await (await import("../../test/gameDataNode.ts")).nodeGameData();
 await (await import("../../lobby/ui/i18n.ts")).loadStrings();
 setItemNameTable(JSON.parse(readFileSync(new URL("../../lobby/state/data/itemNames.json", import.meta.url), "utf8")));
 
@@ -201,7 +202,7 @@ const km = `${PUBLIC}/assets/ui/cross-hud/hud/kill_message.png`, sheet = `${PUBL
 if (existsSync(km) && existsSync(sheet)) {
   check("banner cell has the sprite (alpha inside 0,510 512x102)", alphaIn(km, tc.sprite!) > 5000);
   check("panel sheet: the 3 frame pieces and the 3 state icons are drawn", [MISSION_PANEL.top.src, MISSION_PANEL.mid.src, MISSION_PANEL.bottom.src, missionIcon(0), missionIcon(1), missionIcon(2)].every((r) => alphaIn(sheet, r) > 100));
-} else console.log(`SKIP sprite checks (${MISSION_PANEL.sheet} / kill_message.png not generated: pbx ui cross-hud)`);
+} else console.log(`SKIP sprite checks (${MISSION_PANEL.sheet} / kill_message.png not generated: npm run extract)`);
 
 console.log(fails ? `\n${fails} FAIL` : "\nall PASS");
 process.exit(fails ? 1 : 0);

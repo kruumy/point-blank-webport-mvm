@@ -1,7 +1,7 @@
 // Node harness (no browser, no GL): the production map path of a match -- buildRealLevel (static colliders, props, glass panes),
 // loadMapMeta (respawns = nav seeds) and NavGraph -- fed from public/assets (or the roots pbx names) through a GLB reader instead of GLTFLoader.
-// Used by pb-extract-tools bake-navgraph.mjs and the level cache / navgraph smokes (scripts/dev/test-level-cache.mjs, scripts/dev/test-navgraph.mjs).
-// The caller registers the extensionless-.ts resolve hook (pb-extract-tools lib/nodeTs.mjs) before importing this file's dynamic imports.
+// Used by scripts/bake-navgraph.mjs and the level cache / navgraph smokes (scripts/dev/test-level-cache.mjs, scripts/dev/test-navgraph.mjs).
+// The caller registers the extensionless-.ts resolve hook (scripts/dev/lib/nodeTs.mjs) before importing this file's dynamic imports.
 import type { NonSharedBuffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";

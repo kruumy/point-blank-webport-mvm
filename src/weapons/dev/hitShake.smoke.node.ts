@@ -14,6 +14,9 @@ import { WeaponAnimator, loadWeaponAnimSet } from "../weaponAnim";
 import { PB_CAMERA_SHAKE } from "../../gameplay/pbConfig";
 import { PbWeaponsBridge } from "../../game/weaponAdapter";
 import { TEST_WEAPONS, testInventory } from "../../game/testLoadout";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

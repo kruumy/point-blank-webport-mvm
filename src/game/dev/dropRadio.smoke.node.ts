@@ -14,6 +14,9 @@ import { PB_KEYS } from "../keymap";
 import { DropField, PB_DROP, dropFlags, findPickup, parseDropFlags, stepDrop, type DroppedWeapon } from "../../gameplay/pbDrop";
 import { RadioMenu, parseRadioId, radioId, radioRule, radioSoundFile, radioStringKey } from "../../gameplay/pbRadio";
 import { Ev, decodeActions, encodeUserAction } from "../../net/matchUdp";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

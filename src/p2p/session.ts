@@ -14,6 +14,7 @@ import { RtcGuestTransport } from "./guest.ts";
 import { iceConfig } from "./ice.ts";
 import { WebSignaling, newSid, signalRoomKey } from "./signaling.ts";
 import { HANDOFF_VERSION, receiveHandoff, sendHandoff, type HandoffEnvelope } from "./handoff.ts";
+import { loadMatchData } from "../gameData.ts";
 
 export interface P2POptions {
   session: MatchSession;
@@ -29,7 +30,7 @@ export interface P2POptions {
   hostWaitMs?: number;
   /** the match Worker (default: the browser Worker of src/host/worker.ts) */
   worker?: () => WorkerLike;
-  /** Server.Match's static data (default: src/host/data/matchData.json, pb-extract-tools match-data.mjs) */
+  /** Server.Match's static data (default: gameData.ts loadMatchData, assets/data/matchData.json) */
   data?: MatchData;
   bridge?: BridgeOptions;
   /** host takeover with a handoff: the old host's snapshot; the core restores before /signal opens */
@@ -105,7 +106,7 @@ export async function openP2P(o: P2POptions): Promise<P2PHandle> {
   }
 
   // the match Worker first: the guests see the host online on /signal only once it can answer
-  const data = o.data ?? ((await import("../host/data/matchData.json")).default as unknown as MatchData);
+  const data = o.data ?? await loadMatchData();
   // Clube da Luta: the host only lets the bare fist hit (matchCore loadoutOf); the room's stage is the only place it shows
   const knuckle = o.room?.room?.stage === KNUCKLE_STAGE ? { config: { barefistOnly: true } } : {};
   const local = await LocalHost.start((o.worker ?? LocalHost.browserWorker)(), { uniqueRoomId: session.uniqueRoomId, roomSeed: session.roomSeed, data, ...knuckle, ...(o.restore ? { restore: o.restore.core } : {}) });

@@ -10,6 +10,9 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WeaponSystem } from "../WeaponSystem";
 import { getViewmodelChara, setViewmodelChara } from "../viewmodel";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

@@ -61,31 +61,23 @@ npm --prefix ../pb-extract-tools install
 
 **3. Place the client**
 
-Copy your Point Blank Cross installation to `point-blank-webport/Clients/PBCross/`. The file `Clients/PBCross/PointBlank.exe` must exist. The folder name must be exactly `PBCross`. If the client is somewhere else, point the `PB_CLIENTS` variable to it (the folder that contains `PBCross`), for example `set PB_CLIENTS=D:\Games\Clients` (Windows cmd) or `export PB_CLIENTS=/path/to/Clients` (bash), in the same terminal where you run `npm run pbx`.
+Copy your Point Blank Cross installation to `point-blank-webport/Clients/PBCross/`. The file `Clients/PBCross/PointBlank.exe` must exist. The folder name must be exactly `PBCross`. If the client is somewhere else, run the extractor yourself (step 4) with its path.
 
-**4. Check the environment**
-
-```sh
-npm run pbx -- doctor
-```
-
-Shows Node, dependencies, ffmpeg, the client found, and which command groups can run. Check that Point Blank Cross shows as found.
-
-**5. Generate the assets**
+**4. Extract the assets**
 
 ```sh
-npm run pbx -- export all --client cross --dry-run   # lists the steps and writes nothing
-npm run pbx -- export all --client cross             # runs the steps in order
+npm run extract    # pbx extract Clients/PBCross public/assets --server .
+npm run navgraph -- --all
 ```
 
-- Time and size: about 20-25 minutes for the Cross client (21 minutes measured on one machine). The assets take about 5 GB in `public/assets/`, and while it runs the exporter keeps a copy of `chars/` and `weapons/` (about 6 GB) in `.pbx/snapshots/`. It deletes that copy once the final check passes; after a failed check the copy stays so you can restore it, and you can delete `.pbx/snapshots/` at any time.
-- Output: `public/assets/`, plus the exporter's cache, state and logs in `.pbx/` (a mod export also keeps its full staging copy there, `.pbx/extracted/mods/<id>/`, about 9 GB for pb324). Both are git-ignored. The client is only read, never modified.
-- The `titles` and `headgear` steps read the server data bundled in this repository (`server/runtime/` and `db/init/001_init.sql`). They need no other server folder.
-- Steps that need a missing client are skipped and listed in the summary.
-- If a step fails, `pbx` shows its name. Fix the cause and resume with `npm run pbx -- export all --client cross --from <step>`.
-- Full help: `npm run pbx -- help`. Exporter documentation: the README of `pb-extract-tools`.
+- `npm run extract` runs `pb-extract-tools` (`pbx extract <client> <out> --server <root>`): every step, into `public/assets/`, which must be empty. To extract again, move or delete `public/assets/` first. With the client elsewhere: `node ../pb-extract-tools/pbx.mjs extract <client folder> public/assets --server .`
+- `npm run navgraph -- --all` bakes the bots' navigation graphs (`maps/<map>/navgraph.bin`) from the extracted maps. Without them, bots build their graph when a match loads (seconds to minutes on big maps).
+- Time and size: about 2.5 minutes for the Cross client on a 12-core machine, then a few minutes of navgraph. The assets take about 5 GB. The client is only read, never modified; the extractor keeps no cache or other files.
+- Game data tables (titles, missions, bots, sound mix, match data...) are JSON in `public/assets/data/`, loaded by `src/gameData.ts` when the page starts. The steps that make them read the server data bundled in this repository (`server/runtime/` and `db/init/001_init.sql`).
+- A step whose input the client does not have is skipped; the run ends with a table of each step's time and result. A failed step's own lines above the table say why.
+- Exporter documentation: the README of `pb-extract-tools`.
 
-**6. Configure the server (optional)**
+**5. Configure the server (optional)**
 
 The defaults already work with the Docker setup in the next step. To change something, copy the template and edit it:
 
@@ -95,7 +87,7 @@ cp server/.env.example server/.env.local
 
 The [Environment variables](#environment-variables) section explains each one.
 
-**7. Start the stack**
+**6. Start the stack**
 
 ```sh
 npm run dev:all
@@ -109,7 +101,7 @@ The command:
 
 The server restarts by itself when `server/src` or `server/runtime/Config` changes. `Ctrl+C` stops everything. `npm run dev:all:nowatch` turns off this watching. `npm run status` shows which ports are in use.
 
-**8. Enter the game**
+**7. Enter the game**
 
 1. Open http://localhost:8000.
 2. Create an account on the game's registration screen. Or through the API:
@@ -213,7 +205,6 @@ To change the Postgres port, change it in both places: `PB_DB_PORT` in the Docke
 Development variables used by the scripts (you do not need to set them):
 
 - `PB_TOOLS`: path to `pb-extract-tools`. Default: the sibling folder `../pb-extract-tools`.
-- `PB_CLIENTS`: folder that contains `PBCross`. Default: `Clients/` at the root of the repository.
 - `PB_PG_BIN` / `PB_PG_DATA`: local Postgres instead of Docker (see [Postgres without Docker](#postgres-without-docker)).
 
 ## Common problems
@@ -221,8 +212,8 @@ Development variables used by the scripts (you do not need to set them):
 - **Port in use** (8000, 8090, 39290-39293 or 5433). Run `npm run status` to see who uses it. `dev:all` stops old processes of this repository. If the port belongs to another program, it stops and warns you: close that program or change the port.
 - **`docker compose failed`**. Docker is not running. Open Docker Desktop, wait for it to start, and run `npm run dev:all` again.
 - **Postgres does not start on 5433** because another database uses the port. Change `PB_DB_PORT` (see above).
-- **`pbx doctor` does not find Point Blank Cross**. The folder has another name or is outside `Clients/`. Rename it to `PBCross` or set `PB_CLIENTS`.
-- **The game opens with empty screens or 404 files**. An export step failed or was skipped. Check the `pbx` summary and run again with `--from`.
+- **`client has no "..."` for every step**. The client folder has another name or is outside `Clients/`. Rename it to `PBCross`, or run the extractor with its path (step 4).
+- **The game opens with empty screens or 404 files**. An extract step failed, or `public/assets/` is from before an update. Check the table at the end of `npm run extract`, then extract again into an empty `public/assets/`.
 - **`ffmpeg` missing or `ffmpeg-static` without a binary** (asset export). The package downloads the binary during `npm --prefix ../pb-extract-tools install`. If the download failed (network or proxy), run that install again.
 - **"Rendering needs ffmpeg"** in the theater. Install ffmpeg so that `ffmpeg -version` works in a new terminal, then restart `dev:all`.
 - **`ERR_UNKNOWN_FILE_EXTENSION` with `.ts`**. Your Node is older than 22.18. Update it.
@@ -244,10 +235,10 @@ The smoke scripts in `scripts/dev/` and `src/**/dev/` import client code. Some o
 
 | Path | What it is |
 |---|---|
-| `package.json`, `index.html`, `vite.config.ts`, `tsconfig.json` | client: dependencies, scripts (`dev:all`, `pbx`, `status`, `test:net`) and build |
+| `package.json`, `index.html`, `vite.config.ts`, `tsconfig.json` | client: dependencies, scripts (`dev:all`, `extract`, `navgraph`, `status`, `test:net`) and build |
 | `src/` | client: game, weapons, lobby, HUD, network, P2P host |
-| `public/` | static files of the client. `public/assets/` is generated by `pbx` (git-ignored) |
-| `scripts/` | `dev-all.mjs` (supervisor), `pbx.mjs` (starts the exporter), `mvm-server.ts` (theater files and render on the dev server), smoke scripts |
+| `public/` | static files of the client. `public/assets/` is written by `npm run extract` (git-ignored) |
+| `scripts/` | `dev-all.mjs` (supervisor), `extract.mjs` (runs the extractor), `bake-navgraph.mjs` (bot navigation graphs), `mvm-server.ts` (theater files and render on the dev server), smoke scripts |
 | `src/mvm/` | movie theater: demo recording and playback, campaths, looks, depth of field, render |
 | `mvm/` | your demos, looks and movies (git-ignored) |
 | `server/` | server (its own project): `src/` (Auth and Game TCP, WebSocket web front, `/api` and `/admin`, Postgres), `test/`, `tools/`, `package.json` |
@@ -297,14 +288,14 @@ Bot match (demo browser): an offline match with bots on any map, mods included, 
 
 ### A mod from another client
 
-`pbx` exports a client as a mod: the content steps read Cross and that client, then everything equal to `public/assets/` is removed, so the mod holds what that client adds or changes. Export Cross first:
+`pbx extract --mod <base>` exports a client as a mod: the client is exported in full, then everything equal to `public/assets/` is removed, so the mod holds what that client adds or changes. Extract Cross first:
 
 ```sh
-npm run pbx -- export all --client cross              # public/assets/
-npm run pbx -- export all --client v324 --mod pb324   # mvm/mods/pb324/ (Point Blank V3.24 in Clients/PB V3.24)
+npm run extract                                                                   # public/assets/
+node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --fallback Clients/PBCross --server .
 ```
 
-The second run writes the full merged content to a staging folder (`.pbx/extracted/mods/<id>/`, about as large as the base export), then writes the mod from it: what V3.24 adds, and what it changes. A file both clients have that differs, such as V3.24's version of an animation set, ships whole as V3.24 has it and replaces Cross's while the mod is on; JSON files keep only their new and changed values. A rerun replaces only the files the previous run wrote: files you add to the mod folder yourself stay. A new mod starts unselected: add it in the MODS panel.
+The mod's folder must be empty. A file both clients have that differs, such as V3.24's version of an animation set, ships whole as V3.24 has it and replaces Cross's while the mod is on; JSON files keep only their new and changed values. What the mod's client lacks stays the base's; `--fallback` takes a model pack that V3.24 lacks or holds as an empty stub from Cross, with a warning for each. A new mod starts unselected: add it in the MODS panel.
 
 ## License
 

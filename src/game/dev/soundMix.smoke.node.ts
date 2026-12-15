@@ -13,6 +13,9 @@ import { FlashTinnitus } from "../../weapons/throwables";
 import { CharSfx } from "../charSfx";
 import { getSettings, saveSettings } from "../../gameplay/settings";
 import { PbPositionalAudio, effectsBus, gain3D, liveVoices, namedInfo, REAL_CHANNELS, soundInfo } from "../../gameplay/soundMix";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const PUB = path.resolve("public");
 const g = globalThis as any;

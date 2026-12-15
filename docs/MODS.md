@@ -102,13 +102,13 @@ The entry with `"id": "nstation"` keeps all its other fields.
 3. Optional: a bot navigation graph, `maps/<id>/navgraph.bin`. Without one, bots build it when the match loads, which takes a few seconds to a few minutes on a big map. To bake it ahead, run this from the web app:
 
 ```powershell
-$env:PB_ASSETS = "mvm/mods/my-mod/assets"; $env:PB_BASE_ASSETS = "public/assets"; npm run pbx -- export navgraph --all; Remove-Item Env:PB_ASSETS, Env:PB_BASE_ASSETS
+$env:PB_ASSETS = "mvm/mods/my-mod/assets"; $env:PB_BASE_ASSETS = "public/assets"; npm run navgraph -- --all; Remove-Item Env:PB_ASSETS, Env:PB_BASE_ASSETS
 ```
 
 In a POSIX shell (Git Bash, macOS, Linux):
 
 ```sh
-PB_ASSETS=mvm/mods/my-mod/assets PB_BASE_ASSETS=public/assets npm run pbx -- export navgraph --all
+PB_ASSETS=mvm/mods/my-mod/assets PB_BASE_ASSETS=public/assets npm run navgraph -- --all
 ```
 
 It bakes only the maps the base has no graph for, and writes them into the mod.
@@ -160,11 +160,12 @@ Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a 
 
 ## 5. A mod from another Point Blank client
 
-`pb-extract-tools` exports a whole client as a mod. It keeps only what that client adds or changes: its JSON files cut to their new and changed values, and every other file that differs from Cross's, whole, as that client ships it (such as its version of an animation set). Put a client mod below hand-made mods, so their patches apply on top of it:
+`pb-extract-tools` exports a whole client as a mod: `pbx extract` with `--mod <base assets>` exports the client, then keeps only what it adds or changes over the base: its JSON files cut to their new and changed values, and every other file that differs from Cross's, whole, as that client ships it (such as its version of an animation set). Put a client mod below hand-made mods, so their patches apply on top of it:
 
 ```sh
-npm run pbx -- export all --client cross              # the base, first
-npm run pbx -- export all --client v324 --mod pb324   # mvm/mods/pb324/
+npm run extract                                                                   # the base into public/assets, first
+node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --server . --fallback Clients/PBCross
+npm run navgraph -- --all   # with PB_ASSETS=mvm/mods/pb324/assets PB_BASE_ASSETS=public/assets: the mod's own maps
 ```
 
 See README "Theater mods" and the pb-extract-tools README ("Theater mods") for what the export does.

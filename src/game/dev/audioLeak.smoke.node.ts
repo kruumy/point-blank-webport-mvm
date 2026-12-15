@@ -10,6 +10,9 @@ import { WeaponAudio } from "../../weapons/audio";
 import { WeaponDb } from "../../weapons/data";
 import { CharSfx } from "../charSfx";
 import { liveVoices, PbPositionalAudio, REAL_CHANNELS } from "../../gameplay/soundMix";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const PUB = path.resolve("public");
 const g = globalThis as any;

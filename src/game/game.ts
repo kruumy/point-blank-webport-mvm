@@ -611,7 +611,7 @@ export class Game implements BotHost {
     if (total > 0 && meta.bounds) {
       // Let the physics query pipeline see the freshly created trimesh before probing.
       d.world.step();
-      // baked offline (pb-extract-tools bake-navgraph.mjs): the same graph NavGraph.build makes, in ms instead of 1.6-136 s; builds live when there is none
+      // baked offline (scripts/bake-navgraph.mjs): the same graph NavGraph.build makes, in ms instead of 1.6-136 s; builds live when there is none
       g.nav = await NavGraph.load(d.collisionJsonUrl.replace(/collision\.json$/, "navgraph.bin"), d.world, d.R, meta.bounds, g.spawns.map((s) => s.feet));
       if (g.nav.size < 20) g.nav = null;
     } else console.info(`[nav] skipped (${total} bots)`);

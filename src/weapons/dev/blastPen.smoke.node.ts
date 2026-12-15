@@ -14,6 +14,9 @@ import { explosionBodyDamage, explosionDistanceRate, explosionHits } from "../ex
 import { classSkipsWallTest, penetrableTerrain, secondWallStops, wallDamageThickness, wallPenetrates } from "../penetration";
 import { pbHitDamage } from "../../game/damage";
 import type { HitEvent, HitTarget } from "../types";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

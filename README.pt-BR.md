@@ -60,31 +60,23 @@ npm --prefix ../pb-extract-tools install
 
 **3. Coloque o cliente**
 
-Copie sua instalação do Point Blank Cross para `point-blank-webport/Clients/PBCross/`. Tem que existir o arquivo `Clients/PBCross/PointBlank.exe`. O nome da pasta precisa ser exatamente `PBCross`. Se o cliente estiver em outro lugar, aponte com a variável `PB_CLIENTS` (pasta que contém `PBCross`), por exemplo `set PB_CLIENTS=D:\Games\Clients` (cmd do Windows) ou `export PB_CLIENTS=/caminho/para/Clients` (bash), no mesmo terminal em que roda `npm run pbx`.
+Copie sua instalação do Point Blank Cross para `point-blank-webport/Clients/PBCross/`. Tem que existir o arquivo `Clients/PBCross/PointBlank.exe`. O nome da pasta precisa ser exatamente `PBCross`. Se o cliente estiver em outro lugar, rode o extrator você mesmo (passo 4) com o caminho dele.
 
-**4. Confira o ambiente**
-
-```sh
-npm run pbx -- doctor
-```
-
-Mostra Node, dependências, ffmpeg, o cliente encontrado e quais grupos de comando podem rodar. Confira que o Point Blank Cross aparece como encontrado.
-
-**5. Gere os assets**
+**4. Extraia os assets**
 
 ```sh
-npm run pbx -- export all --client cross --dry-run   # lista os passos e não grava nada
-npm run pbx -- export all --client cross             # roda os passos em ordem
+npm run extract    # pbx extract Clients/PBCross public/assets --server .
+npm run navgraph -- --all
 ```
 
-- Tempo e tamanho: cerca de 20-25 minutos para o cliente Cross (21 minutos medidos em uma máquina). Os assets ocupam cerca de 5 GB em `public/assets/`, e o exportador guarda cerca de 2 GB de snapshots em `.pbx/snapshots/`. Você pode apagar `.pbx/snapshots/` para liberar o espaço.
-- Onde grava: `public/assets/`, e o cache, o estado e os logs do exportador em `.pbx/` (a exportação de um mod também guarda ali sua cópia completa, `.pbx/extracted/mods/<id>/`, cerca de 9 GB para o pb324). Ambos são git-ignored. O cliente é só lido, nunca alterado.
-- Os passos `titles` e `headgear` leem os dados do servidor incluídos neste repositório (`server/runtime/` e `db/init/001_init.sql`). Não precisam de outra pasta do servidor.
-- Passos sem o cliente necessário são pulados e listados no resumo.
-- Se um passo falhar, o `pbx` diz o nome dele. Corrija a causa e retome com `npm run pbx -- export all --client cross --from <passo>`.
-- Ajuda completa: `npm run pbx -- help`. Documentação do exportador: README de `pb-extract-tools`.
+- O `npm run extract` roda o `pb-extract-tools` (`pbx extract <cliente> <saída> --server <raiz>`): todos os passos, em `public/assets/`, que precisa estar vazia. Para extrair de novo, mova ou apague `public/assets/` antes. Com o cliente em outro lugar: `node ../pb-extract-tools/pbx.mjs extract <pasta do cliente> public/assets --server .`
+- O `npm run navgraph -- --all` gera os grafos de navegação dos bots (`maps/<mapa>/navgraph.bin`) a partir dos mapas extraídos. Sem eles, os bots montam o grafo quando a partida carrega (segundos a minutos em mapas grandes).
+- Tempo e tamanho: cerca de 2,5 minutos para o cliente Cross numa máquina de 12 núcleos, mais alguns minutos de navgraph. Os assets ocupam cerca de 5 GB. O cliente é só lido, nunca alterado; o extrator não guarda cache nem outros arquivos.
+- As tabelas de dados do jogo (títulos, missões, bots, mixagem de som, dados da partida...) são JSON em `public/assets/data/`, carregados por `src/gameData.ts` quando a página abre. Os passos que as geram leem os dados do servidor incluídos neste repositório (`server/runtime/` e `db/init/001_init.sql`).
+- Um passo cuja entrada o cliente não tem é pulado; a execução termina com uma tabela do tempo e do resultado de cada passo. As linhas do próprio passo, acima da tabela, dizem por que ele falhou.
+- Documentação do exportador: README de `pb-extract-tools`.
 
-**6. Configure o servidor (opcional)**
+**5. Configure o servidor (opcional)**
 
 Os padrões já funcionam com o Docker do próximo passo. Para mudar algo, copie o modelo e edite:
 
@@ -94,7 +86,7 @@ cp server/.env.example server/.env.local
 
 A seção [Variáveis de ambiente](#variáveis-de-ambiente) explica cada uma.
 
-**7. Suba a pilha**
+**6. Suba a pilha**
 
 ```sh
 npm run dev:all
@@ -108,7 +100,7 @@ O comando:
 
 O servidor reinicia sozinho quando muda `server/src` ou `server/runtime/Config`. `Ctrl+C` encerra tudo. `npm run dev:all:nowatch` desliga essa observação. `npm run status` mostra quais portas estão em uso.
 
-**8. Entre no jogo**
+**7. Entre no jogo**
 
 1. Abra http://localhost:8000.
 2. Crie uma conta na tela de registro do jogo. Ou pela API:
@@ -180,15 +172,14 @@ Para trocar a porta do Postgres, mude nos dois lugares: `PB_DB_PORT` no ambiente
 Variáveis de desenvolvimento usadas pelos scripts (você não precisa definir):
 
 - `PB_TOOLS`: caminho do `pb-extract-tools`. Padrão: pasta irmã `../pb-extract-tools`.
-- `PB_CLIENTS`: pasta que contém `PBCross`. Padrão: `Clients/` na raiz do repositório.
 
 ## Problemas comuns
 
 - **Porta em uso** (8000, 8090, 39290-39293 ou 5433). Rode `npm run status` para ver quem usa. O `dev:all` encerra processos antigos deste repositório. Se a porta for de outro programa, ele para e avisa: feche o programa ou troque a porta.
 - **`docker compose failed`**. O Docker não está rodando. Abra o Docker Desktop, espere ele iniciar e rode `npm run dev:all` de novo.
 - **Postgres não sobe na 5433** porque outro banco usa a porta. Troque `PB_DB_PORT` (ver acima).
-- **`pbx doctor` não encontra o Point Blank Cross**. A pasta tem outro nome ou está fora de `Clients/`. Renomeie para `PBCross` ou defina `PB_CLIENTS`.
-- **Jogo abre com telas vazias ou arquivos 404**. Um passo do export falhou ou foi pulado. Veja o resumo do `pbx` e rode de novo com `--from`.
+- **`client has no "..."` em todos os passos**. A pasta do cliente tem outro nome ou está fora de `Clients/`. Renomeie para `PBCross`, ou rode o extrator com o caminho dela (passo 4).
+- **Jogo abre com telas vazias ou arquivos 404**. Um passo da extração falhou, ou `public/assets/` é de antes de uma atualização. Veja a tabela no fim do `npm run extract` e extraia de novo numa `public/assets/` vazia.
 - **`ffmpeg` ausente ou `ffmpeg-static` sem binário**. O pacote baixa o binário no `npm install`. Se o download falhou (rede ou proxy), rode `npm install` de novo.
 - **`ERR_UNKNOWN_FILE_EXTENSION` com `.ts`**. Seu Node é mais antigo que 22.18. Atualize.
 - **`node-datachannel` falha ao instalar**. Ele é um módulo nativo, usado nos testes P2P. Confira a versão do Node e as ferramentas de build do sistema.
@@ -209,10 +200,10 @@ Os smokes em `scripts/dev/` e `src/**/dev/` importam o código do cliente. Algun
 
 | Caminho | O que é |
 |---|---|
-| `package.json`, `index.html`, `vite.config.ts`, `tsconfig.json` | cliente: dependências, scripts (`dev:all`, `pbx`, `status`, `test:net`) e build |
+| `package.json`, `index.html`, `vite.config.ts`, `tsconfig.json` | cliente: dependências, scripts (`dev:all`, `extract`, `navgraph`, `status`, `test:net`) e build |
 | `src/` | cliente: jogo, armas, lobby, HUD, rede, host P2P |
-| `public/` | arquivos estáticos do cliente. `public/assets/` é gerado pelo `pbx` (git-ignored) |
-| `scripts/` | `dev-all.mjs` (supervisor), `pbx.mjs` (lança o exportador), smokes |
+| `public/` | arquivos estáticos do cliente. `public/assets/` é escrito pelo `npm run extract` (git-ignored) |
+| `scripts/` | `dev-all.mjs` (supervisor), `extract.mjs` (roda o extrator), `bake-navgraph.mjs` (grafos de navegação dos bots), smokes |
 | `server/` | servidor (projeto próprio): `src/` (Auth e Game TCP, front web WebSocket e `/api`, Postgres), `test/`, `tools/`, `package.json` |
 | `server/runtime/` | configuração e dados que o servidor lê (`Config/`, `Data/`). Dados do jogo, ver aviso legal |
 | `server/.env.example` | modelo de variáveis de ambiente do servidor |

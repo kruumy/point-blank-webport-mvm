@@ -4,11 +4,11 @@
 //   node --test src/host/test/crossRules.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { buildGameData, buildHandshake, decodeActions, decodeServerGameData, encodeUserAction } from "../../net/matchUdp.ts";
 import { MatchCore, type MatchData } from "../matchCore.ts";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
-const mapData = JSON.parse(readFileSync(new URL("../data/matchData.json", import.meta.url), "utf8")) as MatchData;
+const mapData = await nodeMatchData();
 const WEAPONS = { primary: 100003001, secondary: 601002003, melee: 702001001, explosive: 803007001, special: 904007002 };
 const SERVER_MATCH = { antiScript: false, checkLoadout: false, fireRateCap: false };
 const HEAD = 14; // CharaHitPart.HEAD

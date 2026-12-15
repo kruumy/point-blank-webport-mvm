@@ -7,7 +7,6 @@ dist/
 # game client and extracted assets: never committed (see README, "Assets")
 /Clients/
 /public/assets/
-/.pbx/
 /out/
 
 # local env, logs, database files

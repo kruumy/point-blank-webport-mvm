@@ -10,7 +10,6 @@
 // (+-0.2 s), the defuse ends the round the same on all, and a host change in the middle of a plant hold carries the plant on.
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, resolve } from "node:path";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { RTCPeerConnection } from "node-datachannel/polyfill";
@@ -25,6 +24,7 @@ import type { RespawnAck } from "../../net/metaGame.ts";
 import type { WorkerLike } from "../../host/local.ts";
 import type { MatchData } from "../../host/matchCore.ts";
 import type { HitEvent, KillEvent, PlayerState } from "../../game/netAdapter";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -132,7 +132,7 @@ class FakeBombServer {
 
 async function main(): Promise<void> {
   const gw = await startSignalServer();
-  const data = JSON.parse(readFileSync(resolve(root, "src/host/data/matchData.json"), "utf8")) as MatchData;
+  const data = await nodeMatchData();
   const uniqueRoomId = (1 << 20) | 9, roomSeed = (36 << 20) | (1 << 12) | 4;
   const roster = HUMANS.map((slot) => ({ slot, name: `P${slot}`, team: 0 as const }));
   const weapons = { primary: 100003001, secondary: 601002003, melee: 702001001, grenade: 803007001, special: 904007002 };

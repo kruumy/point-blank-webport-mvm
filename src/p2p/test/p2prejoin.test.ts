@@ -3,7 +3,6 @@
 // PbBattleNet joins on the same slot / on another slot (what a player who left and joined the room again gets). Checks: A and the other
 // guest C get the rejoiner's records and see it (onRemoteState), the rejoiner sees them, and A's server-side hit on it lands (HpSync).
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -16,6 +15,7 @@ import type { MatchData } from "../../host/matchCore.ts";
 import type { PlayerState } from "../../game/netAdapter";
 import type { RoomClient } from "../../net/roomClient.ts";
 import type { RespawnAck } from "../../net/metaGame.ts";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -48,7 +48,7 @@ function nodeWorker(): WorkerLike {
 
 const uniqueRoomId = (1 << 20) | 9;
 const roomSeed = (36 << 20) | (1 << 12) | 4;
-const data = JSON.parse(readFileSync(resolve(root, "src/host/data/matchData.json"), "utf8")) as MatchData;
+const data = await nodeMatchData();
 const common = { RTCPeerConnection: RTCPeerConnection as unknown as typeof globalThis.RTCPeerConnection, data, log: (l: string) => hostLog.push(l) };
 const weapons = { primary: 100003001, secondary: 601002003, melee: 702001001, explosive: 803007001, special: 904007002 };
 const TORSO = "idle" as const;

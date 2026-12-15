@@ -7,6 +7,9 @@ import path from "node:path";
 import * as THREE from "three";
 import { WeaponAudio } from "../../weapons/audio";
 import { WeaponDb } from "../../weapons/data";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const PUB = path.resolve("public");
 const g = globalThis as any;

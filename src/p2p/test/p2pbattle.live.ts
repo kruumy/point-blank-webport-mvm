@@ -5,7 +5,6 @@
 // Everything counts here: positions + anim bits both ways, the hit relay, the kill (B's mark -> A's DEATH_REQ ->
 // DEATH_ACK), B's respawn (RESPAWN_ACK 5138 -> the host bridge's RespawnSync, nothing injected), and the end
 // (TIMERSYNC 0 -> ENDBATTLE on both -> the host closes B's link with 1001).
-import { readFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { RTCPeerConnection } from "node-datachannel/polyfill";
 import { AuthClient, gameTargetForServer } from "../../net/authClient.ts";
@@ -16,11 +15,12 @@ import type { HitEvent, PlayerState } from "../../game/netAdapter";
 import type { WorkerLike } from "../../host/local.ts";
 import type { MatchData } from "../../host/matchCore.ts";
 import { replicationChecks } from "../../net/test/replication.live-part.ts";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const GW = arg("--gw", "ws://127.0.0.1:8090");
 const API = arg("--api", "http://127.0.0.1:8090");
-const DATA = JSON.parse(readFileSync(new URL("../../host/data/matchData.json", import.meta.url), "utf8")) as MatchData;
+const DATA = await nodeMatchData();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now();
 const log = (who: string, msg: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(2).padStart(6)}s [${who}] ${msg}`);

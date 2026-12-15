@@ -1,7 +1,7 @@
 // Equipped-title battle effects (DesignationSet Plus/Minus effects).:
 // CStageBattle::_ApplyDesignation 0x7709b0 -> 0x770d60 sums DesignationValue.pef[<family>_<level>] per family over the 3 slots,
 // Minus effects land in the same accumulator as Plus (the pef values already carry the sign). Pure data, no DOM.
-import { EFFECTS, EFFECT_VALUES, TITLES } from "../lobby/core/titleData.ts";
+import { EFFECTS, EFFECT_VALUES, TITLES } from "../gameData.ts";
 
 /** families that have a battle consumer in the web (the 4 character ones and the dead ones are left out: see the doc) */
 export interface TitleFx {

@@ -3,7 +3,6 @@
 // room to B, which hosts a fresh match core with the cached RESPAWN_ACKs replayed; C reconnects to B and registers again.
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, resolve } from "node:path";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { RTCPeerConnection } from "node-datachannel/polyfill";
@@ -13,6 +12,7 @@ import type { RoomClient } from "../../net/roomClient.ts";
 import type { RespawnAck } from "../../net/metaGame.ts";
 import type { WorkerLike } from "../../host/local.ts";
 import type { MatchData } from "../../host/matchCore.ts";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -62,7 +62,7 @@ function stubRoom(mySlot: number, shared: { leaderSlot: number }, acks: RespawnA
 
 async function main(): Promise<void> {
   const gw = await startSignalServer();
-  const data = JSON.parse(readFileSync(resolve(root, "src/host/data/matchData.json"), "utf8")) as MatchData;
+  const data = await nodeMatchData();
   const uniqueRoomId = (1 << 20) | 8, roomSeed = (36 << 20) | (1 << 12) | 4;
   const roster = [0, 1, 2].map((slot) => ({ slot, name: `P${slot}`, team: (slot % 2) as 0 | 1 }));
   const weapons = { primary: 100003001, secondary: 601002003, melee: 702001001, grenade: 803007001, special: 904007002 };

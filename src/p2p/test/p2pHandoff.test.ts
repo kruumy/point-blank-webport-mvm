@@ -9,7 +9,6 @@
 // plus the transfer layer alone (chunking, repeats, a corrupt blob, a timeout).
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, resolve } from "node:path";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { RTCPeerConnection } from "node-datachannel/polyfill";
@@ -22,6 +21,7 @@ import type { RespawnAck } from "../../net/metaGame.ts";
 import type { WorkerLike } from "../../host/local.ts";
 import type { MatchData, MatchSnapshot } from "../../host/matchCore.ts";
 import { HANDOFF_CHUNK, HANDOFF_VERSION, HandoffAssembler, encodeHandoff, receiveHandoff, sendHandoff, type HandoffEnvelope, type HandoffFrame, type HandoffIn } from "../handoff.ts";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -105,7 +105,7 @@ function stubRoom(mySlot: number, shared: { leaderSlot: number }, acks: RespawnA
 // ---------------------------------------------------------------------------------------------- the transfer layer alone
 
 async function transferTests(): Promise<void> {
-  const big = JSON.parse(readFileSync(resolve(root, "src/host/data/matchData.json"), "utf8")) as { maps: Record<string, unknown> };
+  const big = await nodeMatchData();
   // an incompressible-ish payload bigger than one frame: forces chunking
   const noise = Array.from({ length: 30000 }, (_, i) => ((i * 2654435761) >>> 0).toString(36));
   const env: HandoffEnvelope = { v: HANDOFF_VERSION, from: 3, core: { v: 1, now: 5, rooms: [], assists: [], pendingRespawn: [], noise, maps: Object.keys(big.maps).length } as unknown as MatchSnapshot, bridge: { spawned: [0, 2] } };
@@ -215,7 +215,7 @@ async function main(): Promise<void> {
   await transferTests();
   const gw = await startSignalServer();
   const relay = startRelay();
-  const data = JSON.parse(readFileSync(resolve(root, "src/host/data/matchData.json"), "utf8")) as MatchData;
+  const data = await nodeMatchData();
   try {
     await scenario("handoff", (1 << 20) | 21, data, relay, true);
     await scenario("fallback", (1 << 20) | 22, data, relay, false);

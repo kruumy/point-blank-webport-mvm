@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Smoke for the weapon / character .dds written by export-model-dds.mjs (run with --experimental-transform-types):
+// Smoke for the weapon / character .dds written by pb-extract-tools export-batch.mjs (run with --experimental-transform-types):
 //   node --experimental-transform-types scripts/dev/test-model-dds.mjs [N weapons (default 40)]
 // 1. container: header, dims == PNG, mip chain size, alpha flag, no .dds without PNG, models_lod has none
 // 2. blocks == the original i3i of the pack named in index.json (same ddsOf), for models whose maps live in their own pack
@@ -21,7 +21,7 @@ const bad = (m) => { fail++; console.log('FAIL', m); };
 const walk = (d, o = []) => { for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) e.isDirectory() ? walk(path.join(d, e.name), o) : o.push(path.join(d, e.name)); return o; };
 
 const all = [...walk(path.join(PUB, 'weapons')), ...walk(path.join(PUB, 'chars'))].filter((f) => f.endsWith('.dds'));
-if (!all.length) { console.log('no .dds: run scripts/dev/export-model-dds.mjs first'); process.exit(1); }
+if (!all.length) { console.log('no .dds: run npm run extract first'); process.exit(1); }
 const step = Math.max(1, Math.floor(all.length / Math.max(1, +process.argv[2] || 40)));
 for (const f of all) {
   if (f.split(path.sep).join('/').includes('/models_lod/')) bad(f + ' dds in models_lod');

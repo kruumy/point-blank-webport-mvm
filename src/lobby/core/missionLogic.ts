@@ -7,10 +7,10 @@
 //  - action names: s_szActionName (char[64] x 56 at 0xd5df18, filled by 0x800460; getActionName 0x8000c0) = STR_HEADER_* keys.
 //  - weapon class names: WeaponInfoDataBase::GetWeaponClass 0x5fb600 (STBL_IDX_WEAPON_CLASS_*).
 //  - card buttons, notices, prize, buttons: UITabProfileMissionCard 0x9552b0 / 0x955050 / 0x9544f0 / 0x954ee0; buy checks 0x955630.
-// Texts are the client's own pt-BR strings; set names come from MissionCardFix.dat (missionData.ts).
+// Texts are the client's own pt-BR strings; set names come from MissionCardFix.dat (gameData.ts).
 import { tOr } from "../ui/i18n.ts";
 import { cleanLabel } from "../screens/strings.ts";
-import { MISSION_SETS, type MissionCardDef, type MissionSetDef, type MissionTaskDef } from "./missionData.ts";
+import { MISSION_SETS, type MissionCardDef, type MissionSetDef, type MissionTaskDef } from "../../gameData.ts";
 import { CARDS_PER_SET, TASKS_PER_CARD, cardDone, taskDone, type MissionSlotState, type MissionState } from "../../net/missionClient.ts";
 
 export const missionSet = (id: number): MissionSetDef | undefined => MISSION_SETS.find((s) => s.id === id);

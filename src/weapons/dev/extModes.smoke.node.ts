@@ -8,6 +8,9 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { WeaponSystem } from "../WeaponSystem";
 import { setFxTextureLoader } from "../effects";
 import { setWeaponFx } from "../sights";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, { get: () => any, apply: () => any, construct: () => any });
 const g = globalThis as any;

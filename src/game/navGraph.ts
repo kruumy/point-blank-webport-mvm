@@ -169,7 +169,7 @@ export class NavGraph {
   }
 
   /**
-   * Baked graph file (pb-extract-tools bake-navgraph.mjs -> public/assets/maps/<map>/navgraph.bin), little endian: 80-byte header
+   * Baked graph file (scripts/bake-navgraph.mjs -> public/assets/maps/<map>/navgraph.bin), little endian: 80-byte header
    * (magic, version, nodes, forward edges, seed hash, spacing f64, bounds min/max xyz f64), then ix u16[n], iz u16[n],
    * py f64[n], forward-edge offsets u32[n+1], forward neighbours u32[edges]. px / pz are `min + i * spacing`, as `build` computes them,
    * so a loaded graph is identical to the built one (same nodes, same adjacency order: A* breaks ties the same way).

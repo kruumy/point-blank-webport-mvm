@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Baked nav graph smoke (src/game/navGraph.ts + pb-extract-tools bake-navgraph.mjs), no browser: the graph loaded from
+// Baked nav graph smoke (src/game/navGraph.ts + scripts/bake-navgraph.mjs), no browser: the graph loaded from
 // public/assets/maps/<map>/navgraph.bin must be the one NavGraph.build makes on the same level (production map path: buildRealLevel +
 // loadMapMeta), node for node and edge for edge in the same order, with the same A* paths; a stale file is rejected.
 //

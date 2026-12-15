@@ -8,6 +8,9 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { WeaponSystem, pbReloadScale, pbSwapScale } from "../WeaponSystem";
 import type { ReloadEvent, SwitchEvent } from "../types";
 import { BASIC_CHARAS, itemEffectsOf, resolveChara } from "../../game/loadout";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 // universal stub: any property / call / construct returns itself
 const any: any = new Proxy(function () {}, {

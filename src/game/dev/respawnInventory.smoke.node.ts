@@ -2,7 +2,6 @@
 // does not own shows the server's default kit (server checkEquipedItems), never the unowned id.
 // Run: node --experimental-transform-types src/game/dev/respawnInventory.smoke.node.ts
 import { inventoryFromPlayer } from "../respawnSelect.ts";
-import { setWeaponSupport } from "../../lobby/state/weaponSupport.ts";
 
 let fails = 0;
 const check = (name: string, ok: boolean, info = "") => {
@@ -32,14 +31,6 @@ check("battle-rule primary 105025 and fist 323001 stay without inventory", c.equ
 
 const d = inventoryFromPlayer(player(owned([[103037, 1]]), { primary: 103037, secondary: 0, melee: 0, grenade: 0, special: 0 }));
 check("durable (never activated) equipped item still counts as owned for the loadout", d.equipped.primary === 103037 && d.items.length === 0, JSON.stringify(d.equipped));
-
-// the Cross lobby gate (weaponSupport isItemShown): an item the Cross client does not ship is absent here too (not offered,
-// and an equipped one resets to the default kit like an unowned one)
-setWeaponSupport({ complete: [103188, 202018, 301064, 103004, 202022, 301012, 407001, 508002] });
-const e = inventoryFromPlayer(player(owned([[103188], [103028], [202018], [301064]]), { primary: 103028, secondary: 202018, melee: 301064, grenade: 407001, special: 508002 }));
-check("absent (not complete in Cross) item not offered", e.items.map((i) => i.itemId).join() === "103188,202018,301064", e.items.map((i) => i.itemId).join());
-check("absent equipped primary 103028 -> default 103004", e.equipped.primary === 103004, `${e.equipped.primary}`);
-setWeaponSupport(null);
 
 console.log(fails ? `${fails} FAILED` : "all ok");
 process.exit(fails ? 1 : 0);

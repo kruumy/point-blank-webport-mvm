@@ -18,6 +18,9 @@ import { isDualGrenade } from "../throwables";
 import { loadWeapon1pv, wieldsTwo } from "../viewmodel";
 import { aiForWeapon, dualTables, type Anim3pvIndex } from "../../game/charAnimLib";
 import { weaponDualFire } from "../worldModel";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

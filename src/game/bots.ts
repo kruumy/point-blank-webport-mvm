@@ -15,17 +15,15 @@ import type { SpawnPoint } from "./spawns";
 import { ACTOR_COLLISION_GROUPS, KCC_QUERY, WORLD_ONLY_QUERY, type Actor, type HitZone, type ObsState, type Team } from "./types";
 import type { DeathHit } from "./ragdoll";
 import { BOT_WEAPON, spreadDir, type WeaponDef } from "./weaponAdapter";
-import aiTable from "./data/aiCharacter.json" with { type: "json" };
 import { botPerf } from "./perf";
 import type { PlayerState } from "./netAdapter";
 import { BOT_NAMES, botNameOfSlot } from "./botNames";
+import { AI_CHARACTER, type AiRow } from "../gameData.ts";
 
-/** One row of pef-2017 AICharacter.json (Level_1..10 x AI_1..8, pb-extract-tools pef/extract-config.mjs). */
-interface AiRow { hp: number; dev: number; atk: number; pre: number; tot: number; ang: number; rng: number; resp: number }
 /** Level 1..10 from the bot skill; the archetype AI_1..8 from the bot's index. */
 function aiRowFor(skill: number, id: string): AiRow {
   const level = Math.max(1, Math.min(10, Math.round(skill * 10)));
-  const rows = (aiTable as unknown as Record<string, AiRow[]>)[String(level)];
+  const rows = AI_CHARACTER[String(level)];
   return rows[(Number(id.replace(/\D/g, "")) || 0) % rows.length];
 }
 

@@ -16,6 +16,9 @@ import { Match } from "../match";
 import { buildParams } from "../../weapons/data";
 import type { Input } from "../input";
 import type { Actor, Team } from "../types";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 let fails = 0;
 const check = (name: string, ok: boolean, info = "") => {

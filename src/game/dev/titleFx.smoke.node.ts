@@ -1,8 +1,11 @@
-// Title battle effects: Σ per family from the equipped titles (titleData.ts, DesignationValue.pef) + the formulas.
+// Title battle effects: Σ per family from the equipped titles (assets/data/titles.json, DesignationValue.pef) + the formulas.
 // run: npx esbuild src/game/dev/titleFx.smoke.node.ts --bundle --platform=node --format=esm --outfile=%TEMP%/sm/titleFx.mjs && node %TEMP%/sm/titleFx.mjs
-import { TITLES, EFFECT_VALUES, EFFECTS } from "../../lobby/core/titleData.ts";
+import { TITLES, EFFECT_VALUES, EFFECTS } from "../../gameData.ts";
+import { nodeGameData } from "../../test/gameDataNode.ts";
 import { titleFxSum, emptyTitleFx, fxFireDelay, fxPct } from "../../gameplay/titleFx.ts";
 import { distanceRate } from "../damage.ts";
+
+await nodeGameData();
 
 let fail = 0;
 const eq = (name: string, got: number, want: number): void => {

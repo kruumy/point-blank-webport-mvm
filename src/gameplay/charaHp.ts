@@ -1,14 +1,15 @@
 // Max HP of a character item: Server.Match CharaStructureXML.GetCharaHP, the same table the P2P host's match core
-// uses (src/host/data/matchData.json charaHp, pb-extract-tools match-data.mjs): 100 for the basic characters, 110 / 120 for the
+// uses (assets/data/matchData.json charaHp, pb-extract-tools match-data.mjs): 100 for the basic characters, 110 / 120 for the
 // Reinforced ones, more for bosses. Loaded lazily (the file also carries every map's objects).
 import { PB_CHARA } from "./pbConfig.ts";
+import { loadMatchData } from "../gameData.ts";
 
 let table: Record<string, number> | null = null;
 let loading: Promise<void> | null = null;
 
 export function loadCharaHp(): Promise<void> {
-  return (loading ??= import("../host/data/matchData.json")
-    .then((m) => { table = (((m as { default?: unknown }).default ?? m) as { charaHp?: Record<string, number> }).charaHp ?? {}; })
+  return (loading ??= loadMatchData()
+    .then((m) => { table = m.charaHp; })
     .catch((e) => { loading = null; console.warn("[charaHp] matchData.json", e); }));
 }
 

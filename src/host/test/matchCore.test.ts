@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { bitwiseDecrypt } from "../../net/bitwise.ts";
 import { buildGameData, buildHandshake, buildPing, decodeActions, decodeServerGameData, encodeUserAction, type ActionIn, type ActionOut, type HitInfo } from "../../net/matchUdp.ts";
 import { DEFAULT_CONFIG, MatchCore, type GameSyncOut, type MatchData } from "../matchCore.ts";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const v = JSON.parse(readFileSync(new URL("../../net/test/match-vectors.json", import.meta.url), "utf8"));
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -97,7 +98,7 @@ test("a stale respawn counter makes the shooter's User hits invalid (RespawnIsVa
 
 // ---- host handoff: MatchCore.snapshot() / restore()
 
-const mapData = JSON.parse(readFileSync(new URL("../data/matchData.json", import.meta.url), "utf8")) as MatchData;
+const mapData = await nodeMatchData();
 // Metro TDM seed (map 36, rule 1, DeathMatch 4): MapStructure objects load at the first respawn
 const MAP_KEY = { uniqueRoomId: (1 << 20) | 7, roomSeed: (36 << 20) | (1 << 12) | 4 };
 const WEAPONS = { primary: 100003001, secondary: 601002003, melee: 702001001, explosive: 803007001, special: 904007002 };

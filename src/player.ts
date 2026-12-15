@@ -9,7 +9,7 @@ import {
   PB_FALL_DAMAGE_MIN_TIME, newAccelState, pbAccelStep, pbCanJump, pbFallK, pbHitSlow, pbJumpRiseY,
   pbJumpFactor, pbJumpStart, type PbHitPart, type PbJump,
 } from "./gameplay/pbMove";
-import { PB_NECK, type NeckBob, type NeckTable } from "./gameplay/pbFpsCam.generated";
+import { PB_NECK, type NeckBob, type NeckTable } from "./gameData.ts";
 import { CLIP_STRIDE } from "./game/charAnim";
 import { KCC_GROUND_PUSH, configurePbKcc, slideOffWalls, touchedGround } from "./gameplay/kcc";
 import type { Input } from "./game/input";
@@ -153,7 +153,7 @@ export class Player {
 
   /**
    * PB FPS camera (CGameCamera_FPS 0x689980): eye = Neck.worldPos + R(yaw, pitch) * FPSCamPos. The Neck comes from the
-   * baked lower-body clips (stand / sit height + walk / run bob, src/gameplay/pbFpsCam.generated.ts).
+   * baked lower-body clips (stand / sit height + walk / run bob, assets/data/fpsCam.json).
    */
   eyePosition(out: THREE.Vector3, pitch = this.pitch): THREE.Vector3 {
     return this.eyeAt(this.getFeet(out), pitch);

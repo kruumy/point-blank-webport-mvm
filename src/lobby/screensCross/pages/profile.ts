@@ -10,7 +10,7 @@ import { MAIN_BUTTONS } from "../../core/model.ts";
 import { confirmMode } from "../../core/profile.ts";
 import { paintMark } from "../clanMarkView.ts";
 import { paintShapeIndex } from "../iconCanvas.ts";
-import { TITLES } from "../../core/titleData.ts";
+import { TITLES } from "../../../gameData.ts";
 import { TITLE_SLOTS, TS, effectRows, emptyTitleState, hasTitle, neededText, ownedText, rankName, titleDef, titleExplain, titleName } from "../../core/titleLogic.ts";
 import { EVENT_SET, MISSION_TABS, MS, badgeName, badgeType, buttonState, cardAlpha, expText, goldText, missionSet, setListState, setName, slotOfSet, tabSets } from "../../core/missionLogic.ts";
 import { detailPrize, notices, prize } from "../../core/missions.ts";

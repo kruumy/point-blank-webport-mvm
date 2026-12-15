@@ -15,8 +15,6 @@
 // [INFERIDO] opening while alive (the choice still waits for the next respawn), arrow/Enter/Esc bindings (the v12
 // scene text says), unconfirmed choice discarded when the respawn happens with the panel open.
 
-import { isItemShown } from "../lobby/state/weaponSupport.ts";
-import { isStockObjectId } from "../lobby/state/itemInfo.ts";
 
 export const RESPAWN_SLOTS = ["primary", "secondary", "melee", "grenade", "special"] as const;
 export type RespawnSlot = (typeof RESPAWN_SLOTS)[number];
@@ -345,8 +343,7 @@ export function inventoryFromPlayer(p: {
   items(): { itemId: number; objectId: number; equip?: number }[];
   weaponLoadout(): { primary: number; secondary: number; melee: number; grenade: number; special: number };
 }): RespawnInventory {
-  // an item the Cross client does not ship (lobby gate, isItemShown) is absent here too: not offered, and reset like an unowned one
-  const all = p.items().filter((i) => isItemShown(i.itemId, isStockObjectId(i.objectId)));
+  const all = p.items();
   // a never-activated item can't be picked in battle: the original only lists items already in use
   const usable = all.filter((i) => i.equip !== EQUIP_DURABLE);
   // an equipped weapon the account does not own is reset to the default kit by the server (checkEquipedItems), so the

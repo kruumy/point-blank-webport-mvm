@@ -25,6 +25,7 @@ import { installAssetCache } from "./cache/register.ts";
 import { setSettingsOverride } from "./gameplay/settings.ts";
 import { jsonOnce } from "./jsonOnce.ts";
 import { enableMods } from "./mods.ts";
+import { loadGameData } from "./gameData.ts";
 import { getSettings } from "./gameplay/settings.ts";
 
 installAssetCache(); // prod only: service worker + persistent storage + "browser keeps no cache" warning
@@ -73,20 +74,14 @@ function fatal(err: unknown): void {
  * [RECRIADO]: same as ?play, on the room's chosen map, with a "Sair da partida" button back to the lobby.
  * With a logged-in `screen.player`, the first life and the T panel use the account's real inventory/loadout/chara
  * (same as playBattle) instead of testLoadout.ts's fixed test set. */
-/** ?play=all: every base weapon complete in 2017 (weapons/complete-cross.json via testLoadout.ts completeOnly), for
- * the panel T stress test. testLoadout.ts's short TEST_WEAPONS list stays the plain ?play default. */
+/** ?play=all: every base weapon with a model, for the panel T stress test. testLoadout.ts's short TEST_WEAPONS list stays the plain ?play default. */
 async function allWeaponsInventory(): Promise<{ inventory: import("./game/respawnSelect.ts").RespawnInventory; defaults: { primary: number; secondary: number; melee: number; grenade: number; special: number } }> {
-  const [{ catalogFromWeapons, localTestInventory, RESPAWN_SLOTS }, { completeOnly }, weapons, models, complete] = await Promise.all([
+  const [{ catalogFromWeapons, localTestInventory }, weapons, models] = await Promise.all([
     import("./game/respawnSelect.ts"),
-    import("./game/testLoadout.ts"),
     jsonOnce<{ weapons: { id: number; slot: number; className: string; name: string }[]; defaultLoadout: { primary: number; secondary: number; melee: number; grenade: number } }>("/assets/cross/weapons/weapons.json"),
     fetch("/assets/weapons/models/index.json").then((r) => r.json()) as Promise<{ weapons: { itemIds?: number[] }[] }>,
-    // only weapons complete in the Cross export (pb-extract-tools audit-weapons-cross.mjs); missing file = no filter
-    fetch("/assets/weapons/complete-cross.json").then((r) => (r.ok ? r.json() : null)).catch(() => null) as Promise<{ complete: number[] } | null>,
   ]);
-  const catalog = catalogFromWeapons(weapons.weapons);
-  let inventory = localTestInventory(weapons.defaultLoadout, models, catalog);
-  if (complete) inventory = completeOnly(inventory, complete.complete, (id) => RESPAWN_SLOTS[(catalog(id)?.slot ?? 0) - 1] ?? null);
+  const inventory = localTestInventory(weapons.defaultLoadout, models, catalogFromWeapons(weapons.weapons));
   const e = inventory.equipped;
   return { inventory, defaults: { primary: e.primary, secondary: e.secondary, melee: e.melee, grenade: e.grenade, special: e.special } };
 }
@@ -326,17 +321,22 @@ const params = new URLSearchParams(location.search);
 // Default = login/lobby flow. ?playtest (or ?play, #play) = straight into a local match with bots;
 // ?playtest=all = every weapon + every battle item (Quick Change, Respawn, HP/Defense/Ammo coupons...) active.
 // ?play=fist = the same local match with the Clube da Luta loadout (bare fist 323001 only)
+// the data tables (gameData.ts) load before any screen; the theater's after its mods, which may change them
 if (params.has("theater")) {
-  void enableMods().then(openTheater); // mods first: nothing of the page may load a file before the overlay is on
-} else if (params.has("playtest") || params.has("play") || location.hash === "#play") {
-  const all = params.get("playtest") === "all" || params.get("play") === "all";
-  playLocal(undefined, undefined, all, undefined, all, params.get("play") === "fist");
-} else if (params.has("manual")) {
-  // token form (no account-api session): the simple table lobby (the 2017 flow needs a session)
-  openLobby();
-} else {
-  // login: the account card (ui/accountScreen.ts) on the Point Blank Cross login art
-  void showAccountScreen().then((session) => openLobby(session)).catch(fatal);
+  void enableMods().then(() => loadGameData()).then(openTheater).catch(fatal); // mods first: nothing of the page may load a file before the overlay is on
+} else void loadGameData().then(start, fatal);
+
+function start(): void {
+  if (params.has("playtest") || params.has("play") || location.hash === "#play") {
+    const all = params.get("playtest") === "all" || params.get("play") === "all";
+    playLocal(undefined, undefined, all, undefined, all, params.get("play") === "fist");
+  } else if (params.has("manual")) {
+    // token form (no account-api session): the simple table lobby (the 2017 flow needs a session)
+    openLobby();
+  } else {
+    // login: the account card (ui/accountScreen.ts) on the Point Blank Cross login art
+    void showAccountScreen().then((session) => openLobby(session)).catch(fatal);
+  }
 }
 
 function openLobby(session?: LobbyScreenOptions["session"]): void {

@@ -2,7 +2,7 @@
 // from the exe's rules (missionLogic.ts). The Cross shell (screensCross/pages/profile.ts) draws them; lists what
 // is [INFERIDO] / [RECRIADO].
 import { itemName } from "../state/itemNames.ts";
-import type { MissionPrizeDef } from "./missionData.ts";
+import type { MissionPrizeDef } from "../../gameData.ts";
 import { badgeName, badgeType, cardOf, missionSet, slotOfSet, taskProgress, taskText, MS } from "./missionLogic.ts";
 import { TASKS_PER_CARD, taskDone, type MissionState } from "../../net/missionClient.ts";
 

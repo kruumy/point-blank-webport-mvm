@@ -1,11 +1,10 @@
 // Data layer of the inventory / shop screens: stores + UI state -> MenuData. The Cross lobby (screensCross) draws it.
-import { EquipSlot, ItemEquipType, type InventoryItem } from "../types.ts";
+import { EquipSlot, type InventoryItem } from "../types.ts";
 import type { PlayerStore } from "../state/PlayerStore.ts";
 import type { ShopOffer, ShopOption, ShopStore } from "../state/ShopStore.ts";
 import { filterOffers, priceIn, type Currency } from "../state/ShopStore.ts";
-import { charaTeamOf, countIsSeconds, equipSlotOf, isStockObjectId, itemTerm, matchesFilter, tabOf, type ItemFilter, type ItemTab, type ItemTerm } from "../state/itemInfo.ts";
+import { charaTeamOf, countIsSeconds, equipSlotOf, itemTerm, matchesFilter, type ItemFilter, type ItemTab, type ItemTerm } from "../state/itemInfo.ts";
 import { itemName } from "../state/itemNames.ts";
-import { isItemShown } from "../state/weaponSupport.ts";
 import { iconOf } from "./icons.ts";
 import { S } from "./strings.ts";
 
@@ -116,16 +115,14 @@ function loadoutPanel(p: PlayerStore, tab: ItemTab): { titles: string[]; items: 
 }
 
 // a page paint asks for the list once per grid slot (~40 times): with every item unlocked (~1900) that froze the UI.
-// Kept for one synchronous paint only, since the shown-item and name tables load in the background
+// Kept for one synchronous paint only, since the name tables load in the background
 let invMemo: { p: PlayerStore; s: object; key: string; list: InventoryItem[] } | null = null;
 
 export function inventoryItems(p: PlayerStore, ui: MenuUi): InventoryItem[] {
   const key = `${ui.tab}/${ui.filter}/${ui.search}`;
   if (invMemo && invMemo.p === p && invMemo.s === p.state && invMemo.key === key) return invMemo.list;
   const q = ui.search.trim().toLowerCase(), eq = p.equippedObjectIds();
-  // kept even when incomplete in 2017: basics, equipped items and activated (Temporary) Item-tab goods
-  const list = p.items().filter((it) => isItemShown(it.itemId, isStockObjectId(it.objectId) || eq.has(it.objectId) || (it.equip === ItemEquipType.Temporary && tabOf(it.itemId) === "item")) &&
-    matchesFilter(it.itemId, ui.tab, ui.filter) && (!q || itemName(it.itemId).name.toLowerCase().includes(q)))
+  const list = p.items().filter((it) => matchesFilter(it.itemId, ui.tab, ui.filter) && (!q || itemName(it.itemId).name.toLowerCase().includes(q)))
     // grouped by slot (primary, secondary, melee, throw, special; chara and parts after), equipped first inside a group, the
     // server's order kept otherwise (Array.sort is stable). It came in raw server order: knives between rifles.
     .sort((x, y) => (equipSlotOf(x.itemId) ?? 99) - (equipSlotOf(y.itemId) ?? 99) || Number(eq.has(y.objectId)) - Number(eq.has(x.objectId)));
@@ -170,14 +167,12 @@ export function inventoryData(p: PlayerStore, ui: MenuUi, serverLabel?: string, 
   };
 }
 
-/** Offers of the tab / filter / search; items with an icon first (itemId order kept inside each group). Weapons not
- * complete in 2017 are hidden (state/weaponSupport.ts). */
+/** Offers of the tab / filter / search; items with an icon first (itemId order kept inside each group). */
 export function shopOffers(shop: ShopStore, ui: MenuUi): ShopOffer[] {
   const q = ui.search.trim().toLowerCase();
-  const base = ui.hot
+  const list = ui.hot
     ? shop.offers.filter((o) => o.options.some((x) => x.tag === 1 || x.tag === 2) && (!q || itemName(o.itemId).name.toLowerCase().includes(q)))
     : filterOffers(shop.offers, ui.tab, ui.filter, ui.search, (id) => itemName(id).name);
-  const list = base.filter((o) => o.options.some((x) => isItemShown(x.itemId)));
   return [...list.filter((o) => iconOf(o.itemId)), ...list.filter((o) => !iconOf(o.itemId))];
 }
 

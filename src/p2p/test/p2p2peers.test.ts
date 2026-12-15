@@ -7,7 +7,6 @@
 // Game), hits on a dead player refused, respawn (type 2 sync) and a new hit accepted, a spoofed slot dropped, match end
 // (1001 to the guest), host-leaves.
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -18,6 +17,7 @@ import { buildGameData, encodeUserAction, type ActionIn } from "../../net/matchU
 import type { WorkerLike } from "../../host/local.ts";
 import type { GameSyncOut, MatchData } from "../../host/matchCore.ts";
 import type { PlayerState, KillEvent, HitEvent } from "../../game/netAdapter";
+import { nodeMatchData } from "../../test/gameDataNode.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -68,7 +68,7 @@ function nodeWorker(): WorkerLike {
 async function main(): Promise<void> {
   const gw = await startSignalServer();
   log("gw", `signal server on ${GW}`);
-  const data = JSON.parse(readFileSync(resolve(root, "src/host/data/matchData.json"), "utf8")) as MatchData;
+  const data = await nodeMatchData();
 
   // Server.Game room: server 1, channel 0, room 7; Metro TDM seed (map 36, rule 1, DeathMatch 4)
   const uniqueRoomId = (1 << 20) | (0 << 12) | 7;

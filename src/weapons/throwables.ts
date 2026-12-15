@@ -196,7 +196,7 @@ export function throwKind(w: { id: number; family: Family; classType?: number; p
   if (w.family !== "GRENADE") return null;
   const r = BY_ID.get(w.id);
   if (r) return r[2];
-  const src = w.pb?.src ?? "";
+  const src = w.pb?.src?.replace(/^pef:/, "") ?? "";
   if (w.classType === 28 || /Medical_?Kit|Chocolate_Kit/i.test(src)) return "heal"; // ThrowingHeal items with no row (PBNC5, PBNC6, Pigeon)
   if (/^Throwing2\/.*Flash/i.test(src)) return "flash";
   if (/^Throwing2\/WP_/i.test(src) || w.classType === 27) return "wpsmoke";

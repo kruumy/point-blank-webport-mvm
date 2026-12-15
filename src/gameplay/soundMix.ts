@@ -2,13 +2,13 @@
 // game sound: per-clip volume / distance, the slider groups, the 3D attenuation and the voice limit.
 // Addresses: i3SoundDx.dll (base 0x10000000), i3FrameworkDx.dll, PointBlank.exe 2017. Table: 
 //
-// * per clip: the i3GameResSound data of Sound.i3Pack Sound/*.RSC (pb-extract-tools export-sound-rsc.mjs -> data/soundRsc2017.json):
+// * per clip: the i3GameResSound data of Sound.i3Pack Sound/*.RSC (pb-extract-tools export-sound-rsc.mjs -> assets/data/soundRsc.json, gameData.ts):
 //   min / max distance, volume (3D) and listener volume (2D).
 // * channel volume = type volume x main volume x clip volume / 1e6 (i3SoundPlayState::_calcCtxVolume 0x100155c0),
 //   then Channel::setVolume(v * 0.01) (i3SoundPlayStateFMOD::SetVolume 0x10016a89): linear everywhere.
 // * 2D (3D mode 0x1000000: the own 1PV shot, own steps, announcer, radio, UI) takes the listener volume, 3D the volume.
 import * as THREE from "three";
-import rsc from "../game/data/soundRsc2017.json" with { type: "json" };
+import { SOUND_RSC } from "../gameData.ts";
 import { onSettings, sfxGain } from "./settings.ts";
 
 export interface SoundInfo {
@@ -34,11 +34,10 @@ export const VIRTUAL_VOL = 0.0125;
  *  the list's max only mutes */
 const FMOD_MAX_DISTANCE = 10000;
 
-const table: Record<string, number[]> = rsc.files;
 
 /** the list's data of a clip by name (no path, no .wav, any case), undefined when no list has it */
 export function namedInfo(name: string | undefined): SoundInfo | undefined {
-  const r = name ? table[name.toLowerCase()] : undefined;
+  const r = name ? SOUND_RSC[name.toLowerCase()] : undefined;
   return r ? { min: r[0], max: r[1], vol: r[2], lvol: r[3] } : undefined;
 }
 

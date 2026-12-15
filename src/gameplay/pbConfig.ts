@@ -159,7 +159,7 @@ export const PB_FPS_CAMERA = {
  * Callers: Cmd_Damage 0x78cbf7 (world / suicide damage only - falls; non-lethal, attacker 0xffff), CalcHitPoint
  * 0x542d1d (local HP dropped by a hit: the only shake a bullet gives), explosion collision
  * 0x60ecc0 (k = 1 - d / (2 R), R = the explosion range read at [ebp-8] (inf.)). PlayFootStep 0x8233e8 shakes only for
- * T-Rex steps (0x54dd50), so a human's walk has no procedural shake: the bob is the Neck animation (pbFpsCam.generated).
+ * T-Rex steps (0x54dd50), so a human's walk has no procedural shake: the bob is the Neck animation (assets/data/fpsCam.json).
  */
 export const PB_CAMERA_SHAKE = {
   damage: (dealt: number, fullHp: number) => ({ amp: 2.5 + Math.min(dealt, fullHp) / fullHp, freq: 1, phase: 0.2, time: 0.5 }),

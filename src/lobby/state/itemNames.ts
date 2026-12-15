@@ -2,15 +2,12 @@
 //   1. a provider set with setItemNameProvider()  <- hook to swap/override the source
 //   2. the client's PT-BR names: public/assets/ui/strings/items.pt-BR.json (PBCross .pef + String.i3Pack Brazil
 //      table, tools ui-export/ui-strings.mjs; weapons and sets). Only `name` is used.
-//   2b. names set by the 2017 item audit (public/assets/ui/complete-items-2017.json `names`, charaSupport.ts): coupon
-//      days ("EXP Up 110% 7 dias" from system_shop_effects) and the 2017 client's own part names (String.i3Pack) for
-//      items whose server name is a raw key (A_H_Skull)
 //   3. server snapshot data/itemNames.json (system_shop.item_name, system_shop_effects.coupon_name,
 //      ItemStatistics.xml; regenerate with `node src/lobby/state/data/export-item-names.mjs`)
 //   4. the Cross icon index name (public/assets/ui/cross/icons/index.json, .pef key), when loadIconIndex() ran
 //   5. "#<itemId>"  (no name known: shown as is, never invented)
 // Hangul names are skipped at every level.
-export type NameSource = "provider" | "client-pt-BR" | "audit-2017" | "system_shop" | "system_shop_effects" | "ItemStatistics.xml" | "icon-pef" | "none";
+export type NameSource = "provider" | "client-pt-BR" | "system_shop" | "system_shop_effects" | "ItemStatistics.xml" | "icon-pef" | "none";
 export interface ItemName { name: string; source: NameSource }
 
 export type ItemNameProvider = (itemId: number) => string | null | undefined;
@@ -22,7 +19,6 @@ let client: Record<string, string> = {};
 let clientKeys: Record<string, string> = {};
 let table: Record<string, [string, string]> = {};
 let iconNames: Record<string, string> = {};
-let auditNames: Record<string, string> = {};
 
 /**
  * Server itemId -> the id items.pt-BR.json uses. That file follows the 2017 pack numbering, which differs from the
@@ -48,9 +44,6 @@ export function setClientItemNames(json: Record<string, { name?: string; key?: s
   }
 }
 
-/** complete-items-2017.json `names` (charaSupport.ts). */
-export function setAuditItemNames(names: Record<string, string>): void { auditNames = names; }
-
 /** Names from icon index (`icons[id].name`). */
 export function setIconNames(names: Record<string, string>): void { iconNames = names; }
 
@@ -72,7 +65,6 @@ export function itemName(itemId: number): ItemName {
   if (ok(p)) return { name: p, source: "provider" };
   const cid = String(clientId(itemId));
   if (ok(client[cid])) return { name: client[cid], source: "client-pt-BR" };
-  if (ok(auditNames[id])) return { name: auditNames[id], source: "audit-2017" };
   const t = table[id];
   if (t && ok(t[0])) return { name: t[0], source: t[1] as NameSource };
   if (ok(iconNames[id])) return { name: iconNames[id], source: "icon-pef" };

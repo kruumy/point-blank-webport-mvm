@@ -6,6 +6,9 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { PB_CHARA, PB_CHARA_GLOBAL, pbFallDamage } from "../../gameplay/pbConfig";
 import { Player, fallDamage } from "../../player";
 import type { Input } from "../input";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 let fails = 0;
 const check = (n: string, ok: boolean, i = "") => { if (!ok) fails++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${i ? "  " + i : ""}`); };

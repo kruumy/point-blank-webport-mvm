@@ -1,11 +1,11 @@
 import { PB_CHARA } from "../gameplay/pbConfig";
 import { jsonOnce } from "../jsonOnce";
-import { FAMILY_PB } from "./pbFamilyDefaults";
+import { FAMILY_PB } from "../gameData.ts";
 import { mineStat, throwableStat } from "./throwables";
 import type { ClassParams, Family, PartRates, PbWeaponBlock, WeaponDef, WeaponStat, WeaponsJson } from "./types";
 
 // Built-in fallback so the system is usable before weapons.json arrives (same numbers as the XML; handling comes from
-// the generated FAMILY_PB pef blocks).
+// the FAMILY_PB pef blocks, assets/data/familyDefaults.json).
 const FALLBACK_STATS: WeaponStat[] = [
   { id: 103015, name: "AK-47 SOPMOD", slot: 1, slotName: "primary", classType: 3, className: "Assault", family: "AR",
     loadedBullet: 30, totalBullet: 150, damage: 33, fireDelay: 0.09, rpm: 667, helmetPenetrate: 85, range: 160, sfx: "AssaultRifle_AK-47" },

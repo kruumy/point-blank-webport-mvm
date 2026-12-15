@@ -28,10 +28,9 @@ import { DEATH_ASPECT, deathParts, deathPreview, disposeDeathPreview, type Death
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
 import { pbBotSpeed } from "../game/botMove";
-import { actorEquip, hatChoices, type HatChoice } from "../game/charEquip";
+import { actorEquip, hatChoices, type HatChoice, type HatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
-import { isItemShown, loadWeaponSupport } from "../lobby/state/weaponSupport";
 import { iconOf, loadCrossIcons, paintRect } from "../lobby/screens/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
 import { aoOn } from "./lookFx";
@@ -73,7 +72,7 @@ type CharaChoice = Awaited<ReturnType<typeof charaChoices>>[number];
 /** the model picker's sections: one chip per character family (hatChoices familyOf), else per the label's first word.
  * CHARA_ICON = the box its rows' shop icons are drawn in (Cross item_cha cells, 134x78) */
 const CHARA_ICON: [number, number] = [36, 21];
-function modelSections(charas: readonly CharaChoice[], familyOf: Record<string, string>, row: (c: CharaChoice) => PickRow): PickSection[] {
+function modelSections(charas: readonly CharaChoice[], familyOf: HatChoices["familyOf"], row: (c: CharaChoice) => PickRow): PickSection[] {
   const groups = new Map<string, PickRow[]>();
   for (const c of charas) {
     const fam = familyOf[c.name], g = fam ? CHAR_OF_FAMILY[fam] ?? fam : c.label.split(" ")[0];
@@ -106,9 +105,9 @@ function weaponChoices(): Promise<WeaponChoices> {
 }
 async function loadWeaponChoices(): Promise<WeaponChoices> {
   const db = new WeaponDb();
-  const [models] = await Promise.all([loadWeaponModelIndex(), db.load("/assets/cross/weapons/weapons.json"), loadWeaponSupport()]);
+  const [models] = await Promise.all([loadWeaponModelIndex(), db.load("/assets/cross/weapons/weapons.json")]);
   const looks = new Map<string, Set<string>>(), out: { itemId: number; label: string; group: string; slot: number; model: string }[] = [];
-  for (const w of db.all().filter((w) => isItemShown(w.id)).sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name) || a.id - b.id)) {
+  for (const w of db.all().sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name) || a.id - b.id)) {
     const model = models.find((m) => m.itemIds?.includes(w.id))?.id ?? "", seen = looks.get(w.name) ?? new Set<string>();
     looks.set(w.name, seen);
     // a timed / event copy is the same gun, unless its right click differs (HK45 Dual 214007 crosses its pistols, 202025 does not)
@@ -607,7 +606,8 @@ export class Theater {
   private charas: { itemId: number; name: string; label: string }[] = [];
   private hats: HatChoice[] = [];
   /** chars/index.json name -> the accessory family its head is (no entry: no hat fits it) */
-  private hatFam: Record<string, string> = {};
+  private hatFam: HatChoices["familyOf"] = {};
+  private hatHeads: HatChoices["headOf"] = {};
   private weaponList: { itemId: number; label: string; group: string; slot: number }[] = [];
   private weaponDb: WeaponDb | null = null;
   private weaponNames = new Map<number, string>();
@@ -3523,10 +3523,10 @@ export class Theater {
         })], CHARA_ICON);
       return;
     }
-    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), fam = this.hatFam[this.modelOf(id) ?? ""];
+    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), heads = this.hatHeads[this.modelOf(id) ?? ""];
     const rec = hat ? undefined : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label;
     const set = (v: { head: number; beret: number } | null) => this.sceneEdit("Hat", [], () => this.net.setHat(id, v));
-    const rows = (slot: HatChoice["slot"]): PickRow[] => this.hats.filter((h) => h.slot === slot && (!fam || h.families.includes(fam)))
+    const rows = (slot: HatChoice["slot"]): PickRow[] => this.hats.filter((h) => h.slot === slot && (!heads || h.heads.some((x) => heads.includes(x))))
       .map((h) => ({ label: h.label, on: on === h.itemId, icon: h.itemId, run: () => set({ head: slot === "head" ? h.itemId : 0, beret: slot === "beret" ? h.itemId : 0 }) }));
     this.picker(at, "hats", [{ key: "", title: "", rows: [{ label: rec ? `Recorded: ${rec}` : a.made ? "Default helmet" : "Recorded", on: !hat, run: () => set(null) },
       { label: "No hat", on: !!hat && !on, run: () => set({ head: 0, beret: 0 }) }] },
@@ -3542,8 +3542,8 @@ export class Theater {
   /** some hat in the list has a fit for that model's head; undefined until the hat list loads */
   private wearsHats(name: string | undefined): boolean | undefined {
     if (!this.hats.length) return undefined;
-    const fam = name ? this.hatFam[name] : undefined;
-    return !!fam && this.hats.some((h) => h.families.includes(fam));
+    const heads = name ? this.hatHeads[name] : undefined;
+    return !!heads && this.hats.some((h) => h.heads.some((x) => heads.includes(x)));
   }
 
   /** a searchable list as the menu (pickerHtml / wirePicker); `icon` = the box (px) the rows' item icons are drawn in */
@@ -3931,7 +3931,7 @@ export class Theater {
     const victims = this.net.roster().filter((r) => r.id !== id), choice = this.choice;
     const team = TEAM[a.team ? 1 : 0];
     if (!this.charas.length) void charaChoices().then((c) => { this.charas = c; if (c.length && this.tab === "scene") this.drawSide(); });
-    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h.hats; this.hatFam = h.familyOf; if (h.hats.length && this.tab === "scene") this.drawSide(); });
+    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h.hats; this.hatFam = h.familyOf; this.hatHeads = h.headOf; if (h.hats.length && this.tab === "scene") this.drawSide(); });
     // the look: the whole demo's (the game sets it once a match), so no keys
     const nm = this.net.nameOf(id), ch = this.net.charaOf(id), hat = this.net.hatOf(id), worn = actorEquip(id);
     const modelName = this.charas.find((c) => c.itemId === ch.chara)?.label ?? (a.made ? "Team default" : "Recorded"), shown = this.modelOf(id), wears = this.wearsHats(shown);
@@ -4469,7 +4469,7 @@ export function pickDemo(): Promise<string | BotMatch | null> {
     const sort = root.querySelector<HTMLSelectElement>(".sort")!;
     try { const v = localStorage.getItem(SORT_KEY); if (v && DEMO_SORTS.some(([k]) => k === v)) sort.value = v; } catch { /* no storage: newest first */ }
     let demos: DemoListing[] = [], target = "", mm: Minimaps = {}, bot: BotMatch | null = null, wc: WeaponChoices | null = null;
-    let charas: CharaChoice[] = [], familyOf: Record<string, string> = {};
+    let charas: CharaChoice[] = [], familyOf: HatChoices["familyOf"] = {};
     // the open view (demo list, bot match, new scene): an async view checks it after its await, so a later click wins
     let view = 0;
     const infos = new Map<string, DemoInfo | null>();

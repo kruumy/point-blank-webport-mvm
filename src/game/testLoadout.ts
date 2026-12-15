@@ -3,7 +3,7 @@ import type { RespawnInventory, RespawnLoadout, RespawnSlot } from "./respawnSel
 /**
  * Offline test inventory (?play local match and its respawn weapon change, T): ONE weapon per type, all with a
  * textured model (weapons/models/index.json), their own 1PV AI (chars/<arms>/anim1pv, no class fallback) and, for
- * guns, their own weapon clips (weapons/anim) - i.e. complete in 2017 (weapons/complete-cross.json, pb-extract-tools audit-weapons-cross.mjs).
+ * guns, their own weapon clips (weapons/anim).
  * The only place the offline weapons are listed. Barrett M82A1 (no 2017 sounds), RPD (no weapon clips/sounds) and
  * SmokeGrenade 508001 (untextured model) are out until they are complete.
  */
@@ -50,19 +50,4 @@ export const TEST_EQUIPPED: RespawnLoadout = {
 export function testInventory(): RespawnInventory {
   const ids = Object.values(TEST_WEAPONS).flatMap((l) => l.map((w) => w.id));
   return { items: ids.map((itemId) => ({ itemId, objectId: 0 })), equipped: { ...TEST_EQUIPPED } };
-}
-
-/**
- * ?play=all: keep only the weapons complete in Cross (public/assets/weapons/complete-cross.json `complete`); an equipped
- * weapon that is not complete falls back to the first complete item of the list for that loadout slot (0 if none).
- */
-export function completeOnly(inv: RespawnInventory, complete: readonly number[], slotOf: (itemId: number) => RespawnSlot | null): RespawnInventory {
-  const ok = new Set(complete);
-  const items = inv.items.filter((i) => ok.has(i.itemId));
-  const equipped = { ...inv.equipped };
-  for (const s of Object.keys(equipped) as RespawnSlot[]) {
-    if (!equipped[s] || ok.has(equipped[s])) continue;
-    equipped[s] = items.find((i) => slotOf(i.itemId) === s)?.itemId ?? 0;
-  }
-  return { items, equipped };
 }

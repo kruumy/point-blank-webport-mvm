@@ -676,7 +676,7 @@ export class WeaponSystem {
     if (!name) return null;
     let id = this.shellIds.get(name);
     if (id === undefined) {
-      id = this.db.all().find((w) => w.pb?.src === `pef-cross:GrenadeShell/${name}`)?.id ?? 0;
+      id = this.db.all().find((w) => w.pb?.src === `pef:GrenadeShell/${name}`)?.id ?? 0;
       this.shellIds.set(name, id);
     }
     return id ? this.db.def(id) ?? null : null;

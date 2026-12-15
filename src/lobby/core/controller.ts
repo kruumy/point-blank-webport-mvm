@@ -27,8 +27,6 @@ import { S } from "../screens/strings.ts";
 import { UI_BASE } from "../ui/assets.ts";
 import { loadStrings, tOr } from "../ui/i18n.ts";
 import { loadItemNames, itemName } from "../state/itemNames.ts";
-import { loadWeaponSupport } from "../state/weaponSupport.ts";
-import { loadCharaSupport } from "../state/charaSupport.ts";
 import { loadCharaStats } from "../state/charaStats.ts";
 import { equipSlotOf } from "../state/itemInfo.ts";
 import { GM_KEY, GmPanel } from "../../game/gmPanel.ts";
@@ -44,7 +42,7 @@ import {
 import { T } from "./strings.ts";
 import { loadCharaHp } from "../../gameplay/charaHp.ts";
 import { TitleClient } from "../../net/titleClient.ts";
-import { TREE_NODES } from "./titleData.ts";
+import { TREE_NODES } from "../../gameData.ts";
 import { TS, emptyTitleState, equipBlock, titleSlotOf, getBlock, hasTitle, titleDef } from "./titleLogic.ts";
 import { confirmMode, type ProfileData, type ProfileTab } from "./profile.ts";
 import { MissionClient, MissionErr, emptyMissionState, type MissionState } from "../../net/missionClient.ts";
@@ -110,13 +108,11 @@ export const RANDOM_SKIP_MAP_IDS = new Set([9, 10, 41, 70]);
  * [INFERIDO] the exe also drops stages with flag 0x400 (0x6e1b40), whose per-stage flags are not decoded. */
 export const randomDefaultMaps = (maps: MapChoice[]): MapChoice[] => maps.filter((m) => !RANDOM_SKIP_MAP_IDS.has(m.mapId));
 
-/** Loads what the lobby needs before the first page: strings, item names, weapon / character gates, icon index, map index. */
+/** Loads what the lobby needs before the first page: strings, item names, icon index, map index. */
 export async function loadLobbyData(): Promise<void> {
   await Promise.all([
     loadStrings().catch(() => null),
     loadItemNames().catch(() => null),
-    loadWeaponSupport(),
-    loadCharaSupport(),
     loadIconIndex(),
     loadMapIndex(),
   ]);

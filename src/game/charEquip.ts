@@ -19,11 +19,16 @@ import { noteActorEquip, type HeadEquip } from "./actorEquip";
 export type { HeadEquip } from "./actorEquip";
 export { actorEquip, actorHasBeret, actorHasHelmet, actorHelmetDefense, actorHeadgearOn, clearActorEquip, noteActorEquip, noteBotEquip } from "./actorEquip";
 
-interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string> }
+/** a GLB drawn on the head; at = [x, y, z, scale] on the attach node, absent = as exported */
+interface Piece { file: string; at?: [number, number, number, number] }
+/** files: one GLB per character family. fits: V3.24-layout items, by the chara's `fit` ("team:body", Equipment.pef
+ *  Common._Transform per body) [INFERIDO: attach-local units, as the GLB content] */
+interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string>; fits?: Record<string, Piece> }
 export interface EquipIndex {
   attach: string;
-  /** helmet = the chara's default helmet entry; null = a costume / parts character with its own head (none) */
-  charas: Record<string, { family: string; helmet: string | null }>;
+  /** helmet = the chara's default helmet entry; null = a costume character with its own head (none). mask = its default
+   *  face item (V3.24 layout). family null = no item of the per-family kind fits it */
+  charas: Record<string, { family: string | null; helmet: string | null; fit?: string; mask?: string | null }>;
   entries: Record<string, EquipEntry>;
   items: Record<string, { key: string; slot: "head" | "face" | "beret"; name3?: string }>;
 }
@@ -42,46 +47,60 @@ export function loadEquipIndex(): Promise<EquipIndex | null> {
     .catch(() => null));
 }
 
-export interface HatChoice { itemId: number; slot: "head" | "beret"; label: string; /** the character families it has a fit for */ families: string[] }
+export interface HatChoice { itemId: number; slot: "head" | "beret"; label: string; /** the families and bodies (HatChoices.headOf) it has a fit for */ heads: string[] }
+export interface HatChoices { hats: HatChoice[]; familyOf: Record<string, string | null>; /** each chara's body and family */ headOf: Record<string, string[]> }
 
 /** Every head-slot and beret item the index can draw, by name, and each chara's family (theater hat picker): a hat is
- * drawn only on a family it has a fit for. */
-export async function hatChoices(): Promise<{ hats: HatChoice[]; familyOf: Record<string, string> }> {
+ * drawn only on a head it has a fit for. */
+export async function hatChoices(): Promise<HatChoices> {
   const ix = await loadEquipIndex();
-  if (!ix) return { hats: [], familyOf: {} };
+  if (!ix) return { hats: [], familyOf: {}, headOf: {} };
   const hats = Object.entries(ix.items)
     .filter(([, it]) => it.slot !== "face")
-    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " "), families: Object.keys(ix.entries[it.key]?.files ?? {}) }))
+    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " "), heads: Object.keys({ ...ix.entries[it.key]?.files, ...ix.entries[it.key]?.fits }) }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  return { hats, familyOf: Object.fromEntries(Object.entries(ix.charas).map(([k, c]) => [k, c.family])) };
+  const charas = Object.entries(ix.charas);
+  return {
+    hats,
+    familyOf: Object.fromEntries(charas.map(([k, c]) => [k, c.family])),
+    headOf: Object.fromEntries(charas.map(([k, c]) => [k, [c.fit, c.family].filter((x) => x != null)])),
+  };
 }
 
 export const equipKey = (e: HeadEquip | null | undefined): string => `${e?.head ?? 0}/${e?.face ?? 0}/${e?.beret ?? 0}`;
 
-interface Picked { helmet: string | null; beret: boolean; mask: string | null; head: string | null }
+interface Picked { helmet: Piece | null; mask: Piece | null; head: Piece | null }
 
 function pick(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): Picked | null {
   const ch = ix.charas[charaName];
   if (!ch) return null;
+  // the entry's GLB for this chara: its own body's fit, else its family's
+  const piece = (e: EquipEntry | undefined): Piece | null => {
+    const fit = ch.fit ? e?.fits?.[ch.fit] : undefined, file = ch.family ? e?.files[ch.family] : undefined;
+    return fit ?? (file ? { file } : null);
+  };
   const item = (id?: number) => {
     const it = id ? ix.items[String(id)] : undefined;
-    const e = it ? ix.entries[it.key] : undefined;
-    return e?.files[ch.family] ? e : null;
+    const e = it ? ix.entries[it.key] : undefined, p = piece(e);
+    return e && p ? { p, replacesHelmet: e.replacesHelmet } : null;
   };
   const beret = item(eq?.beret), head = item(eq?.head), face = item(eq?.face);
   const helmetSlot = beret ?? (head?.replacesHelmet ? head : null);
   const mask = face ?? (head && !head.replacesHelmet ? head : null);
   // a mask on the head takes the default hat off (it clipped through the mask); a beret / hat item stays
-  const own = ch.helmet === null ? null : ix.entries[ch.helmet] ?? ix.entries.helmet_default;
-  const helmet = helmetSlot ?? (mask ? null : own);
-  return { helmet: helmet?.files[ch.family] ?? null, beret: !!beret, mask: mask ? mask.files[ch.family] : null, head: head ? head.files[ch.family] : null };
+  const own = ch.helmet === null ? null : piece(ix.entries[ch.helmet] ?? ix.entries.helmet_default);
+  return { helmet: helmetSlot?.p ?? (mask ? null : own), mask: mask?.p ?? (ch.mask ? piece(ix.entries[ch.mask]) : null), head: head?.p ?? null };
+}
+
+/** The pieces drawn on `charaName` for `eq`, in attach order. Pure. */
+function headgearPieces(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): Piece[] {
+  const p = pick(ix, charaName, eq);
+  return [p?.helmet, p?.mask].filter((x) => x != null);
 }
 
 /** GLB paths (relative to /assets/equip) drawn on `charaName` for `eq`, in attach order. Pure. */
 export function headgearFiles(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): string[] {
-  const p = pick(ix, charaName, eq);
-  if (!p) return [];
-  return [p.helmet, p.mask].filter((f): f is string => !!f);
+  return headgearPieces(ix, charaName, eq).map((p) => p.file);
 }
 
 /**
@@ -91,8 +110,8 @@ export function headgearFiles(ix: EquipIndex, charaName: string, eq: HeadEquip |
 export function helmetFile(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): string | null {
   const p = pick(ix, charaName, eq);
   if (!p) return null;
-  if (p.head && (p.head === p.helmet || p.head === p.mask)) return p.head;
-  return p.helmet; // a beret holds the helmet slot: it pops off like a helmet on a headshot
+  if (p.head && (p.head === p.helmet || p.head === p.mask)) return p.head.file;
+  return p.helmet?.file ?? null; // a beret holds the helmet slot: it pops off like a helmet on a headshot
 }
 
 const loader = registerModelCompressedTextures(new GLTFLoader());
@@ -141,25 +160,28 @@ function template(file: string): Promise<THREE.Group | null> {
 
 /**
  * Attaches the head accessories of `eq` to `model` (a chars/index.json GLB instance named `charaName`): fresh clones
- * parented to HelmetPointDummy. Returns the attached objects (remove them to change the equipment); [] when the chara
- * has no HelmetPointDummy / no accessory data.
+ * parented to the attach node. Returns the attached objects (remove them to change the equipment); [] when the chara
+ * has no attach node / no accessory data.
  */
 export async function attachHeadgear(model: THREE.Object3D, charaName: string, eq: HeadEquip | null | undefined): Promise<THREE.Object3D[]> {
   const ix = index ?? (await loadEquipIndex());
   if (!ix) return [];
-  const dummy = model.getObjectByName(ix.attach || "HelmetPointDummy");
+  // a whole-body character has only the dummy; a V3.24 part-built one always has the V3.24 layout's attach bone
+  const dummy = model.getObjectByName(ix.attach) ?? model.getObjectByName("HelmetPointDummy");
   if (!dummy) return [];
-  const files = headgearFiles(ix, charaName, eq);
+  const pieces = headgearPieces(ix, charaName, eq);
   // userData.helmet marks the accessory CharVisual.setHelmet toggles (equipped and not popped off). The chara's own
   // default helmet is not an item: no Head item = no helmet roll (0x5425e0) and nothing to pop, so it stays on the head.
   // Without this gate a default character (parts[0] 0) spawned bare-headed: actorHeadgearOn() is false for it.
   const helmet = eq?.head || eq?.beret ? helmetFile(ix, charaName, eq) : null;
-  const tpls = await Promise.all(files.map(template));
+  const tpls = await Promise.all(pieces.map((p) => template(p.file)));
   const out: THREE.Object3D[] = [];
   for (const [i, t] of tpls.entries()) {
     if (!t) continue;
     const o = t.clone(true);
-    o.userData.helmet = !!helmet && files[i] === helmet;
+    const { file, at } = pieces[i];
+    if (at) { o.position.set(at[0], at[1], at[2]); o.scale.setScalar(at[3]); }
+    o.userData.helmet = !!helmet && file === helmet;
     dummy.add(o);
     out.push(o);
   }

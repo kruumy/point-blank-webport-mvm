@@ -18,6 +18,9 @@ import {
 import { ai1pvFor } from "../viewmodel";
 import type { FireEvent, HitEvent } from "../types";
 import { PB_KEYS, slotPressed } from "../../game/keymap";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

@@ -9,6 +9,9 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { WeaponSystem } from "../WeaponSystem";
 import { setViewmodelChara } from "../viewmodel";
 import { C4_ITEM_ID } from "../mission";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 const any: any = new Proxy(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : any),

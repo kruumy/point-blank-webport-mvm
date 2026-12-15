@@ -4,12 +4,11 @@
 // client's own STR_TBL_DESIGNATION_* / STR_HEADER_* (pt-BR.json); Lua flow of the scene: PointBlankRe_MyInfomation_Designation.lua.
 import { tOr } from "../ui/i18n.ts";
 import { cleanLabel } from "../screens/strings.ts";
-import { AUTHORITY_EFFECTS, EFFECTS, TITLES, type TitleDef } from "./titleData.ts";
+import { AUTHORITY_EFFECTS, EFFECTS, TITLES, type TitleDef } from "../../gameData.ts";
 
-export const TITLE_COUNT = TITLES.length;
 /** equip slots of the profile (i3UIButtonMySlot1..3); `slots` of the account says how many are unlocked */
 export const TITLE_SLOTS = 3;
-export const titleDef = (id: number): TitleDef | undefined => (id >= 1 && id <= TITLE_COUNT ? TITLES[id - 1] : undefined);
+export const titleDef = (id: number): TitleDef | undefined => (id >= 1 && id <= TITLES.length ? TITLES[id - 1] : undefined);
 
 export interface TitleState {
   /** bit `id` set = title owned (server PlayerTitles.Flags, `1 << id`) */

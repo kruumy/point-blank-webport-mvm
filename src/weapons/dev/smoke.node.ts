@@ -8,6 +8,9 @@ import { distanceRate, pbCalcDamage, pbHitDamage } from "../../game/damage";
 import { pbFallDamage, pbLive } from "../../gameplay/pbConfig";
 import { WeaponSystem } from "../WeaponSystem";
 import type { HitTarget } from "../types";
+import { nodeGameData } from "../../test/gameDataNode.ts";
+
+await nodeGameData();
 
 // universal stub: any property / call / construct returns itself
 const any: any = new Proxy(function () {}, {
@@ -67,7 +70,7 @@ const check = (name: string, ok: boolean, info = "") => {
     resolveTarget: (c) => targets.get(c.handle) ?? null, loadout: { primary: 103004 } });
   await ws.ready;
   const k2 = ws.db.def(103004)!;
-  check("K-2 from pef 3.123", k2.pb?.src === "Assault/K-2", k2.pb?.src);
+  check("K-2 from the pef", k2.pb?.src === "pef:Gun/K-2", k2.pb?.src);
   check("K-2 fireDelay 0.075 auto", k2.fireDelay === 0.075 && k2.fireMode === "auto");
   check("K-2 recoil vert 1.95 max 7.25 horzCount 1", k2.params.recoil.vertAngle === 1.95 && k2.params.recoil.vertMax === 7.25 && k2.params.recoil.horzCount === 1);
   check("K-2 exe defaults: recover 1.0, contract 0.4", k2.params.recoil.vertRecoverTime === 1 && k2.params.spread.cross.contractTime === 0.4);

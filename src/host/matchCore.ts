@@ -152,7 +152,7 @@ export interface ItemStat {
   /** RMB extension hit above damageMax (crossed HK45 Ext_Damage, M1887 stock blow): its base and range, m */
   ext?: { damage: number; range: number };
 }
-/** pb-extract-tools match-data.mjs output (src/host/data/matchData.json). itemStats / weaponGroup / propBlast / defaultLoadout:
+/** pb-extract-tools match-data.mjs output (assets/data/matchData.json, gameData.ts loadMatchData). itemStats / weaponGroup / propBlast / defaultLoadout:
  * the anti-cheat. */
 export interface MatchData {
   charaHp: Record<string, number>;

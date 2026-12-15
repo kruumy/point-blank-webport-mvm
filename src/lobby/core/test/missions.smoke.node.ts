@@ -1,5 +1,5 @@
 // Node-only smoke test of the Perfil / Missão tab: the mission client (net/missionClient.ts: 2355 / 2359 / 2361 pushes, 2360 / 2364 /
-// 2366 requests), the card data (missionData.ts, missions.ts notices /
+// 2366 requests), the card data (assets/data/missions.json, missions.ts notices /
 // prize / stepPrize), rules / task texts (missionLogic.ts) and the controller flow (INFO button -> Missão tab
 // -> pick a set -> Comprar -> confirm -> 2364 -> state; card click -> 2360; Excluir -> confirm -> 2366). No browser, no server. Run:
 //   node --experimental-transform-types --no-warnings src/lobby/core/test/missions.smoke.node.ts
@@ -32,7 +32,8 @@ const { Lobby2017 } = await import("../controller.ts");
 const { EMPTY_CHROME } = await import("../model.ts");
 const { notices, prize, stepPrize } = await import("../missions.ts");
 const { loadIconIndex, iconOf } = await import("../../screens/icons.ts");
-const { MISSION_SETS } = await import("../missionData.ts");
+await (await import("../../../test/gameDataNode.ts")).nodeGameData(); // before the destructuring below: it copies the value
+const { MISSION_SETS } = await import("../../../gameData.ts");
 const L = await import("../missionLogic.ts");
 const { hasHangul } = await import("../../screens/strings.ts");
 const { setItemNameTable, itemName } = await import("../../state/itemNames.ts");
@@ -149,7 +150,7 @@ await (await import("../../ui/i18n.ts")).loadStrings();
   const ids = MISSION_SETS.map((s) => s.id).join();
   check("16 card sets (CardSetId 1-3, 5-17)", ids === "1,2,3,5,6,7,8,9,10,11,12,13,14,15,16,17");
   check("each set: 10 cards x 4 tasks, a card row template, Quest.pef price", MISSION_SETS.every((s) => s.cards.length === 10 && s.cards.every((c) => c.tasks.length === 4) && /^ButtonImageSet_Item_Card\d+_hs$|^Event_Mission_Card$/.test(s.tpl)) && L.missionSet(5)!.price === 5000 && L.missionSet(12)!.price === 14000);
-  check("set names from the Cross Quest_Brazil CardSetName (missionData.ts)", L.setName(L.missionSet(5)!) === "Missão de Assalto" && L.setName(L.missionSet(17)!) === "Missão: Sobreviventes - Nível 2" && L.setName(L.missionSet(13)!) === "Cartas de Missão: Dezembro");
+  check("set names from the Cross Quest_Brazil CardSetName (missions.json)", L.setName(L.missionSet(5)!) === "Missão de Assalto" && L.setName(L.missionSet(17)!) === "Missão: Sobreviventes - Nível 2" && L.setName(L.missionSet(13)!) === "Cartas de Missão: Dezembro");
   check("questType 1 exp x10: Infiltration cards sum to TotalExp 2050", L.missionSet(7)!.questType === 1 && L.missionSet(7)!.cards.reduce((a, c) => a + c.exp, 0) === 2050);
   // PBCross strings (2017/3.123 in parentheses): STR_HEADER_DO_WIN "Vença uma partida!" ("Vencer!"), WEAPON_ACCM_ETC13 "" ("(Cumulativa) "),
   // WEAPON_ACCM_ETC6 "Usar e" ("Usar e "), count line ETC9 / ETC12 " %d/%d vezes" (" %d/%dvezes")
