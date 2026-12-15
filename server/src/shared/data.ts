@@ -1,10 +1,11 @@
 // Static data both servers load at startup (Server.Host/Program.cs load order), DB first like the C# loaders:
 //   TemplatePackXML (system_template_items basic/award, system_pc_cafes + rewards), CouponEffectXML
 //   (system_coupon_effects), EventQuestXML / EventLoginXML / EventVisitXML / EventXmasXML (system_event_*),
-//   BattlePassManager (system_battlepass_seasons + cards), MissionCardRAW (Data/Missions/*.mqf).
+//   BattlePassManager (system_battlepass_seasons + cards), MissionCardRAW (the exported data/missions.json).
 // The C# XML fallbacks only run when the DB tables are empty/unreachable; this port logs that case instead.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { pool } from "../db.ts";
 import { config } from "../config.ts";
 import { ItemsModel, ItemEquipType, validateStockId } from "./items.ts";
@@ -177,51 +178,43 @@ export function bpLevelInfo(playerExp: number): { currentLevel: number; complete
   return { currentLevel: current, completedLevel: completed };
 }
 
-const MISSION_FILES: [string, number][] = [
-  ["TutorialCard_Russia", 1], ["Dino_Tutorial", 2], ["Human_Tutorial", 3], ["AssaultCard", 5], ["BackUpCard", 6], ["InfiltrationCard", 7],
-  ["SpecialCard", 8], ["DefconCard", 9], ["Commissioned_o", 10], ["Company_o", 11], ["Field_o", 12], ["EventCard", 13], ["Dino_Basic", 14],
-  ["Human_Basic", 15], ["Dino_Intensify", 16], ["Human_Intensify", 17],
-];
+/** The part of public/assets/data/missions.json (pb-extract-tools export-missions) the server reads. */
+const missionsFile = z.object({
+  sets: z.array(z.object({
+    id: z.number().int(),
+    /** [web item id, seconds] granted by the finished set; exports older than 2026-12-15 lack it and only name the items (prizes) */
+    items: z.array(z.tuple([z.number().int(), z.number().int()])).optional(),
+    prizes: z.array(z.object({ webId: z.number().int() })),
+    cards: z.array(z.object({
+      gold: z.number().int(), exp: z.number().int(), badge: z.number().int(),
+      /** [reqType, missionType, map, limit, weaponClass, weaponNumber] */
+      tasks: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])).length(4),
+    })).length(10),
+  })),
+});
 
-/** MissionCardRAW.LoadBasicCards. Program.cs calls it twice (Type 1 = awards/items, Type 2) and Parse adds the 40 tasks on
- * both calls, so the C# card list holds every task twice: CompleteMission then moves a task +2 per kill / death / win and
- * GenerateMissionAwards (40 = set, 4 = card) fires on 20 tasks / 2 tasks. That is an emulator bug (the 40 / 4 thresholds
- * expect one copy), so the list is loaded once. */
+/** MissionCardRAW.LoadBasicCards, from the client's mission sets. Program.cs calls it twice (Type 1 = awards/items, Type 2) and
+ * Parse adds the 40 tasks on both calls, so the C# card list holds every task twice: CompleteMission then moves a task +2 per
+ * kill / death / win and GenerateMissionAwards (40 = set, 4 = card) fires on 20 tasks / 2 tasks. That is an emulator bug (the
+ * 40 / 4 thresholds expect one copy), so the list is loaded once. Old assets never stop the server: without a readable file there
+ * are no missions, and an older one gives its item rewards for a day. */
 export function loadMissionCards(): MissionCardModel[] {
+  const file = path.join(config.assetsDir, "data", "missions.json");
+  let sets: z.infer<typeof missionsFile>["sets"];
+  try { ({ sets } = missionsFile.parse(JSON.parse(readFileSync(file, "utf8")))); }
+  catch (e) { log(`WARNING no missions, ${file} cannot be read (npm run extract makes it): ${e}`); return []; }
+  if (sets.some((s) => !s.items)) log(`WARNING ${file} is from an older export without item durations, so mission items last 1 day: extract again for the original ones`);
   const out: MissionCardModel[] = [];
-  for (const [name, missionId] of MISSION_FILES) {
-    const file = path.join(config.dataDir, "Missions", `${name}.mqf`);
-    if (!existsSync(file)) continue;
-    const b = readFileSync(file);
-    if (b.length === 0) continue;
-    let o = 4;
-    const questType = b.readInt32LE(o); o += 4 + 16;
-    let v1 = 0, v2 = 0;
-    for (let i = 0; i < 40; i++) {
-      const missionBId = v2++, cardBId = v1;
-      if (v2 === 4) { v2 = 0; v1++; }
-      o += 2; // ReqType
-      const type = b[o++], mapId = b[o++], limit = b[o++], weaponClass = b[o++];
-      const weaponId = b.readUInt16LE(o); o += 2;
-      out.push({ missionId, cardBasicId: cardBId, missionBasicId: missionBId, arrayIdx: cardBId * 4 + missionBId, flag: 15 << (4 * missionBId), missionLimit: limit, missionType: type, mapId, weaponReq: weaponClass, weaponReqId: weaponId });
-      if (questType === 1) o += 24;
-    }
-    try {
-      const per = questType === 2 ? 5 : 1;
-      for (let card = 0; card < 10; card++) {
-        const gold = b.readInt32LE(o), exp = b.readInt32LE(o + 4), medals = b.readInt32LE(o + 8); o += 12 + per * 16;
-        const a: MissionCardAwards = { id: missionId, card, exp: questType === 1 ? exp * 10 : exp, gold, ribbon: 0, ensign: 0, medal: 0 };
-        if (medals >= 1 && medals <= 50) a.ribbon++; else if (medals >= 51 && medals <= 100) a.ensign++; else if (medals >= 101 && medals <= 116) a.medal++;
-        if (!(a.ensign === 0 && a.medal === 0 && a.ribbon === 0 && a.exp === 0 && a.gold === 0)) data.missionCardAwards.push(a);
-      }
-      if (questType === 2) {
-        o += 12;
-        for (let i = 0; i < 5; i++) {
-          const unk = b.readInt32LE(o), itemId = b.readInt32LE(o + 8), count = b.readUInt32LE(o + 12); o += 16;
-          if (unk > 0) data.missionItems.push({ missionId, item: new ItemsModel(itemId, "Mission Item", ItemEquipType.Durable, count) });
-        }
-      }
-    } catch { /* short file: the award list ends there */ }
+  for (const { id: missionId, prizes, items = prizes.filter((p) => p.webId > 0).map((p): [number, number] => [p.webId, 86400]), cards } of sets) {
+    cards.forEach(({ gold, exp, badge, tasks }, card) => {
+      tasks.forEach(([, missionType, mapId, missionLimit, weaponReq, weaponReqId], task) => {
+        out.push({ missionId, cardBasicId: card, missionBasicId: task, arrayIdx: card * 4 + task, flag: 15 << (4 * task), missionLimit, missionType, mapId, weaponReq, weaponReqId });
+      });
+      const a: MissionCardAwards = { id: missionId, card, exp, gold, ribbon: 0, ensign: 0, medal: 0 };
+      if (badge >= 1 && badge <= 50) a.ribbon++; else if (badge >= 51 && badge <= 100) a.ensign++; else if (badge >= 101 && badge <= 116) a.medal++;
+      if (!(a.ensign === 0 && a.medal === 0 && a.ribbon === 0 && a.exp === 0 && a.gold === 0)) data.missionCardAwards.push(a);
+    });
+    for (const [itemId, count] of items) data.missionItems.push({ missionId, item: new ItemsModel(itemId, "Mission Item", ItemEquipType.Durable, count) });
   }
   return out;
 }

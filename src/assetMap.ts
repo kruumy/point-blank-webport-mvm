@@ -6,8 +6,8 @@
 //
 // Map format: { v: 1, dirs: {: {: "<hash8>" | "<published file name>" } } }, <dir> being the
 // logical path without the leading '/'. A bare hash means '<stem>.<hash8><.ext>' in the
-// same dir; a value with a dot is the whole published name. Only the /assets/ tree is remapped (the cursor and
-// the bundle stay on the page's origin).
+// same dir; a value with a dot is the whole published name. Only the /assets/ tree is remapped (the bundle
+// stays on the page's origin).
 
 export interface AssetMap { v: 1; dirs: Record<string, Record<string, string>> }
 

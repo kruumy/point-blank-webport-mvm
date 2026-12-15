@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { PacketReader } from "../../src/net/packet.ts";
 import { pool } from "../src/db.ts";
 import { PlayerMissions } from "../src/shared/models.ts";
+import { data, type MissionCardModel } from "../src/shared/data.ts";
 import { shop } from "../src/shared/shop.ts";
 import { handleBuyCardSet, loadSocialData } from "../src/game/socialHandlers.ts";
 import type { GameClient } from "../src/game/gameServer.ts";
@@ -23,6 +24,8 @@ const allBefore = shop.all.slice();
 shop.all.push({ id: 1, item: { id: ITEM }, priceGold: 0 } as never);
 after(() => { shop.all.length = 0; shop.all.push(...allBefore); });
 
+const card: MissionCardModel = { missionId: 5, cardBasicId: 0, missionBasicId: 0, arrayIdx: 0, flag: 15, missionLimit: 1, missionType: 15, mapId: 0, weaponReq: 0, weaponReqId: 0 };
+
 async function buy(setId: number) {
   const sent: Uint8Array[] = [];
   const p = { playerId: 1n, gold: 1000, cash: 0, mission: new PlayerMissions() };
@@ -40,7 +43,17 @@ test("disabled set is refused with 0x8000104d and nothing is stored", async () =
   assert.equal(inserts.length, 0);
 });
 
+test("enabled set without exported tasks is refused and nothing is stored", async () => {
+  stores = [{ id: 5, item_id: ITEM, enabled: true }];
+  data.missionCards = [];
+  await loadSocialData();
+  const r = await buy(5);
+  assert.equal(r.err, 0x8000104d);
+  assert.equal(inserts.length, 0);
+});
+
 test("enabled set is bought", async () => {
+  data.missionCards = [card];
   stores = [{ id: 5, item_id: ITEM, enabled: true }];
   await loadSocialData();
   const r = await buy(5);

@@ -1,0 +1,67 @@
+# Theater
+
+Every match is recorded to `mvm/demos/`. Press **F3** in the lobby, or open http://localhost:8000/?theater, to play one back, edit it and render it. The theater needs the dev server.
+
+The demo browser also starts a **bot match** on any map, recorded like any other, and a **new scene**: an empty map with no recording.
+
+The **Controls** tab lists every shortcut. This page covers how things work.
+
+## Cameras and look
+
+- **Cameras:** first person (F2), third person (F3), free (F) and dolly. K adds a dolly node, J plays the path. `[` and `]` switch player.
+- **Visuals tab:** sun, shadows, fog, sky, materials, occlusion and depth of field.
+- **Depth of field** focuses at a set distance, under the mouse, on a chosen player, or on the nearest one in the frame. Direction and Stretch turn and widen the blur, for an anamorphic look.
+
+## Editing a scene
+
+Every player, recorded or added, is a set of keyframes you can change. Add or select players on the **Scene** tab or in the viewport; Shift + click or a box drag selects several, and they move, turn and key together.
+
+Changing a value or dragging a handle keys it at the playhead. With the playhead on a picked key, the change goes to every picked key on that row. Name, model and hat are set for the whole demo.
+
+### Recorded players
+
+- A move bends the recorded path around the playhead, over the **Falloff** seconds.
+- A held value (weapon, stance, health) lasts until the recording changes it.
+- **Decimate** thins the keys in the in / out range (a recording has one per game tick) to the few that keep the same path and aim.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| **Place stops** | click the floor to make an added player walk, run or crouch there |
+| **Aim** / **Track** | point a player at another, once or over the in / out range |
+| **Hit** / **Kill** / **Burst** | shots at the playhead |
+| **To floor** | puts the position keys in range back on the ground |
+
+### Dope sheet
+
+Select a player to open its rows.
+
+- **Key rows** (Position, Rotation, Health) hold keys. Each row blends on its own: T cycles the blend, F9 eases. The key's shape shows it: diamond Linear, square Constant, hourglass Ease, circle Bezier.
+- **Action rows** hold blocks: attacks, actions (reload, grenade ready, plant, defuse), zoom, extension (a weapon's right-click mode), weapon, crouch, jump, helmet off, hidden, death. Drag a block to move it, its ends to retime it, Alt + drag to copy it.
+- Right-click empty space to add a key or block, and right-click a block to change it: pick another weapon, or another death animation.
+- Blocks are independent. A shot never changes a reload or zoom it overlaps.
+- A grenade is thrown by its Attack block: move the block to move the throw.
+- Ctrl + C / V copies the picked keys and blocks to the playhead, on every selected player.
+- With the magnet on, drags snap to keys, kills, nodes, markers and the in / out points. Alt drags a key freely.
+
+### Graph editor
+
+**Graph** (G) shows the selected player's position, yaw, pitch and health as curves. Drag keys to change and retime them; Shift keeps the drag to one direction.
+
+### Saving
+
+**Save changes** writes the players, keys, dolly tracking and markers into the demo. The campath and the in / out range are not saved. Ctrl + Z undoes everything else.
+
+## Rendering
+
+The **Render** tab writes ProRes files to `mvm/movies/`, and needs ffmpeg on `PATH`.
+
+- Set the range with B and N, then pick the resolution, frame rate and format.
+- **Passes** (the number keys preview them) can each go to their own file or be joined. They come from the same frames, so the files line up exactly.
+- The ProRes 4444 formats keep transparency.
+- **Camera** adds a script that recreates the shot's 3D camera in After Effects (File > Scripts > Run Script File).
+
+## Mods
+
+The theater can load extra maps, characters, weapons and animations. Pick them with the **MODS** button on the login screen. See [Making a theater mod](MODS.md).

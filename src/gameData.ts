@@ -11,12 +11,12 @@ export interface TitleDef {
   id: number; set: number; apply: number; plus: number[]; minus: number[]; add: number[]; weapon: [number, number][];
   classId: number; ribbon: number; ensign: number; medal: number; master: number; rank: number; slot: number; req1: number; req2: number;
 }
-/** [reqType, missionType, map, limit, weaponClass, weaponNumber] of a server .mqf card task */
+/** [reqType, missionType, map, limit, weaponClass, weaponNumber] of a client .mqf card task */
 export type MissionTaskDef = readonly [req: number, type: number, map: number, limit: number, weaponClass: number, weaponNumber: number];
 export interface MissionCardDef { gold: number; exp: number; badge: number; tasks: readonly MissionTaskDef[] }
 /** the Info+ popup's final item: 2017 ItemID, web item id (icon; 0 = none) and the client's name */
 export interface MissionPrizeDef { id: number; webId: number; name: string }
-/** id = CardSetId (Quest.pef); price / totals / bonus = Quest.pef CardSet; cards = the server's .mqf (file = its name) */
+/** id = CardSetId (Quest.pef); price / totals / bonus = Quest.pef CardSet; cards = the set's .mqf (file = its name) */
 export interface MissionSetDef {
   id: number; key: string; name: string; price: number; totalExp: number; totalPoint: number; bonusExp: number; bonusPoint: number;
   bonusMaster: number; bonusItems: number[]; prizes: readonly MissionPrizeDef[]; file: string; questType: number; tpl: string; cover: number;
@@ -69,7 +69,9 @@ interface Files {
 
 export async function loadGameData(read: ReadData = fetchData): Promise<void> {
   const get = <K extends keyof Files>(k: K) => read(k) as Promise<Files[K]>;
-  const [t, m, f, cam, ai, rsc] = await Promise.all([get("titles"), get("missions"), get("familyDefaults"), get("fpsCam"), get("aiCharacter"), get("soundRsc")]);
+  // the game runs without missions, so old or incomplete assets only warn
+  const missions = get("missions").catch((e: unknown): Files["missions"] => { console.warn("[assets] no missions:", e); return { sets: [] }; });
+  const [t, m, f, cam, ai, rsc] = await Promise.all([get("titles"), missions, get("familyDefaults"), get("fpsCam"), get("aiCharacter"), get("soundRsc")]);
   ({ titles: TITLES, treeNodes: TREE_NODES, effects: EFFECTS, authorityEffects: AUTHORITY_EFFECTS, effectValues: EFFECT_VALUES } = t);
   MISSION_SETS = m.sets;
   FAMILY_PB = f.family;

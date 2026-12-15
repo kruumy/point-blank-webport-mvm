@@ -323,8 +323,21 @@ const params = new URLSearchParams(location.search);
 // ?play=fist = the same local match with the Clube da Luta loadout (bare fist 323001 only)
 // the data tables (gameData.ts) load before any screen; the theater's after its mods, which may change them
 if (params.has("theater")) {
-  void enableMods().then(() => loadGameData()).then(openTheater).catch(fatal); // mods first: nothing of the page may load a file before the overlay is on
-} else void loadGameData().then(start, fatal);
+  void enableMods().then(() => { void loadCursor(); return loadGameData(); }).then(openTheater).catch(fatal); // mods first: nothing of the page may load a file before the overlay is on
+} else {
+  void loadCursor();
+  void loadGameData().then(start, fatal);
+}
+
+/** Gui/3dgarro.cur (PointBlank.exe). Exports older than 2026-12-15 lack it: the page keeps the system cursor. */
+async function loadCursor(): Promise<void> {
+  const url = "/assets/ui/cross/brand/cursor.cur";
+  const r = await fetch(url).catch(() => null);
+  if (!r?.ok) return console.warn(`[assets] no ${url}: using the system cursor (npm run extract adds it)`);
+  const style = document.createElement("style");
+  style.textContent = `*, *::before, *::after { cursor: url(${url}) 0 0, default !important; }`;
+  document.head.append(style);
+}
 
 function start(): void {
   if (params.has("playtest") || params.has("play") || location.hash === "#play") {

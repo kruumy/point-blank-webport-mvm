@@ -168,4 +168,4 @@ node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/asset
 npm run navgraph -- --all   # with PB_ASSETS=mvm/mods/pb324/assets PB_BASE_ASSETS=public/assets: the mod's own maps
 ```
 
-See README "Theater mods" and the pb-extract-tools README ("Theater mods") for what the export does.
+The mod's folder must be empty before the export. `--fallback` takes the model packs V3.24 lacks from Cross. See the [pb-extract-tools guide](https://github.com/kruumy/pb-extract-tools-public/blob/main/docs/EXTRACTING.md#theater-mods) for what the export does.

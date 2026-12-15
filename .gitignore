@@ -4,7 +4,7 @@ dist/
 *.tsbuildinfo
 .vite/
 
-# game client and extracted assets: never committed (see README, "Assets")
+# game client and extracted assets: never committed (see docs/SETUP.md, "Assets")
 /Clients/
 /public/assets/
 /out/

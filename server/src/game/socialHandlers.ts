@@ -2,11 +2,10 @@
 // SyncPlayerToFriends), notes 1921/1930/1926/1928 (+1931, Auth 1925), missions 2360/2364/2366/8709/8705/8707/8449/
 // clan 769/771/997/999/800/1001/802/804/806/812/814/828/854/918 (+ Auth 845; the other CS_* ops live in clanHandlers.ts), gifts 1041/1043.
 // Auth and Game run in one Node process, so the C# cross-server sync (ops 11/13/17...) is a loop over online players.
-import { readFileSync, existsSync } from "node:fs";
-import path from "node:path";
 import { PacketWriter, type PacketReader } from "../../../src/net/packet.ts";
 import { pool } from "../db.ts";
 import { config } from "../config.ts";
+import { getMissionCards } from "../shared/data.ts";
 import type { Account } from "../shared/account.ts";
 import * as dao from "../shared/dao.ts";
 import { MISSION_PROGRESS_SIZE, type FriendModel } from "../shared/models.ts";
@@ -459,6 +458,7 @@ export async function handleBuyCardSet(c: GameClient, r: PacketReader): Promise<
   const store = missionStores.get(setId);
   // [INFERIDO] C# buy ignores Enable (MissionConfigXML only feeds MissionPage1/2, which nothing reads); a disabled set is refused with the same code as an unknown set.
   if (!store?.enabled) return ack(0x8000104d);
+  if (!getMissionCards(setId, -1).length) return ack(0x8000104d); // no exported tasks: the set could never be finished
   const good = getGoodByItemId(store.itemId);
   if (!good) return ack(0x8000104d);
   const slot = m.findFreeSlot();
@@ -495,14 +495,8 @@ export async function handleDeleteCardSet(c: GameClient, r: PacketReader): Promi
   c.session.send(W(96).writeH(2367).writeD(0).writeB(questingInfo(m)).toBytes());
 }
 
-let questPacked: Uint8Array | null = null;
+const questPacked = zlibCompress(new Uint8Array(16224)); // an empty list: the web client never asks for it
 export function handleQuestList(c: GameClient): void {
-  if (!questPacked) {
-    const f = path.join(config.dataDir, "Quest.bin");
-    let raw: Uint8Array = existsSync(f) ? readFileSync(f) : new Uint8Array(0);
-    if (raw.length === 0 || raw.length % 16224 !== 0) raw = new Uint8Array(16224);
-    questPacked = zlibCompress(raw);
-  }
   const w = W(questPacked.length + 64).writeH(8710).writeD(questPacked.length);
   for (let o = 0; o < questPacked.length; o += 8875) { const ch = questPacked.subarray(o, Math.min(o + 8875, questPacked.length)); w.writeD(o).writeD(ch.length).writeB(ch); }
   c.session.send(w.toBytes());

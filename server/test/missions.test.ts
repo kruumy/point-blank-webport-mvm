@@ -13,7 +13,7 @@ import { MT, completeMissionKills, completeMission, endMatchMission, finishMissi
 import { handleDeath } from "../src/game/roomHandlers.ts";
 import type { GameClient } from "../src/game/gameServer.ts";
 import type { FragInfo } from "../src/game/roomPackets.ts";
-import { battleRoom, opOf, type Sent } from "./fakeRoom.ts";
+import { battleRoom, needsMissions, opOf, type Sent } from "./fakeRoom.ts";
 
 const SET = 99, MAP = 7, WEAPON = 105007; // item class 1, weapon class 5, number 7
 
@@ -104,7 +104,7 @@ function deathReq(killer: number, victim: number, weapon: number): PacketReader 
   return new PacketReader(w.toBytes());
 }
 
-test("real .mqf cards: one copy per task; one DEATH_REQ kill moves the killer's KILL task by exactly 1", () => {
+test("the client's mission cards: one copy per task; one DEATH_REQ kill moves the killer's KILL task by exactly 1", needsMissions, () => {
   data.missionCardAwards = []; data.missionItems = [];
   data.missionCards = loadMissionCards();
   for (const set of new Set(data.missionCards.map((c) => c.missionId))) {
@@ -256,7 +256,7 @@ test("clone is deep: slots, progress and flags", () => {
   assert.deepEqual([c.actualMission, c.selectedCard, c.at(2).cardSetId], [2, true, 5]);
 });
 
-test("set 13 40/40 delivers the final items 103194 + 700178 (inventory ack lists both)", async () => {
+test("set 13 40/40 delivers the final items 103194 + 700178 (inventory ack lists both)", needsMissions, async () => {
   data.missionCardAwards = []; data.missionItems = [];
   data.missionCards = loadMissionCards();
   const r = rig();

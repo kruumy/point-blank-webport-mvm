@@ -1,6 +1,6 @@
 # Architecture
 
-Overview of how the parts talk to each other. To run the project, see the [README](../README.md).
+Overview of how the parts talk to each other. To run the project, see [Setup](SETUP.md).
 
 ## Parts
 
@@ -32,6 +32,7 @@ The browser cannot open TCP. All PB traffic goes through a WebSocket on the web 
 | `lobby/` | lobby: screens (`screens`, `screensCross`), state (`state`), room rules (`core`) |
 | `net/` | WebSocket connection, framing and cipher of the protocol (`cmess.ts`, `packet.ts`), one client per topic (login, room, clan, friends, shop, missions) |
 | `p2p/`, `host/` | P2P match: signaling, data channels, host (`matchCore.ts`, `worker.ts`) |
+| `mvm/` | [theater](THEATER.md): demo recording and playback, scene editing, looks, render |
 | `render/` | three.js: materials, compressed textures, lighting |
 | `ui/` | account and room screens in web mode |
 
@@ -45,11 +46,12 @@ The assets (models, textures, sounds, maps) are not in the repository. The `pbx`
 | `config.ts` | reads `server/runtime/Config/Settings.ini`, `server/runtime/Data/ServerConfig.json` and `server/.env.local` / environment variables |
 | `auth/` | Auth: login, server and channel list, entry token |
 | `game/` | Game: channels, lobby, rooms (`roomModel.ts`, `roomHandlers.ts`), inventory, shop, clan, missions, votes, chat and reports |
-| `web/` | web front: `/tcp` (WebSocket to TCP), `/signal`, `/api` (accounts, with bcrypt), `/health` |
+| `web/` | web front: `/tcp` (WebSocket to TCP), `/signal`, `/api` (accounts, with scrypt), `/admin` (this machine only), `/health` |
 | `net/tcpSession.ts` | framing and cipher of one PB session, same for Auth and Game |
-| `shared/` | Postgres access (`db.ts`, `dao.ts`), static data (`data.ts`, `shop.ts`, `items.ts`) |
+| `db.ts` | Postgres connection |
+| `shared/` | database queries (`dao.ts`), static data (`data.ts`, `shop.ts`, `items.ts`) |
 
-The game data the server reads at start-up lives in `server/runtime/`. The database stores accounts, characters, inventory and progress. The `system_*` tables store configuration (shop, missions, titles, channels) and come from `db/init/001_init.sql`.
+The game data the server reads at start-up lives in `server/runtime/`, except the missions, which come from the export (`public/assets/data/missions.json`). The database stores accounts, characters, inventory and progress. The `system_*` tables store configuration (shop, missions, titles, channels) and come from `db/init/001_init.sql`.
 
 ## Protocol
 
@@ -59,8 +61,8 @@ Login flow: connection, `CONNECT_ACK` (session key), login on Auth, switch to Ga
 
 ## Database
 
-- Postgres 16 in Docker (`db/docker-compose.yml`), port 5433 on `127.0.0.1`.
-- `db/init/001_init.sql` loads when the volume is empty (first start). It contains the schema and game data (shop, maps, missions, titles, channels), with no accounts or progress. To change the schema or the data, generate a new init from the database and test it on a clean start. To reset, run `docker compose down -v`.
+- Postgres 16 in Docker (`db/docker-compose.yml`) or [run locally](SETUP.md#postgres-without-docker), port 5433 on `127.0.0.1`.
+- `db/init/001_init.sql` loads when the database is empty (first start). It contains the schema and game data (shop, maps, missions, titles, channels), with no accounts or progress. To change the schema or the data, generate a new init from the database and test it on a clean start. To reset, see [Setup](SETUP.md#resetting-the-database).
 - The database has no test user. Accounts are created through registration.
 
 ## P2P
@@ -70,10 +72,10 @@ The room and the result stay on the server (Game). Only the match datagrams trav
 1. When the battle starts, Game issues a signaling ticket to each player (`server/src/web/signalTicket.ts`).
 2. The room leader runs the match core (`src/host/matchCore.ts`) in a Web Worker in its own tab.
 3. Each guest opens an `RTCPeerConnection` to the leader. The SDP and ICE exchange goes through the server's `/signal` route, which only relays messages. Without a valid ticket, nothing is delivered.
-4. If the leader leaves, the host role passes to another player chosen by Game. If the old tab is still open (vote or hand-over), it sends its match core snapshot to the new host through `/signal` (`src/p2p/handoff.ts`); otherwise the new host starts a fresh core.
+4. If the leader leaves, the host role passes to another player chosen by Game. If the old tab is still open (vote or hand-over), it sends its match core snapshot to the new host through `/signal` (`src/p2p/handoff.ts`); otherwise the new host starts a fresh core, and HP is full until the next respawn.
 
 Each guest has two data channels: `state` (unordered, no retransmit: position, actions, HP, ping) and `rel` (ordered, reliable: registration, hits, grenades, drops, radio, mission and object events).
 
 The host runs only the match datagrams. Respawn, death, round end, match end, score, EXP and gold stay on Game. Bomb Mission: Game owns the 42 s C4 fuse and resends the time left every second (a web addition, not in the original protocol), so late joiners and spectators get the planted bomb. Sabotage and Defence: objective hits go to the host, which reports the objectives' HP to Game; Game sends the bars to every player.
 
-Without TURN configured, only public STUN is used. Players behind a strict NAT may not connect. See `TURN_URLS` in `server/.env.example`.
+Without TURN configured, only public STUN is used. Players behind a strict NAT may not connect: the guest gives up after 20 s. See [Setup](SETUP.md#configuration).

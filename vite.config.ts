@@ -12,7 +12,7 @@ import { mvmServer } from "./scripts/mvm-server.ts";
 const noHmr = process.env.PB_VITE_HMR === "0";
 
 /** `npm run build:prod`: dist gets the bundle and the small public
- *  files (the cursor) but not public/assets (4 GB, published to the R2 asset store by the deploy scripts),
+ *  files (sw.js) but not public/assets (4 GB, published to the R2 asset store by the deploy scripts),
  *  plus noindex + robots.txt (the assets are Zepetto's). */
 function publicWithoutAssets(): Plugin {
   const pub = "public";

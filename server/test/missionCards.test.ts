@@ -1,11 +1,16 @@
-// .mqf parser (loadMissionCards): layout follows u32@4 (questType 1 = 8+24 B per task, 2 = 8 B) as in MissionCardRAW.cs.
-// Every shipped file must decode coherent: taskType in MissionType, limit > 0, 40 cards x tasks, prizes plausible.
+// loadMissionCards: the mission sets of the exported assets (public/assets/data/missions.json; npm run extract first).
+// Every set must be coherent: taskType in MissionType, limit > 0, 40 cards x tasks, prizes plausible.
 //   node --test test/missionCards.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { config } from "../src/config.ts";
 import { data, loadMissionCards, getMissionItems } from "../src/shared/data.ts";
+import { needsMissions } from "./fakeRoom.ts";
 
-test("all shipped .mqf decode coherent", () => {
+test("all exported sets are coherent", needsMissions, () => {
   data.missionCardAwards = []; data.missionItems = [];
   const cards = loadMissionCards();
   const ids = [...new Set(cards.map((c) => c.missionId))].sort((a, b) => a - b);
@@ -26,12 +31,12 @@ test("all shipped .mqf decode coherent", () => {
   }
 });
 
-test("questType 1 (Field_o) reads the +24 B per task layout", () => {
+test("set 12 (Field_o, questType 1) has valid tasks", needsMissions, () => {
   const f = loadMissionCards().filter((c) => c.missionId === 12);
   assert.ok(f.slice(0, 40).every((c) => c.missionType >= 1 && c.missionType <= 57 && c.missionLimit > 0));
 });
 
-test("set 13 (EventCard = Independence2016_BR): qt=2, 10 x 500g/500e, final items 103194 + 700178 (7 d)", () => {
+test("set 13 (EventCard_Independence2016_BR): qt=2, 10 x 500g/500e, final items 103194 + 700178 (7 d)", needsMissions, () => {
   data.missionCardAwards = []; data.missionItems = [];
   const set = loadMissionCards().filter((c) => c.missionId === 13);
   assert.equal(set.length, 40);
@@ -42,4 +47,32 @@ test("set 13 (EventCard = Independence2016_BR): qt=2, 10 x 500g/500e, final item
   const items = getMissionItems(13);
   assert.deepEqual(items.map((i) => i.id), [103194, 700178]);
   assert.ok(items.every((i) => i.count === 604800), "7 days in seconds");
+});
+
+/** loadMissionCards over a folder whose missions.json holds `text` (null = no file) */
+function loadFrom(text: string | null) {
+  const before = config.assetsDir, dir = mkdtempSync(path.join(tmpdir(), "pb-assets-"));
+  data.missionCardAwards = []; data.missionItems = [];
+  try {
+    config.assetsDir = dir;
+    mkdirSync(path.join(dir, "data"));
+    if (text !== null) writeFileSync(path.join(dir, "data", "missions.json"), text);
+    return loadMissionCards();
+  } finally { config.assetsDir = before; rmSync(dir, { recursive: true }); }
+}
+const cards = Array.from({ length: 10 }, () => ({ gold: 10, exp: 20, badge: 1, tasks: Array.from({ length: 4 }, () => [2, 15, 0, 3, 0, 0]) }));
+const oldSet = { id: 14, prizes: [{ webId: 700129 }, { webId: 0 }], cards };
+
+test("a missing, broken or unknown missions.json gives no missions and does not throw", () => {
+  for (const text of [null, "{", '{"sets":[{"id":1}]}']) assert.deepEqual(loadFrom(text), []);
+});
+
+test("an export without items gives the named prizes for a day", () => {
+  assert.equal(loadFrom(JSON.stringify({ sets: [oldSet] })).length, 40);
+  assert.deepEqual(getMissionItems(14).map((i) => [i.id, i.count]), [[700129, 86400]]);
+});
+
+test("an export with items gives those, not the prizes", () => {
+  loadFrom(JSON.stringify({ sets: [{ ...oldSet, items: [[103194, 604800]] }] }));
+  assert.deepEqual(getMissionItems(14).map((i) => [i.id, i.count]), [[103194, 604800]]);
 });

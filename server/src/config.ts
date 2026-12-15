@@ -88,7 +88,9 @@ export const config = {
   serverDir: SERVER_DIR,
   configDir: CONFIG_DIR,
   intervalEnterRoomAfterKickSeconds: iniInt("Internal", "IntervalEnterRoomAfterKickSeconds", 30),
-  dataDir: DATA_DIR,
+  /** the web client's exported assets (npm run extract): data/missions.json. PB_ASSETS = another folder; a relative one starts at
+   *  the repository root, as in the web app's node tests */
+  assetsDir: path.resolve(SERVER_DIR, "..", env("PB_ASSETS", "public/assets")),
   /** PB_DB_URL (postgres://user:pass@host:port/db, e.g. the Supabase pooler) replaces host/port/name/user/pass below. */
   dbUrl: env("PB_DB_URL", ""),
   /** PB_DB_SSL=1: TLS to Postgres (Supabase, public Cloud SQL); PB_DB_SSL_STRICT=1 also verifies the certificate chain. */

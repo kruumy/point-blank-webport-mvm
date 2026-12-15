@@ -1,4 +1,7 @@
 // Offline fixtures for the chat / vote tests: a real RoomModel with fake accounts that record every packet they are sent.
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { config } from "../src/config.ts";
 import type { Account } from "../src/shared/account.ts";
 import { RoomModel, RoomState, SlotState } from "../src/game/roomModel.ts";
 import type { ChannelModel } from "../src/game/channel.ts";
@@ -6,6 +9,9 @@ import { clock } from "../src/game/voteCommon.ts";
 
 export interface Sent { to: bigint; op: number; bytes: Uint8Array }
 export interface Fixture { room: RoomModel; accounts: Account[]; sent: Sent[]; ops(op: number, to?: bigint): Sent[]; clear(): void }
+
+/** test() option: skipped without the exported missions */
+export const needsMissions = { skip: existsSync(path.join(config.assetsDir, "data", "missions.json")) ? false : "no exported assets (npm run extract)" };
 
 export const opOf = (b: Uint8Array) => b[0] | (b[1] << 8);
 export const u32 = (b: Uint8Array, at: number) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;

@@ -3,8 +3,6 @@
 // shop. Rooms/battle live in ./roomHandlers.ts. Wire format identical to the .NET GameClient (tcpSession.ts).
 import net from "node:net";
 import { PacketWriter, type PacketReader } from "../../../src/net/packet.ts";
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { config } from "../config.ts";
 import * as db from "../db.ts";
 import { TcpSession } from "../net/tcpSession.ts";
@@ -386,22 +384,13 @@ function handleShopLeave(c: GameClient): void {
   c.session.send(gp.shopLeaveAck());
   p.last.shopLeave = Date.now();
 }
-function handleSailList(c: GameClient, r: PacketReader): void {
-  const md5 = r.readS(32);
+function handleSailList(c: GameClient): void {
   const p = c.player;
   if (!p) return;
   if (!p.loadedShop) { p.loadedShop = true; for (const b of gp.fullCatalog(p, true)) c.session.send(b); }
   c.session.send(gp.shopTagInfoAck());
   if (shop.limited.length > 0) log("1103 LIMITED_SALE_LIST not ported (no count_limited items locally)");
-  c.session.send(gp.saillistAck(shopDatMd5() !== md5));
-}
-let shopMd5: string | null = null;
-function shopDatMd5(): string {
-  if (shopMd5 !== null) return shopMd5;
-  try {
-    shopMd5 = createHash("md5").update(readFileSync(`${config.dataDir}/Raws/Shop.dat`)).digest("hex").toUpperCase();
-  } catch { shopMd5 = "D41D8CD98F00B204E9800998ECF8427E"; }
-  return shopMd5!;
+  c.session.send(gp.saillistAck(true)); // the request's Shop.dat hash is not checked: the web client has no Shop.dat
 }
 
 type Cart = { goodId: number; buyType: number }[];
@@ -559,7 +548,7 @@ async function onPacket(c: GameClient, op: number, r: PacketReader, raw: Uint8Ar
     case 6149: return handleChangeEquip(c, raw);
     case 1025: r.readS(32); return handleShopEnter(c);
     case 1027: return handleShopLeave(c);
-    case 1029: return handleSailList(c, r);
+    case 1029: return handleSailList(c);
     case 1045: return handleGoodsBuy(c, r);
     case 1048: return handleGoodsGift(c, r);
     case 1056: return handleAuthGift(c, r);

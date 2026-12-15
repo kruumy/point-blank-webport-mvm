@@ -1,6 +1,6 @@
 -- Point Blank web port: database schema and game/system data (generated from the migrations, then pg_dump).
 -- Runs once, on the first start of an empty Postgres volume (docker-entrypoint-initdb.d).
--- Contains no accounts, no player rows and no backup tables. Reset: docker compose down -v (see README).
+-- Contains no accounts, no player rows and no backup tables. Reset: see docs/SETUP.md.
 --
 -- PostgreSQL database dump
 --
