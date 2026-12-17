@@ -1259,7 +1259,7 @@ export class Theater {
     const point: Vec3 = [vs.pos[0], vs.pos[1] + (zone === "head" ? 1.6 : zone === "torso" ? 1.2 : 0.6), vs.pos[2]]; // [RECRIADO] head / torso / legs heights by eye
     const id = attacker.id;
     this.sceneEdit("Hit", [id], () => {
-      sc.addEvent({ t, k: "hit", e: { attackerId: id, victimId: victim.id, weapon, zone, baseDamage: 0, preScaled: true, helmetPenetrate: 0, falloff: 1, point, t: Math.round(t * 1000) } });
+      sc.addEvent({ t, k: "hit", e: { attackerId: id, victimId: victim.id, weapon, weaponId: as.weaponId || undefined, zone, baseDamage: 0, preScaled: true, helmetPenetrate: 0, falloff: 1, point, t: Math.round(t * 1000) } });
       if (attacker.made) this.keyShot(id, t);
     });
     this.toast(`${this.nameOf(id)} hits ${this.nameOf(victim.id)} (${zone})`, 1000);
@@ -1338,7 +1338,7 @@ export class Theater {
   /** the kill-feed line and the victim dead from the next tick; `shot` keys the made killer's shot too */
   private killApply(ka: SceneActor, victim: string, t: number, hs: boolean, shot: boolean): void {
     const sc = this.net.scene, ks = sc.stateAt(ka, t), weapon = (ks.weaponId && this.weaponNames.get(ks.weaponId)) || ks.weapon || "";
-    sc.addEvent({ t, k: "kill", e: { killerId: ka.id, victimId: victim, weapon, headshot: hs, t: Math.round(t * 1000) } });
+    sc.addEvent({ t, k: "kill", e: { killerId: ka.id, victimId: victim, weapon, weaponId: ks.weaponId || undefined, headshot: hs, t: Math.round(t * 1000) } });
     const va = sc.actors.get(victim)!, dt = r3(t + SAMPLE);
     if (!va.made && sc.recNear(va, dt)) sc.setHold(victim, dt, { alive: false, hp: 0 });
     else sc.setKey(victim, dt, { alive: false, hp: 0 });
@@ -2550,7 +2550,7 @@ export class Theater {
         if (!vs.alive) break; // dead already: no more shots, and no second kill
         fired++; last = t;
         const point: Vec3 = [vs.pos[0], vs.pos[1] + (zone === "head" ? 1.6 : zone === "torso" ? 1.2 : 0.6), vs.pos[2]];
-        sc.addEvent({ t, k: "hit", e: { attackerId: id, victimId: V.id, weapon, zone, baseDamage: 0, preScaled: true, helmetPenetrate: 0, falloff: 1, point, t: Math.round(t * 1000) } });
+        sc.addEvent({ t, k: "hit", e: { attackerId: id, victimId: V.id, weapon, weaponId: st.weaponId || undefined, zone, baseDamage: 0, preScaled: true, helmetPenetrate: 0, falloff: 1, point, t: Math.round(t * 1000) } });
         this.keyShot(id, t, Math.min(0.1, gap / 2));
       }
       // the kill with the last shot, in the same undo step

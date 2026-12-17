@@ -70,6 +70,8 @@ export interface HitEvent {
   attackerId: string;
   victimId: string;
   weapon: string;
+  /** item id of `weapon`; absent in demos recorded before hits carried it (Game.hitWeapon) */
+  weaponId?: number;
   zone: HitZone;
   /** Base weapon damage (before zone/armor); victim applies computeDamage(). */
   baseDamage: number;
@@ -91,6 +93,8 @@ export interface KillEvent {
   killerId: string | null;
   victimId: string;
   weapon: string;
+  /** item id of `weapon` (KillInfo.weaponId) */
+  weaponId?: number;
   headshot: boolean;
   /** [RECRIADO] demo playback only (mvm/demoNet.ts): the victim's death clip pick, same as on its dead states */
   deathPick?: number | string;

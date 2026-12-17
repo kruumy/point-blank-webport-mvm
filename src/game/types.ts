@@ -87,6 +87,8 @@ export interface KillInfo {
   killer: Actor | null;
   victim: Actor;
   weapon: string;
+  /** item id of `weapon`; absent for a fall and in demos recorded before kills carried it */
+  weaponId?: number;
   headshot: boolean;
   time: number;
   /** kills the victim had this life when it died (set by Match.registerKill; Chain Stopper when > 3) */

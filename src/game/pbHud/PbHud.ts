@@ -360,8 +360,8 @@ export class PbHud {
   }
 
   /** ItemClass (1 primary .. 4 explosive) and ClassType (6 shotgun) of a weapon by name; 0 when unknown */
-  weaponClassOf(name: string): { itemClass: number; classType: number } {
-    const id = this.weaponIds.get(name.toLowerCase());
+  weaponClassOf(name: string, weaponId?: number): { itemClass: number; classType: number } {
+    const id = weaponId ?? this.weaponIds.get(name.toLowerCase());
     return id === undefined ? { itemClass: 0, classType: 0 } : { itemClass: Math.trunc(id / 100000), classType: Math.trunc((id % 100000) / 1000) };
   }
 
@@ -580,7 +580,7 @@ export class PbHud {
   /** CHud::RecordRevenge (called from the kill feed only for kills where the local player is killer or victim) */
   recordRevenge(foe: RevengeFoe, me: string, delta: number): void { this.revenge.record(foe, me, delta); }
 
-  addKill(killer: { name: string; team: Team } | null, victim: { name: string; team: Team }, weapon: string, headshot: boolean, mine: boolean, age = 0): void {
+  addKill(killer: { name: string; team: Team } | null, victim: { name: string; team: Team }, weapon: string, headshot: boolean, mine: boolean, age = 0, weaponId?: number): void {
     const K = KILLFEED;
     const ctx = this.g;
     ctx.font = `${emPx("Arial", K.font)}px ${HUD_FONT}`;
@@ -605,7 +605,7 @@ export class PbHud {
     };
     if (killer) txt(L.killer, L.killerR, killer.team);
     // a replicated kill can carry the bare item id (net/battle.ts weaponName without a known name): icon by that id
-    const numId = /^\d+$/.test(weapon) ? Number(weapon) : undefined;
+    const numId = weaponId ?? (/^\d+$/.test(weapon) ? Number(weapon) : undefined);
     const ki = this.killIconOf(numId ?? this.weaponIds.get(weapon.toLowerCase()), weapon);
     if (ki) put("spr", L.icon, spr(ki.src, L.icon, 1024, 512, `${CROSS_HUD}/${ki.png}`));
     else {

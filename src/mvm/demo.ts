@@ -150,6 +150,25 @@ export async function saveDemo(d: Demo): Promise<void> {
   if (!r.ok) throw new Error(`demo save ${r.status}`);
 }
 
+/**
+ * The item id of every hit's and kill's weapon: a recorded one that is not a positive integer is dropped, and a demo recorded
+ * before hits and kills carried it takes it from the attacker's last state or key when that names the same weapon. The name
+ * alone is not enough: a mod renames weapons (pb324: "M1887 SL" -> "M1887_SL") and skins share names.
+ */
+export function fillWeaponIds(recs: DemoRecord[]): void {
+  // an edited demo's actors are keys, each holding the channels it sets until the next one
+  const held = new Map<string, KeyVals>();
+  for (const r of recs) {
+    if (r.k === "state") held.set(r.s.id, r.s);
+    if (r.k === "key") held.set(r.id, { ...held.get(r.id), ...r.v });
+    if (r.k !== "hit" && r.k !== "kill") continue;
+    const e = r.e;
+    if (e.weaponId !== undefined && !(Number.isInteger(e.weaponId) && e.weaponId > 0)) delete e.weaponId;
+    const by = r.k === "hit" ? r.e.attackerId : r.e.killerId, s = by === null ? undefined : held.get(by);
+    if (e.weaponId === undefined && s?.weaponId && s.weapon === e.weapon) e.weaponId = s.weaponId;
+  }
+}
+
 export async function loadDemo(name: string): Promise<Demo> {
   const r = await fetch(`${DEMO_API}/demos/${encodeURIComponent(name)}`);
   if (!r.ok || !r.body) throw new Error(`demo load ${r.status}`);
@@ -169,6 +188,7 @@ export async function loadDemo(name: string): Promise<Demo> {
   for (const r of recs) if (r.k === "state" && "silencer" in r.s) r.s.ext = (r.s as { silencer?: boolean }).silencer;
   // demos recorded before 2026-12-06 named a bot's weapon alone, and bots then only ever held the K-2 (103004)
   for (const r of recs) if (r.k === "state" && r.s.bot && r.s.weaponId === undefined && r.s.weapon === "K-2") r.s.weaponId = 103004;
+  fillWeaponIds(recs);
   return { ...head, name, dur: Math.max(head.len ?? 0, recs.length ? recs[recs.length - 1].t : 0), recs, ...(lost ? { lost } : {}), ...(cut ? { cut } : {}) };
 }
 

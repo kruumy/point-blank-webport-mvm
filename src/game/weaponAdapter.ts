@@ -59,6 +59,7 @@ export interface WeaponFireEvent {
 
 export interface WeaponHitEvent {
   weapon: string;
+  weaponId: number;
   damage: number;
   /** damage already includes zone multiplier, falloff and helmet (src/weapons) */
   final?: boolean;
@@ -184,6 +185,7 @@ export class PbWeaponsBridge {
       const zone: HitZone = e.zone === "head" ? "head" : e.zone === "torso" || e.zone === "body" ? "torso" : "limb";
       cb({
         weapon: e.weapon.name,
+        weaponId: e.weapon.id,
         damage: e.damage,
         final: true,
         helmetPenetrate: e.weapon.helmetPenetrate,

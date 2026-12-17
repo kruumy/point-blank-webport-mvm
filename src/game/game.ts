@@ -41,7 +41,7 @@ import { charaMaxHp, loadCharaHp } from "../gameplay/charaHp";
 import { setViewmodelChara } from "../weapons/viewmodel";
 import { getSettings, lookScale, onSettings } from "../gameplay/settings";
 import { tOr } from "../ui/i18n";
-import type { LoadoutIds } from "../weapons/types";
+import type { LoadoutIds, WeaponDef } from "../weapons/types";
 import { handThrown, throwAttackSecs } from "../weapons/throwables";
 import { CurrentMap } from "../config";
 
@@ -348,13 +348,13 @@ export class Game implements BotHost {
     if (g.net) g.wireNet(g.net);
     g.wireThrows();
     g.match.onKill((k) => {
-      g.rec?.add(g.time, { k: "kill", e: { killerId: k.killer?.id ?? null, victimId: k.victim.id, weapon: k.weapon, headshot: k.headshot, t: 0 } });
+      g.rec?.add(g.time, { k: "kill", e: { killerId: k.killer?.id ?? null, victimId: k.victim.id, weapon: k.weapon, weaponId: k.weaponId, headshot: k.headshot, t: 0 } });
       const f = g.hudFocus();
       g.hud.killfeed(k, f.id);
       if (k.killer === f && k.victim !== f && k.killer.team !== k.victim.team) {
         // a watched player's shot is not ours to count: a 2nd victim within the same tick is the same shot [INFERIDO]
         const multi = f === g.me ? g.shotKills.kill(k.victim.id) : { multi: g.time - (g.focusKillAt.get(f.id) ?? -1) < 0.06 };
-        g.hud.registerOwnKill({ headshot: k.headshot, victimId: k.victim.id, weapon: k.weapon, ...multi, victimStreak: k.victimStreak ?? 0 });
+        g.hud.registerOwnKill({ headshot: k.headshot, victimId: k.victim.id, weapon: k.weapon, weaponId: k.weaponId, ...multi, victimStreak: k.victimStreak ?? 0 });
       }
       if (k.killer) g.focusKillAt.set(k.killer.id, g.time);
       if (g.theater && k.victim === f && f !== g.me) g.hud.ownDeath(k.killer && k.killer !== f ? k.killer.id : null);
@@ -425,7 +425,7 @@ export class Game implements BotHost {
       ? { normal: hit.normal, actor: !!hit.actorId, colliderHandle: hit.colliderHandle } : null));
     if (hit.actorId) {
       const target = this.actorById(hit.actorId);
-      if (target) this.applyHit(shooter, target, w.name, w.damage, w.helmetPenetrate, hit.zone ?? "torso", rangeFalloff(hit.distance, w.range, w.dpdRate), hit.point);
+      if (target) this.applyHit(shooter, target, w.name, w.id, w.damage, w.helmetPenetrate, hit.zone ?? "torso", rangeFalloff(hit.distance, w.range, w.dpdRate), hit.point);
     }
   }
 
@@ -484,7 +484,7 @@ export class Game implements BotHost {
       const dmg = Math.round(ex.damage * (1 - d / ex.range));
       if (dmg <= 0) continue;
       if (by === this.me) this.shotKills.hit(a.id, blast, true);
-      this.applyHit(by, a, weapon, dmg, 0, "torso", 1, chest.clone(), true, at, true);
+      this.applyHit(by, a, weapon, undefined, dmg, 0, "torso", 1, chest.clone(), true, at, true);
     }
   }
 
@@ -534,9 +534,9 @@ export class Game implements BotHost {
    * The hit `target` may die of, for its ragdoll push and death clip (charModel.noteHit, ragdoll.ts): a bullet goes from
    * `from` (the shooter's eye when not given) to `point`; a blast from its centre to the victim.
    */
-  private noteDeathHit(attacker: Actor | null, target: Actor, weapon: string, base: number, zone: HitZone, point: THREE.Vector3, from?: THREE.Vector3 | null, explosion?: boolean): void {
+  private noteDeathHit(attacker: Actor | null, target: Actor, weapon: string, weaponId: number | undefined, base: number, zone: HitZone, point: THREE.Vector3, from?: THREE.Vector3 | null, explosion?: boolean): void {
     if (!target.noteHit) return;
-    const st = this.ws.db.find(weapon);
+    const st = this.weaponDef(weapon, weaponId);
     const src = from ?? (attacker && attacker !== target ? attacker.eye(new THREE.Vector3()) : null);
     const dir = src && shotDir(src, point);
     if (!dir) return;
@@ -544,10 +544,15 @@ export class Game implements BotHost {
       explosion: explosion ?? (st?.family === "GRENADE" || weapon === "C4") });
   }
 
+  /** a hit's or kill's weapon: by its item id; the name (renamed by a mod, not unique) only when there is none (mvm/demo.ts fillWeaponIds) */
+  private weaponDef(name: string, id: number | undefined): WeaponDef | undefined {
+    const db = this.ws.db;
+    return db.def(id ?? db.find(name)?.id ?? 0);
+  }
+
   /** blood of a replayed hit, not for blasts */
   private hitBlood(e: HitEvent): void {
-    const pbw = this.ws, st = pbw.db.find(e.weapon), def = st && pbw.db.def(st.id);
-    const attacker = this.actorById(e.attackerId);
+    const pbw = this.ws, attacker = this.actorById(e.attackerId), def = this.weaponDef(e.weapon, e.weaponId);
     if (!def || !attacker || e.explosion || def.family === "GRENADE" || e.weapon === "C4") return;
     const point = new THREE.Vector3(e.point[0], e.point[1], e.point[2]);
     const dir = shotDir(attacker.eye(new THREE.Vector3()), point);
@@ -557,12 +562,12 @@ export class Game implements BotHost {
     else pbw.audio.hitAt("Human", point); // the theater's re-cast leaves body hits silent (remote onFire)
   }
 
-  private applyHit(attacker: Actor, target: Actor, weapon: string, base: number, pen: number, zone: HitZone, falloff: number, point: THREE.Vector3, preScaled = false, from?: THREE.Vector3, explosion?: boolean): void {
-    this.noteDeathHit(attacker, target, weapon, base, zone, point, from, explosion);
+  private applyHit(attacker: Actor, target: Actor, weapon: string, weaponId: number | undefined, base: number, pen: number, zone: HitZone, falloff: number, point: THREE.Vector3, preScaled = false, from?: THREE.Vector3, explosion?: boolean): void {
+    this.noteDeathHit(attacker, target, weapon, weaponId, base, zone, point, from, explosion);
     const res = computeDamage({ target, attacker, base, zone, helmetPenetrate: pen, falloff, preScaled, now: this.time });
     this.match.addDamage(attacker.id, res.dealt);
     // recorded once the helmet roll is known (a replay pops the helmet from it) and before any kill it causes
-    this.rec?.add(this.time, { k: "hit", e: { attackerId: attacker.id, victimId: target.id, weapon, zone, baseDamage: base, preScaled, helmetPenetrate: pen, falloff, point: [point.x, point.y, point.z], t: 0, helmetBlocked: res.helmetBlocked, explosion } });
+    this.rec?.add(this.time, { k: "hit", e: { attackerId: attacker.id, victimId: target.id, weapon, weaponId, zone, baseDamage: base, preScaled, helmetPenetrate: pen, falloff, point: [point.x, point.y, point.z], t: 0, helmetBlocked: res.helmetBlocked, explosion } });
     if (res.blocked) return;
     // a head hit on a helmet knocks it off; HELMET PROTECTION (banner + voice) only for the local victim it saved
     if (res.helmetBlocked) {
@@ -581,7 +586,7 @@ export class Game implements BotHost {
       if (res.dealt > 0) this.ws.blastHurt(weapon);
     }
     if (attacker === this.me) this.hud.hitmarker();
-    if (res.killed) this.onDeath(target, attacker, weapon, res.headshot);
+    if (res.killed) this.onDeath(target, attacker, weapon, res.headshot, weaponId);
   }
 
   private respawnDelayOf(a: Actor): number {
@@ -597,10 +602,10 @@ export class Game implements BotHost {
     return soundTerrainOf(hit?.collider.handle);
   }
 
-  private onDeath(victim: Actor, killer: Actor | null, weapon: string, headshot: boolean): void {
+  private onDeath(victim: Actor, killer: Actor | null, weapon: string, headshot: boolean, weaponId?: number): void {
     victim.alive = false;
     victim.hp = 0;
-    this.match.registerKill({ killer, victim, weapon, headshot, time: this.time });
+    this.match.registerKill({ killer, victim, weapon, weaponId, headshot, time: this.time });
     this.respawnAt.set(victim.id, this.time + this.respawnDelayOf(victim));
     this.deathDrop(victim);
     // Death voice by gender: MV_Hit_Death / WV_Hit_Death (Sound_voice_{Man,Woman}.i3Pack), the fall variant
@@ -615,7 +620,7 @@ export class Game implements BotHost {
       this.player.setCollisionEnabled(false);
       this.deathYaw = this.player.yaw;
       this.deathPitch = -0.35;
-      this.spawnCorpse(killer, weapon, headshot);
+      this.spawnCorpse(killer, weapon, headshot, weaponId);
     } else if (victim instanceof Bot) {
       if (weapon === "Queda") victim.setDeath(undefined, "H"); // CHARA_DEATH_TYPE FALLING: the H clips (0x9fec38)
       victim.kill();
@@ -627,7 +632,7 @@ export class Game implements BotHost {
    * way the remotes die (RemoteActor.playDeath). Its bones carry the death camera (deathCam). Killed by nobody (fall, C4,
    * debug): the clip picks the front.
    */
-  private spawnCorpse(killer: Actor | null, weapon: string, headshot: boolean): void {
+  private spawnCorpse(killer: Actor | null, weapon: string, headshot: boolean, weaponId: number | undefined): void {
     this.dropCorpse();
     const feet = this.me.feet(new THREE.Vector3());
     const c = createCharVisual(this.me.team, { itemId: this.localChara, equipActor: this.me.id });
@@ -639,7 +644,7 @@ export class Game implements BotHost {
     if (dir && dir.lengthSq() > 1e-8) dir.normalize();
     else dir = null;
     if (dir) {
-      const st = this.ws.db.find(weapon);
+      const st = this.weaponDef(weapon, weaponId);
       c.noteHit({ dir, point, head: headshot, damage: st?.damage ?? 0, classType: st?.classType ?? 0, explosion: st?.family === "GRENADE" || weapon === "C4" });
     }
     c.die(dir ?? undefined, false, weapon === "Queda" ? "H" : undefined); // a fall dies the headshot way (CHARA_DEATH_TYPE FALLING, 0x9fec38)
@@ -888,7 +893,7 @@ export class Game implements BotHost {
       if (target && e.hit.zone) {
         // a hit without a bullet id (knife) must drop the old bullet, else a later kill reads as Piercing Shot
         this.shotKills.hit(target.id, e.shot, !!e.explosion);
-        this.applyHit(this.me, target, e.weapon, e.damage, e.helmetPenetrate, e.hit.zone, 1, e.hit.point, true, e.from, e.explosion);
+        this.applyHit(this.me, target, e.weapon, e.weaponId, e.damage, e.helmetPenetrate, e.hit.zone, 1, e.hit.point, true, e.from, e.explosion);
       }
     });
     // medical kit (WeaponSystem.updateHeal): the local character is a target while hurt, a hit heals it up to max HP
@@ -978,7 +983,7 @@ export class Game implements BotHost {
       const victim = this.remotes.get(e.victimId);
       if (!victim) return;
       const attacker = this.actorById(e.attackerId), at = new THREE.Vector3(e.point[0], e.point[1], e.point[2]);
-      this.noteDeathHit(attacker, victim, e.weapon, e.baseDamage, e.zone, at);
+      this.noteDeathHit(attacker, victim, e.weapon, e.weaponId, e.baseDamage, e.zone, at, undefined, e.explosion);
       if (!hitBlocked(victim, attacker, this.time) && !e.helmetBlocked) victim.playHurt(this.hitDir(attacker, victim), e.zone, at, hurtRoll(victim.id, at));
       if (!e.helmetBlocked) this.popBeret(victim, attacker, e.zone, false);
       else if (victim.helmet) {
@@ -995,7 +1000,7 @@ export class Game implements BotHost {
         victim.setDeath(e.deathPick, e.deathKind ?? (e.weapon === "Queda" ? "H" : undefined)); // a fall: CHARA_DEATH_TYPE FALLING
         victim.alive = false;
       }
-      this.match.registerKill({ killer: e.killerId ? this.actorById(e.killerId) : null, victim, weapon: e.weapon, headshot: e.headshot, time: this.time });
+      this.match.registerKill({ killer: e.killerId ? this.actorById(e.killerId) : null, victim, weapon: e.weapon, weaponId: e.weaponId, headshot: e.headshot, time: this.time });
     });
   }
 
@@ -1318,14 +1323,14 @@ export class Game implements BotHost {
     for (const k of kills) {
       const victim = byId(k.e.victimId);
       if (k.t > now) break;
-      if (victim) infos.push({ killer: byId(k.e.killerId), victim, weapon: k.e.weapon, headshot: k.e.headshot, time: k.t, t: k.t });
+      if (victim) infos.push({ killer: byId(k.e.killerId), victim, weapon: k.e.weapon, weaponId: k.e.weaponId, headshot: k.e.headshot, time: k.t, t: k.t });
     }
     this.match.recount(infos); // sets each victimStreak
     let last = -1;
     for (const k of infos) {
       if (now - k.t < KILLFEED.life) this.hud.killfeed(k, f.id, now - k.t);
       if (f !== this.me && k.killer === f && k.t > born && k.victim.team !== f.team) {
-        this.hud.registerOwnKill({ headshot: k.headshot, victimId: k.victim.id, weapon: k.weapon, multi: k.t - last < 0.06, victimStreak: k.victimStreak ?? 0 }, true);
+        this.hud.registerOwnKill({ headshot: k.headshot, victimId: k.victim.id, weapon: k.weapon, weaponId: k.weaponId, multi: k.t - last < 0.06, victimStreak: k.victimStreak ?? 0 }, true);
         last = k.t;
       }
     }

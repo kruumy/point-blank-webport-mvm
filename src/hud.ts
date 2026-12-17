@@ -116,7 +116,7 @@ export class Hud {
   /** `age` s: a row the theater puts back after a seek, as old as its kill */
   killfeed(k: KillInfo, localId: string, age = 0): void {
     const killer = k.killer && k.killer !== k.victim ? { name: k.killer.name, team: k.killer.team } : null;
-    this.pb.addKill(killer, { name: k.victim.name, team: k.victim.team }, k.weapon, k.headshot, k.killer?.id === localId || k.victim.id === localId, age);
+    this.pb.addKill(killer, { name: k.victim.name, team: k.victim.team }, k.weapon, k.headshot, k.killer?.id === localId || k.victim.id === localId, age, k.weaponId);
     // CHud 0x741210: a kill with another player where the local player is killer (+1) or victim (-1); suicide is no record
     if (k.killer && k.killer.id !== k.victim.id) {
       if (k.killer.id === localId) this.pb.recordRevenge(k.victim, k.killer.name, 1);
@@ -129,9 +129,9 @@ export class Hud {
    * (killStars.ts). `multi` = another victim of the same shot (the exe gets all victims in ONE event: one star with the
    * count, Piercing Shot; Mass Kill when `boom` = a blast or a shotgun), `victimStreak` = the victim's kills this life before it died (Chain Stopper when > 3).
    */
-  registerOwnKill(k: { headshot: boolean; victimId: string; weapon: string; multi: boolean; boom?: boolean; victimStreak: number }, quiet = false): void {
+  registerOwnKill(k: { headshot: boolean; victimId: string; weapon: string; weaponId?: number | undefined; multi: boolean; boom?: boolean; victimStreak: number }, quiet = false): void {
     const isRevenge = k.victimId !== "" && k.victimId === this.lastKillerId;
-    const cls = this.pb.weaponClassOf(k.weapon);
+    const cls = this.pb.weaponClassOf(k.weapon, k.weaponId);
     const r = onKillMark(this.streak, {
       headshot: k.headshot, melee: cls.itemClass === 3, multi: k.multi,
       mass: !!k.boom || cls.itemClass === 4 || cls.classType === 6, victimStreak: k.victimStreak, isRevenge,
