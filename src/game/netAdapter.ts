@@ -1,15 +1,7 @@
 import type { DeathKind } from "./charAnim";
 import type { HitZone, Team } from "./types";
 
-/*
- * Network seam for the battle loop (to be implemented on top of src/net/**).
- * The original server does not validate physics (client-authoritative), so:
- *  - each client sends its own PlayerState at ~20 Hz (game.ts calls sendState),
- *  - the shooter decides hits and sends HitEvent; the VICTIM's client applies the damage
- *    when it receives a HitEvent whose victimId === localId, then reports its own death
- *    via sendKill (so kill feed / score stay consistent everywhere).
- * In local mode (LocalNetAdapter) every actor is a local bot and nothing leaves the page.
- */
+// The records of a demo (mvm/demo.ts) and the seam the theater plays them through (mvm/demoNet.ts -> game.ts wireNet).
 
 export type Vec3 = [number, number, number];
 
@@ -109,22 +101,6 @@ export interface KillEvent {
   t: number;
 }
 
-/** A weapon dropped (G or death) / picked up (gameplay/pbDrop.ts; wire: DropWeapon / GetWeaponForClient 19 B). */
-export interface WeaponDropEvent {
-  actorId: string;
-  weaponId: number;
-  slot: 0 | 1;
-  ammo: number;
-  extra: number;
-  reserve: number;
-  death: boolean;
-  /** drop ring index (net: the server's DropCounter; pick-up: the drop taken) */
-  idx: number;
-  /** dropper feet + yaw at the drop (remote drops spawn there) */
-  pos?: Vec3;
-  yaw?: number;
-}
-
 /**
  * A thrown weapon (grenade / flash / smoke / C5) of one player (wire: SubHead.Grenade record, net/matchUdp.ts GrenadeSyncInfo).
  * "throw" spawns the replicated object (origin + velocity), "trigger" arms a planted C5, "explode" sets it off at `pos`.
@@ -141,103 +117,13 @@ export interface ThrowEvent {
   vel: Vec3;
 }
 
-/** Position stream of a dropped weapon by its owner (wire: SubHead.DroppedWeapon record). */
-export interface DroppedSyncEvent {
-  actorId: string;
-  idx: number;
-  weaponId: number;
-  slot: 0 | 1;
-  death: boolean;
-  ammo: number;
-  extra: number;
-  reserve: number;
-  pos: Vec3;
-  resting: boolean;
-}
-
-/** Radio message (gameplay/pbRadio.ts; wire: RadioChat 0x20 = id + area). */
-export interface RadioEvent {
-  actorId: string;
-  id: number;
-  area: number;
-}
-
+/** what the actors of a demo do; each callback stays for the game's life */
 export interface NetAdapter {
-  readonly mode: "local" | "net";
   readonly localId: string;
-  /** false when the state was throttled and did not go out */
-  sendState(s: PlayerState): boolean | void;
-  sendHit(e: HitEvent): void;
-  sendKill(e: KillEvent): void;
-  onRemoteState(cb: (s: PlayerState) => void): () => void;
-  onRemoteHit(cb: (e: HitEvent) => void): () => void;
-  onRemoteKill(cb: (e: KillEvent) => void): () => void;
-  onRemoteLeave(cb: (id: string) => void): () => void;
-  /** Weapons for the next BATTLE_RESPAWN_REQ: [primary, secondary, melee, throw, special] (respawnSelect.ts). */
-  setRespawnWeapons?(weapons: { itemId: number; objectId: number }[]): void;
-  /** RoomWeaponsFlag of the room (weapon limit), when known. */
-  readonly weaponsFlag?: number;
-  /** StageOptions of the room (224 = Clube da Luta), when known. */
-  readonly stage?: number;
-  /** room observer rules byte (lobby/core/roomRules.ts); absent offline = the default rules */
-  readonly watchRule?: number;
-  /** Drop / pick-up / radio (net only; offline everything stays in game.ts). */
-  sendDrop?(e: WeaponDropEvent): void;
-  sendPickup?(e: WeaponDropEvent): void;
-  sendRadio?(e: RadioEvent): void;
-  /** a breakable map prop (mapProps index) broke here: tell the other players */
-  sendPropBreak?(index: number): void;
-  onRemotePropBreak?(cb: (index: number) => void): () => void;
-  /** Destroy: our bullet hit an enemy objective (server object id); the host applies it and the 5167 bars come back to everyone */
-  sendObjectiveHit?(objectId: number, damage: number, point: [number, number, number]): void;
-  /** the same for a bot of ours (the host's AI slot `slot`): it rides that bot's record */
-  sendBotObjectiveHit?(slot: number, objectId: number, damage: number, point: [number, number, number]): void;
-  onRemoteDrop?(cb: (e: WeaponDropEvent) => void): () => void;
-  onRemotePickup?(cb: (e: WeaponDropEvent) => void): () => void;
-  onRemoteRadio?(cb: (e: RadioEvent) => void): () => void;
-  /** Thrown weapons (net only): local throw / trigger / explosion out, the other players' in. */
-  sendThrow?(e: ThrowEvent): void;
-  onRemoteThrow?(cb: (e: ThrowEvent) => void): () => void;
-  /** Dropped-weapon position stream (net only): our own drops out, the other players' in. */
-  sendDropped?(e: DroppedSyncEvent): void;
-  onRemoteDropped?(cb: (e: DroppedSyncEvent) => void): () => void;
-  /**
-   * AI slots (AI rooms online): the bots live in ONE client, the P2P match host, which sends them as slot records through its
-   * own link; the others only render them (RemoteActor) and their hits on a bot reach the host as ordinary hits. A host
-   * change moves the bots with it (onBotHost).
-   */
-  readonly isBotHost?: boolean;
-  /** free slots for bots of these teams (parity = team), one per entry; fewer when the room has no free slot left */
-  allocBotSlots?(teams: Team[]): number[];
-  /** the bot slots this client simulates are the given ones from now on (host change: adopt) / none (released) */
-  claimBots?(slots: number[]): void;
-  releaseBots?(): void;
-  /** the room seated a player on the slot of one of our bots: the game drops the bot (id = "slot<N>") */
-  onBotYield?(cb: (id: string) => void): () => void;
-  /** last replicated state of every bot slot seen (adoption after a host change) */
-  botSnapshot?(): PlayerState[];
-  /** the 25 Hz tick (or an event) of the bots is due */
-  botSendDue?(): boolean;
-  sendBotStates?(states: PlayerState[]): void;
-  /** a bot of ours died: its dead state carries the killer mark every peer turns into the kill */
-  sendBotKill?(e: KillEvent): void;
-  /** this client became (true) / stopped being (false) the match host mid-battle */
-  onBotHost?(cb: (host: boolean) => void): () => void;
-  /** drop index range of the room counter (Server.Match MaxDropWpnCount; offline 31) */
-  readonly dropMaxIndex?: number;
-  dispose(): void;
-}
-
-/** Offline: bots only, all events stay local. */
-export class LocalNetAdapter implements NetAdapter {
-  readonly mode = "local" as const;
-  readonly localId = "local";
-  sendState(): void {}
-  sendHit(): void {}
-  sendKill(): void {}
-  onRemoteState(): () => void { return () => {}; }
-  onRemoteHit(): () => void { return () => {}; }
-  onRemoteKill(): () => void { return () => {}; }
-  onRemoteLeave(): () => void { return () => {}; }
-  dispose(): void {}
+  onRemoteState(cb: (s: PlayerState) => void): void;
+  onRemoteHit(cb: (e: HitEvent) => void): void;
+  onRemoteKill(cb: (e: KillEvent) => void): void;
+  onRemoteLeave(cb: (id: string) => void): void;
+  onRemoteThrow(cb: (e: ThrowEvent) => void): void;
+  onRemotePropBreak(cb: (index: number) => void): void;
 }

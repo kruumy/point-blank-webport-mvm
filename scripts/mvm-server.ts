@@ -327,8 +327,8 @@ export function mvmServer(): Plugin {
     configureServer(s) {
       s.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith("/__mvm/")) return next();
-        // the dev server listens on every interface (vite.config host 0.0.0.0): disk writes and ffmpeg stay this machine's
-        // Host and Origin too (as server/src/web/admin.ts isLocal): another site open in the browser calls from 127.0.0.1 as well
+        // whatever interface the dev server listens on (vite.config host): disk writes and ffmpeg stay this machine's
+        // Host and Origin too: another site open in the browser calls from 127.0.0.1 as well
         const ip = req.socket.remoteAddress ?? "", host = req.headers.host ?? "", origin = req.headers.origin;
         let hostName = "";
         try { hostName = new URL(`http://${host}`).hostname; } catch { /* bad Host: refused below */ }

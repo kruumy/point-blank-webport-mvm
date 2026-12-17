@@ -2,12 +2,12 @@ import * as THREE from "three";
 import { aimLookScale, getSettings, lookScale } from "./gameplay/settings";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import {
-  PB_CAPSULE, PB_CHARA, PB_CHARA_GLOBAL, PB_FPS_CAMERA, jumpBallistics, moveDirType, pbFallDamage,
+  PB_CAPSULE, PB_CHARA, PB_CHARA_GLOBAL, PB_FPS_CAMERA, moveDirType, pbFallDamage,
   pbLive, type PbCharacter,
 } from "./gameplay/pbConfig";
 import {
   PB_FALL_DAMAGE_MIN_TIME, newAccelState, pbAccelStep, pbCanJump, pbFallK, pbHitSlow, pbJumpRiseY,
-  pbJumpFactor, pbJumpStart, type PbHitPart, type PbJump,
+  pbJumpStart, type PbHitPart, type PbJump,
 } from "./gameplay/pbMove";
 import { PB_NECK, type NeckBob, type NeckTable } from "./gameData.ts";
 import { CLIP_STRIDE } from "./game/charAnim";
@@ -22,10 +22,6 @@ import { ACTOR_COLLISION_GROUPS, KCC_QUERY, WORLD_ONLY_QUERY } from "./game/type
 // curves of src/gameplay/pbMove.ts, fall damage from the fall height (_CalcFallingDamage 0x7f0ec0).
 const CHARA: PbCharacter = PB_CHARA;
 const FALL_K = pbFallK(CHARA);
-export const PBMove = {
-  /** constant fall acceleration 2K (exe-2017 0x7ef6d0), exported for code that only needs a gravity */
-  gravity: jumpBallistics(CHARA).gravity,
-};
 
 const DEG = Math.PI / 180;
 /** Character.AimingAngleMax / Min (pef-3.123): pitch limit of the view */
@@ -46,10 +42,6 @@ function bobAt(b: NeckBob, u: number, out: THREE.Vector3, w: number): void {
 export interface PlayerTickFlags {
   move: boolean; // WASD / jump / crouch
   look: boolean; // mouse look
-  /** C4 install / uninstall hold: Cmd_Install 0x78ade0 / Cmd_Uninstall 0x78ee00 force the crouch (0x80ec80), zero the move vectors
-   *  (+0x134 / +0x158 / +0x164), set chara flag +0x524 |= 0xc (blocks crouch toggle 0x78aa80 / 0x78c360 and jump 0x78b100) and the
-   *  frame handler 0x78c9e3 drops the move input while state bit 0x17 / 0x18 is set. The mouse look 0xa23e80 is not touched. */
-  hold?: boolean;
   aiming?: boolean; // zoomed/ADS: applies the settings' separate aim sensitivity on top of the base one
 }
 
@@ -65,7 +57,6 @@ export class Player {
 
   yaw = 0;
   pitch = 0;
-  private recoilPitch = 0; // visual kick that recovers
 
   readonly velocity = new THREE.Vector3();
   private grounded = false;
@@ -82,14 +73,6 @@ export class Player {
   private _e = new THREE.Euler(0, 0, 0, "YXZ");
   private takeoffY = 0; // feet Y at the apex / last ground point (MoveContext +0x18c, fall height reference 0x7f0ec0)
   private accel = newAccelState();
-  /**
-   * Designation (title) battle effects, family sums already added over the 3 title slots, signed (
-   *). move = Move_Ability (chara +0xc98, added to GetMoveSpeed), jump = Jump_Ability (+0xcbc,
-   * added to JumpHeight 0xa0ebd0), accel = AddSpeed_Ability (+0xcc0, added to AccelerationTime 0x7fbbc0), fall =
-   * FallDown_Damage (+0xcc4, added to the fall-damage min height 0x544720). All 0 = the plain character.
-   */
-  titleMove = { move: 0, jump: 0, accel: 0, fall: 0 };
-  private accelChara: PbCharacter = CHARA;
   /** maxSpeed (MoveContext +0x180): ProcessAccel stops refreshing it in the air */
   private maxSpeed = 0;
   /** time since landing (chara +0x578): JumpDelay gate and JumpPenalty tiers */
@@ -138,12 +121,6 @@ export class Player {
 
   private halfHeight(): number {
     return this.crouching ? PB_CAPSULE.halfHeightCrouch : PB_CAPSULE.halfHeightStand;
-  }
-
-  /** Capsule centre (legacy HUD readout). */
-  getPosition(): THREE.Vector3 {
-    const t = this.body.translation();
-    return new THREE.Vector3(t.x, t.y, t.z);
   }
 
   getFeet(out: THREE.Vector3): THREE.Vector3 {
@@ -231,12 +208,6 @@ export class Player {
     this.yaw += dYaw;
   }
 
-  addRecoil(pitch: number, yaw: number): void {
-    this.pitch = Math.min(PITCH_MAX, this.pitch + pitch);
-    this.yaw += yaw;
-    this.recoilPitch += pitch * 0.5;
-  }
-
   teleportFeet(feet: THREE.Vector3, yaw: number): void {
     if (this.crouching) {
       this.crouching = false;
@@ -257,7 +228,6 @@ export class Player {
     this.takeoffY = feet.y;
     this.yaw = yaw;
     this.pitch = 0;
-    this.recoilPitch = 0;
     this.posture = 0;
     this.skipMove = true;
   }
@@ -277,19 +247,18 @@ export class Player {
   update(dt: number, flags: PlayerTickFlags): number {
     const inp = this.input;
     if (flags.look) {
-      // lobby Configuração: sensitivity / invert mouse (gameplay/settings.ts; exe formula rad = sens * 0.005 per count)
+      // the Settings view: sensitivity / invert mouse (gameplay/settings.ts; exe formula rad = sens * 0.005 per count)
       const st = getSettings(), k = lookScale(st) * (flags.aiming ? aimLookScale(st) : 1);
       this.yaw -= inp.lookDX * k;
       this.pitch -= inp.lookDY * k * (st.invertMouse ? -1 : 1);
       this.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.pitch));
     }
-    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 0.25);
 
     const pos = this.body.translation();
     const dh = PB_CAPSULE.halfHeightStand - PB_CAPSULE.halfHeightCrouch;
 
     // Crouch toggles resize the capsule and shift its centre so the feet stay put. Key map slot 6 = LCtrl (C is radio).
-    const wantCrouch = !!flags.hold || (flags.move && held(inp, "crouch"));
+    const wantCrouch = flags.move && held(inp, "crouch");
     this.sinceLanding += dt;
     this.sinceStandUp += dt;
     if (wantCrouch !== this.crouching && (wantCrouch || this.headroomFor(dh))) {
@@ -311,8 +280,7 @@ export class Player {
       const rx = -fz, rz = fx;
       let wx = 0, wz = 0;
       let localX = 0, localZ = 0;
-      if (flags.hold) this.accel = newAccelState();
-      if (flags.move && !flags.hold) {
+      if (flags.move) {
         const W = held(inp, "forward"), S = held(inp, "back"), D = held(inp, "right"), A = held(inp, "left");
         localZ = (W ? 1 : 0) - (S ? 1 : 0);
         localX = (D ? 1 : 0) - (A ? 1 : 0);
@@ -331,7 +299,7 @@ export class Player {
       if (!airborne && wl > 0) this.maxSpeed = this.moveSpeed(localX, localZ);
       this.slowLeft = Math.max(0, this.slowLeft - dt); // 0x7efda0
       const a = this.accel;
-      pbAccelStep(a, wx, wz, this.maxSpeed, dt, airborne, this.accelCharaNow(), this.slowLeft > 0 ? this.slowRate : 1);
+      pbAccelStep(a, wx, wz, this.maxSpeed, dt, airborne, CHARA, this.slowLeft > 0 ? this.slowRate : 1);
       const v = this.velocity;
       v.x = a.vx;
       v.z = a.vz;
@@ -339,13 +307,8 @@ export class Player {
       // Jump start (OnActionJumpStart 0xa0a670): on the press, on the floor, JumpDelay after the last landing. A crouch
       // jump keeps the crouch.
       const feetNow = pos.y - this.halfHeight() - PB_CAPSULE.radius;
-      if (this.grounded && !this.jump && flags.move && !flags.hold && pressed(inp, "jump") && pbCanJump(this.sinceLanding, CHARA)) {
+      if (this.grounded && !this.jump && flags.move && pressed(inp, "jump") && pbCanJump(this.sinceLanding, CHARA)) {
         this.jump = pbJumpStart(this.sinceLanding, this.crouching, this.sinceStandUp, CHARA);
-        // Jump_Ability: (JumpHeight + sum) * f (0xa0a670); the fall K and the rise time stay unscaled. [INFERIDO] the sum
-        // also applies to the crouch-jump height (the getter 0xa0ebd0 is not seen split by posture).
-        if (this.titleMove.jump !== 0) {
-          this.jump.height = Math.max(0, this.jump.height + this.titleMove.jump * pbJumpFactor(this.sinceLanding, CHARA));
-        }
         if (this.jump.crouchJump) this.sinceStandUp = Infinity;
         this.jumpT = 0;
         this.jumpY0 = feetNow;
@@ -364,12 +327,12 @@ export class Player {
       // CLadderTrigger 0x98a8e0: in the box with forward held the move update copies velocity = ladder axis x the ladder speed
       // (0x7e4249) and nothing falls; the horizontal input stays so the climber can step off at the top [RECRIADO]. Forward starts a climb
       // only facing the box (then keeps it, the feet may pass a thin box's centre), back goes down only once on it [INFERIDO], a jump at the foot leaves it
-      const box = flags.move && !flags.hold && !this.jump ? this.ladderAt(pos.x, feetNow, pos.z) : null;
+      const box = flags.move && !this.jump ? this.ladderAt(pos.x, feetNow, pos.z) : null;
       const sp = this.silent ? CHARA.ladder.walk : CHARA.ladder.run;
       const side = held(inp, "left") || held(inp, "right");
       let climb = 0;
-      if (box && held(inp, "forward") && (this.climbing || fx * (box.pos[0] - pos.x) + fz * (box.pos[2] - pos.z) > 0)) climb = (side ? sp.diagonal : sp.front) + this.titleMove.move;
-      else if (box && held(inp, "back") && this.climbing && !this.grounded) climb = -(sp.back + this.titleMove.move);
+      if (box && held(inp, "forward") && (this.climbing || fx * (box.pos[0] - pos.x) + fz * (box.pos[2] - pos.z) > 0)) climb = side ? sp.diagonal : sp.front;
+      else if (box && held(inp, "back") && this.climbing && !this.grounded) climb = -sp.back;
       const lad = climb ? box : null;
       this.climbing = !!lad;
       if (lad) {
@@ -443,19 +406,9 @@ export class Player {
     this.fallT = this.fallPrev = 0;
   }
 
-  /** CCharaInfo with AccelerationTime + AddSpeed_Ability (0x7fbbc0); the plain CHARA when the sum is 0. */
-  private accelCharaNow(): PbCharacter {
-    const add = this.titleMove.accel;
-    if (add === 0) return CHARA;
-    if (this.accelChara.accelerationTime !== CHARA.accelerationTime + add) {
-      this.accelChara = { ...CHARA, accelerationTime: CHARA.accelerationTime + add };
-    }
-    return this.accelChara;
-  }
-
-  /** Fall damage with the Designation FallDown_Damage sum on the min height (0x544720); same as {@link fallDamage} at 0. */
+  /** Fall damage for a fall height in meters (CGameCharaMoveContext::_CalcFallingDamage 0x7f0ec0). */
   fallDamage(fallHeight: number): number {
-    return fallDamage(fallHeight, this.titleMove.fall);
+    return pbFallDamage(fallHeight, CHARA.hp);
   }
 
   /** Hit on a body part: SpeedReduction<Part> slowdown (exe-2017 0x7efc80; every value is 0 for the default soldier). */
@@ -474,9 +427,7 @@ export class Player {
    */
   moveSpeed(localX: number, localZ: number): number {
     const table = this.silent ? CHARA.walk : CHARA.run;
-    // Move_Ability: GetMoveSpeed + chara[+0xc98] (0x544560), before the weapon MoveNormal % (0x615ea0).
-    // [INFERIDO] unit (m/s) and the order with MoveNormal_* (the exe order was not followed call by call).
-    let v = table[moveDirType(localX, localZ)] + this.titleMove.move;
+    let v = table[moveDirType(localX, localZ)];
     const mn = pbLive.moveNormal;
     if (mn) {
       v *= (this.crouching ? mn.sit : mn.stand) / 100;
@@ -490,20 +441,11 @@ export class Player {
   updateCamera(): void {
     const t = this.body.nextTranslation();
     const feetY = t.y - this.halfHeight() - PB_CAPSULE.radius;
-    const pitch = this.pitch + this.recoilPitch * 0.3;
+    const pitch = this.pitch;
     this.eyeAt(this.camera.position.set(t.x, feetY, t.z), pitch);
     this.camera.rotation.order = "YXZ";
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = pitch;
     this.camera.rotation.z = 0;
   }
-}
-
-/** Fall damage for a fall height in meters (CGameCharaMoveContext::_CalcFallingDamage 0x7f0ec0). */
-export function fallDamage(fallHeight: number, minHeightAdd = 0): number {
-  if (minHeightAdd === 0) return pbFallDamage(fallHeight, CHARA.hp);
-  // FallDown_Damage: min height = FallDamageMinHeight + sum (0x544720); damage curve as pbFallDamage (0x7f0fc4)
-  const g = PB_CHARA_GLOBAL;
-  if (!(fallHeight > g.fallDamageMinHeight + minHeightAdd)) return 0;
-  return Math.min(CHARA.hp, Math.max(g.fallMinDamage, g.fallMinDamage + Math.trunc(g.fallDamageSlope * fallHeight)));
 }

@@ -50,8 +50,6 @@ export class RevengeBook {
 
   get visible(): boolean { return this.active; }
   get current(): RevengeRecord | null { return this.shown; }
-
-  clear(): void { this.recs.clear(); this.shown = null; this.active = false; this.timer = 0; }
 }
 
 /** PanelLayout of the record (bar_A sprite + the 4 texts). Left = the foe (red names, deaths), right = me (blue names, kills). */

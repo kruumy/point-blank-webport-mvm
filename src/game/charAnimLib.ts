@@ -67,7 +67,7 @@ const bundleV = new Map<string, Map<string, THREE.AnimationClip>>();
 
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** `skel`: chars/<skel>/anim3pv. The match uses swat_male; the lobby showroom the char's own skeleton (swat_female has its own poses). */
+/** `skel`: chars/<skel>/anim3pv. The match uses swat_male. */
 export function loadAnim3pv(skel = "swat_male"): Promise<Anim3pvIndex | null> {
   let p = indexP.get(skel);
   if (!p) {
@@ -107,37 +107,9 @@ export function clipsFor(ix: Anim3pvIndex, ai: string | null): string[] {
   const keys = new Set<string>();
   for (const S of Object.values(ix.lower)) for (const s of Object.values(S)) keys.add(s.clip);
   const a = ai ? ix.ai[ai] : null;
-  // UI_* states (lobby showroom, uiIdleFor) are not part of the match: skip their bundles
+  // UI_* states (lobby showroom) are not part of the match: skip their bundles
   if (a) for (const S of Object.values(a.stances)) for (const [n, s] of Object.entries(S ?? {})) if (!n.startsWith("UI_")) keys.add(s.clip);
   return [...keys];
-}
-
-/** Lobby showroom clips of a weapon AI (full skeleton): `stand` loops, `variants` (UI_IdleA/B) play in between, `change` = weapon swap. */
-export interface UiIdle { stand: AnimState; variants: AnimState[]; change: AnimState | null }
-export function uiIdleFor(ix: Anim3pvIndex, ai: string): UiIdle | null {
-  const A = ix.ai[ai]?.stances.AttackIdle;
-  // 38 weapon AIs (F2000, G36C, P90...) have UI_IdleA/B but no UI_Idle_Stand in the I3CHR: the showroom only plays UI_IdleA/B
-  const stand = A?.UI_Idle_Stand?.clip ? A.UI_Idle_Stand : A?.UI_IdleA;
-  if (!A || !stand?.clip) return null;
-  return { stand, variants: [A.UI_IdleA, A.UI_IdleB].filter((s): s is AnimState => !!s?.clip), change: A.UI_Idle_Change?.clip ? A.UI_Idle_Change : null };
-}
-
-/** file name of a weapon folder's family UI bundle (pb-extract-tools export-ui-idle.mjs uiFile) */
-const uiFile = (folder: string): string => folder.replace(/[^a-z0-9_.-]/g, "_");
-const uiIdleP = new Map<string, Promise<Map<string, THREE.AnimationClip>>>();
-/**
- * UI_IdleA/B of a character family (chars/<family>/ui_idle/<weapon folder>.glb, pb-extract-tools export-ui-idle.mjs): clips named by
- * the lower-cased key "<weapon folder>/ui/ui_idlea". Empty when the family has none for that weapon folder.
- */
-export function loadFamilyUiIdle(family: string, clipKey: string): Promise<Map<string, THREE.AnimationClip>> {
-  const folder = clipKey.toLowerCase().replace(/\/ui\/ui_idle[ab]$/, "");
-  const url = `/assets/chars/${family}/ui_idle/${uiFile(folder)}.glb`;
-  let p = uiIdleP.get(url);
-  if (!p) {
-    p = new GLTFLoader().loadAsync(url).then((g) => new Map(g.animations.map((c) => [c.name, c] as const))).catch(() => new Map<string, THREE.AnimationClip>());
-    uiIdleP.set(url, p);
-  }
-  return p;
 }
 
 function loadBundle(skel: string, file: string): Promise<Map<string, THREE.AnimationClip>> {

@@ -8,7 +8,7 @@ import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, ty
 import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, graphRow, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
 import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
 import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
-import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../lobby/screensCross/crossMap";
+import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../ui/mapShapes";
 import { assetUrl } from "../assetMap";
 import { jsonOnce } from "../jsonOnce";
 import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
@@ -31,8 +31,10 @@ import { pbBotSpeed } from "../game/botMove";
 import { actorEquip, hatChoices, type HatChoice, type HatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
-import { iconOf, loadCrossIcons, paintRect } from "../lobby/screens/icons";
+import { iconOf, loadCrossIcons, paintRect } from "../ui/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
+import { openModsPanel } from "./modsPanel";
+import { showSettings } from "./settingsPanel";
 import { aoOn } from "./lookFx";
 import { LookStage, deleteLook, listLooks, listSkies, readLook, writeLook, type Look } from "./looks";
 import { MAT_MODES } from "../render/pbLighting";
@@ -426,6 +428,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .bms .wn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)}#mvm .bms.set .wn{color:var(--tx)}
 #mvm .bms:not(.set) .wbox{display:none}#mvm .bms:not(.set) .wn{grid-column:1/-1}
 #mvm .bmbar{display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--ln)}
+#mvm .setg{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px;margin-top:6px}#mvm .sets .setg .row>label{flex:0 0 150px}#mvm .sets input[type=range]{flex:1;min-width:0}#mvm .sets output{width:28px;text-align:right}
 #mvm .bmbar label{color:var(--mu);margin-left:10px}
 #mvm .bmsel{font-size:14px;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mvm .bmstep{display:flex}#mvm .bmstep button{width:26px;padding:3px 0}
@@ -1442,7 +1445,6 @@ export class Theater {
     this.toast(`${n} ${keys.length && blocks.length ? "item" : keys.length ? "key" : "block"}${n > 1 ? "s" : ""} copied`, 900);
   }
 
-
   /** Ctrl + V: the copied keys onto the selected player, the first at the playhead */
   private pasteKeys(): void {
     const a = this.selActor(), sc = this.net.scene, c = this.clip;
@@ -1463,7 +1465,6 @@ export class Theater {
     });
     this.toast(`Pasted at ${fmt(t0)}${ids.length > 1 ? ` on ${ids.length} players` : ""}`, 1200);
   }
-
 
   /** the selected players go, after a confirm (undo brings them back) */
   private deleteActors(): void {
@@ -1555,7 +1556,6 @@ export class Theater {
       add(cam);
     });
   }
-
 
   /** the handles on the selected campath node, else on the selected player (where it stands now) */
   private syncGizmo(): void {
@@ -1734,7 +1734,7 @@ export class Theater {
     });
     const start = await fetch(`${DEMO_API}/render/start`, { method: "POST", body: JSON.stringify({ w, h, fps, codec: this.renderOpts.codec, name, passes: streams, camera: withCam }) });
     if (start.status === 503) {
-      window.alert("Rendering needs ffmpeg, and none was found on PATH.\n\nInstall it (for example: winget install Gyan.FFmpeg), then restart start_server.cmd.");
+      window.alert("Rendering needs ffmpeg, and none was found on PATH.\n\nInstall it (for example: winget install Gyan.FFmpeg), then restart the server.");
       return;
     }
     if (!start.ok) { this.toast(`Render failed to start: ${await start.text()}`); return; }
@@ -3965,7 +3965,6 @@ export class Theater {
       <div class="row">${btn("simplify", "Decimate", "Thin each key row on its own: the fewest position and rotation keys within 10 cm and 1°, a health key only where it changes")}${btn("dropFloor", "To floor", "Put every position key in range on the ground")}</div>`;
   }
 
-
   /** the bar over the viewport: camera mode, the watched player, the output size it frames */
   private drawSlate(): void {
     for (const b of this.root.querySelectorAll<HTMLElement>(".seg [data-a]")) b.classList.toggle("on", b.dataset.a === this.mode);
@@ -4449,15 +4448,14 @@ function mapPicture(id: string, mm: Minimaps): string {
   return `background:url(${assetUrl(`/assets/ui/cross-hud/${m.png}`)}) ${(MAP_SHAPE.w - c.w * k) / 2 - c.x * k}px ${(MAP_SHAPE.h - c.h * k) / 2 - c.y * k}px / ${m.w * k}px auto no-repeat`;
 }
 
-/** demo browser: resolves with the picked demo, a bot match, or null on close */
-
-export function pickDemo(): Promise<string | BotMatch | null> {
+/** the theater's menu: resolves with the picked demo or a bot match */
+export function pickDemo(): Promise<string | BotMatch> {
   return new Promise((done) => {
     ensureCss();
     const root = document.createElement("div");
     root.id = "mvm";
     root.innerHTML = `<div class="p" style="position:absolute;left:50%;top:8%;transform:translateX(-50%);width:min(760px,94vw);max-height:84%;display:flex;flex-direction:column">
-      <div class="row" style="padding:10px 12px;border-bottom:1px solid #333"><b style="flex:1;font-size:14px">Theater · demos</b><button data-a="bots" title="Play an offline match with bots, mods included. It is recorded as a demo">Bot match</button><button data-a="new" class="on" title="An empty scene on a map, to animate from scratch">New scene</button><button data-a="close">Close</button></div>
+      <div class="row" style="padding:10px 12px;border-bottom:1px solid #333"><b style="flex:1;font-size:14px">Theater · demos</b><button data-a="bots" title="Play an offline match with bots, mods included. It is recorded as a demo">Bot match</button><button data-a="new" class="on" title="An empty scene on a map, to animate from scratch">New scene</button><button data-a="settings">Settings</button><button data-a="mods" title="Pick the mods the theater loads over Point Blank Cross">Mods</button></div>
       <div class="row dl" style="padding:8px 12px 0"><input class="search" placeholder="Search by name, map or player" style="flex:1"><select class="sort" title="Sort the demos">${DEMO_SORTS.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</select></div>
       <div class="body list"><div class="hint">Loading…</div></div>
       <div class="hint dl" style="padding:0 12px 8px">Right-click a demo to rename or delete it.</div></div>
@@ -4486,7 +4484,7 @@ export function pickDemo(): Promise<string | BotMatch | null> {
     let held = false, stale = false;
     const up = () => { held = false; if (stale) { stale = false; setTimeout(() => { if (!root.classList.contains("form")) draw(); }); } }; // after the click lands; not over a form
     document.addEventListener("pointerup", up);
-    const finish = (v: string | BotMatch | null) => {
+    const finish = (v: string | BotMatch) => {
       if (typeof v === "string") setPlayed((m) => { m[v] = Date.now(); });
       document.removeEventListener("pointerup", up);
       root.remove();
@@ -4540,7 +4538,7 @@ export function pickDemo(): Promise<string | BotMatch | null> {
       try { localStorage.setItem(SORT_KEY, sort.value); } catch { /* private mode: this session only */ }
       draw();
     });
-    for (const el of [search, sort]) el.addEventListener("keydown", (e) => e.stopPropagation()); // the lobby's own keys stay out of the search
+    for (const el of [search, sort]) el.addEventListener("keydown", (e) => e.stopPropagation()); // the page's own keys stay out of the search
     const playBots = () => {
       if (!bot) return;
       const n = list.querySelector<HTMLInputElement>('[name="bcount"]')!, k = list.querySelector<HTMLInputElement>('[name="bskill"]')!;
@@ -4592,7 +4590,7 @@ export function pickDemo(): Promise<string | BotMatch | null> {
           <label for="bm-n">Bots</label><span class="bmstep"><button data-a="botsDec" aria-label="Fewer bots">−</button><input id="bm-n" name="bcount" type="number" min="1" max="15" value="${bot.botCount}"><button data-a="botsInc" aria-label="More bots">+</button></span>
           <label for="bm-k">Skill</label><input id="bm-k" name="bskill" type="range" min="0.1" max="1" step="0.05" value="${bot.botSkill}"><output class="bmsk"></output>
           <button data-a="cancelNew">Cancel</button><button data-a="playBots" class="on">Play</button></div>
-        <div class="hint">The match is saved as a demo; leave it to come back here. The respawn menu (T) still has every weapon.</div></div>`;
+        <div class="hint">The match is saved as a demo; leave it to come back here.</div></div>`;
       for (const el of list.querySelectorAll("input")) el.addEventListener("keydown", (k) => k.stopPropagation());
       const q = list.querySelector<HTMLInputElement>(".bmq")!;
       q.addEventListener("input", () => {
@@ -4661,7 +4659,12 @@ export function pickDemo(): Promise<string | BotMatch | null> {
         const n = list.querySelector<HTMLInputElement>('[name="bcount"]')!;
         n.value = String(Math.max(1, Math.min(15, (Math.round(+n.value) || 1) + (b.dataset.a === "botsInc" ? 1 : -1))));
       }
-      else if (b?.dataset.a === "close") finish(null);
+      else if (b?.dataset.a === "settings") {
+        view++;
+        root.classList.add("form");
+        bot = null;
+        showSettings(list);
+      } else if (b?.dataset.a === "mods") void openModsPanel(root);
       else if (b?.dataset.a === "bots") void showBots();
       else if (b?.dataset.a === "playBots") playBots();
       else if (b?.dataset.a === "new") {

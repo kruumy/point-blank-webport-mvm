@@ -109,7 +109,7 @@ export class DropField {
   private cooldown = 0;
   private maxIndex: number;
   timedMode: boolean;
-  // no parameter properties: src/net (node --test, strip-only TS) imports this file
+  // no parameter properties: the tests (node --test, strip-only TS) import this file
   constructor(maxIndex: number = PB_DROP.maxDrops - 1, timedMode = true) {
     this.maxIndex = maxIndex;
     this.timedMode = timedMode;
@@ -159,17 +159,4 @@ export class DropField {
   clear(): void {
     this.drops.clear();
   }
-}
-
-// ---- wire (Server.Match DropWeapon / GetWeaponForClient, 19 bytes, MatchClient.cs 715-754) ------------------------
-
-/**
- * Flags byte, 2017 layout (BuildCharaInfo_DropWeapon 0xaa3d50): bits 6-7 state (2 = drop, bit 6 set = death drop),
- * bit 5 usage slot, bits 0-4 index. Server.Match adds its DropCounter to the byte it relays, so a sender writes index 0.
- */
-export function dropFlags(slot: 0 | 1, death: boolean, idx = 0): number {
-  return ((2 | (death ? 1 : 0)) << 6 | (slot & 1) << 5 | (idx & 0x1f)) & 0xff;
-}
-export function parseDropFlags(f: number): { slot: 0 | 1; death: boolean; idx: number } {
-  return { slot: ((f >> 5) & 1) as 0 | 1, death: ((f >> 6) & 1) === 1, idx: f & 0x1f };
 }

@@ -133,10 +133,8 @@ const byName = new Map<string, Promise<Template | null>>();
 const readyByName = new Map<string, Template | null>();
 let loadTemplate: (name: string) => Promise<Template | null> = async () => null;
 const live = new Set<CharVisual>();
-const animLog = typeof location !== "undefined" && new URLSearchParams(location.search).has("animlog");
 
 async function readManifest(): Promise<{ names: [string, string]; list: CharEntry[] }> {
-  const p = new URLSearchParams(location.search);
   let names: [string, string] = ["red", "blue"];
   let list: CharEntry[] = [];
   try {
@@ -151,7 +149,7 @@ async function readManifest(): Promise<{ names: [string, string]; list: CharEntr
   } catch {
     /* no manifest */
   }
-  return { names: [p.get("charRed") ?? names[0], p.get("charBlue") ?? names[1]], list };
+  return { names, list };
 }
 
 function tintClone(scene: THREE.Object3D, tint: THREE.Color): THREE.Object3D {
@@ -378,7 +376,6 @@ export class CharVisual {
       if (this.anim) {
         this.anim.aimFrame = this.root;
         this.anim.onQueued = (dur) => { this.noteMag("reload", dur); for (const a of [this.weaponAnim, this.weaponAnimL]) a?.play("reload", dur); };
-        if (animLog) this.anim.onState = (layer, clip) => console.info(`[anim] ${team ? "blue" : "red"}#${this.id} ${layer}: ${clip}`);
       }
     } else {
       this.model = null;
@@ -431,19 +428,6 @@ export class CharVisual {
     if (!h || !this.charaName) return null;
     h.updateWorldMatrix(true, false);
     return { charaName: this.charaName, equip: this.equip, matrix: h.matrixWorld.clone() };
-  }
-
-  private static seq = 0;
-  readonly id = ++CharVisual.seq;
-
-  /** legacy access (bots used visual.mixer) */
-  get mixer(): THREE.AnimationMixer | null {
-    return this.anim?.mixer ?? null;
-  }
-
-  /** Active clip names (debug / headless validation). */
-  activeClips(): string[] {
-    return this.anim ? [...this.anim.active] : [];
   }
 
   /** Equip a weapon: switches the upper-body class and attaches the 3rd-person model to the right hand. */
@@ -817,12 +801,6 @@ export function spawnBlinkAlpha(left: number): number {
 export function createCharVisual(team: Team, opts?: CharVisualOptions): CharVisual {
   return new CharVisual(team, opts);
 }
-
-/** All live visuals (debug / headless validation). */
-export function debugCharVisuals(): CharVisual[] {
-  return [...live];
-}
-if (animLog && typeof window !== "undefined") (window as unknown as { __pbChars: () => CharVisual[] }).__pbChars = debugCharVisuals;
 
 /**
  * Per-bone hitboxes of an original character (20 on swat_male: Head, Neck, Spine1-3, Root, clavicles, arms, hands,

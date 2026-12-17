@@ -83,8 +83,6 @@ export const CLIP_STRIDE: Record<"walk" | "run" | "sit", Record<Dir8, number>> =
   run: { Front: 2.93, Back: 2.08, Left: 1.98, Right: 2.9, FrontLeft: 2.24, FrontRight: 2.5, BackLeft: 2.46, BackRight: 1.79 },
   sit: { Front: 1.36, Back: 1.6, Left: 1.55, Right: 1.71, FrontLeft: 1.24, FrontRight: 1.75, BackLeft: 1.76, BackRight: 1.56 },
 };
-/** leg cadence stays within these multiples of the clip's own rate (beyond that the feet slide instead) */
-const RATE_MIN = 0.4, RATE_MAX = 2.5;
 
 /**
  * PB lower time scale: scale = horizontal speed (m/s, distance moved this frame / dt) x k[direction], min 0.05 run /
@@ -106,7 +104,7 @@ export const PB_LOWER_K: Record<"run" | "walk", Record<"Stand" | "Sit", Record<D
  * Walk (Shift, MST WALK) vs run when the caller does not say: midpoint of the PB walk and run speeds of the default
  * soldier (pbConfig PB_CHARA front 4.2 / 6.5) x the K-2 MoveNormal_Stand 80 % = 4.28 m/s; crouched x Sit/Stand
  * (33/80), zoomed x MoveNormal_Zoom 76 %. [RECRIADO] PB knows the MST from the key state; remote players do not
- * replicate it (src/net/battle.ts), so the speed decides.
+ * replicate it, so the speed decides.
  */
 export const WALK_RUN_THRESHOLD = 0.5 * (4.2 + 6.5) * 0.8; // Cross SWAT_Male WalkFrontMove 4.2 (was 4.15)
 export function walkRunThreshold(crouch: boolean, zoom: boolean): number {
@@ -114,8 +112,6 @@ export function walkRunThreshold(crouch: boolean, zoom: boolean): number {
 }
 /** below this the lower body idles (m/s) */
 const MOVE_EPS = 0.3;
-
-export interface GaitDurations { walk: number; run: number; sit: number }
 
 /**
  * PB 8-way direction from the velocity in the actor frame (vf forward, vr right): the key-state directions of
@@ -125,38 +121,6 @@ export function dir8Of(vf: number, vr: number): Dir8 {
   const a = Math.atan2(vr, vf); // 0 = front, +pi/2 = right
   const i = ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
   return DIR8[i];
-}
-
-/** Legacy 4-way weights (kept for scripts/dev/test-anim-speed.mjs). */
-function dir4Weights(vf: number, vr: number): Record<Dir, number> {
-  const DIR_VEC: Record<Dir, [number, number]> = { Front: [1, 0], Back: [-1, 0], Left: [0, -1], Right: [0, 1] };
-  const speed = Math.hypot(vf, vr);
-  const weights: Record<Dir, number> = { Front: 0, Back: 0, Left: 0, Right: 0 };
-  if (speed > 0.05) {
-    let sum = 0;
-    for (const d of DIRS) sum += weights[d] = Math.max(0, (vf / speed) * DIR_VEC[d][0] + (vr / speed) * DIR_VEC[d][1]);
-    for (const d of DIRS) weights[d] /= sum || 1;
-  } else weights.Front = 1;
-  return weights;
-}
-
-/**
- * Legacy 4-direction blend + cadence (scripts/dev/test-anim-speed.mjs compares against it). The animator itself uses
- * lowerTimeScale() with one PB state at a time.
- */
-export function locomotionGait(
-  vf: number, vr: number, crouch: boolean, dur: GaitDurations
-): { weights: Record<Dir, number>; runB: number; cyclesPerSec: number } {
-  const speed = Math.hypot(vf, vr);
-  const weights = dir4Weights(vf, vr);
-  const stride = (g: keyof typeof CLIP_STRIDE) => DIRS.reduce((a, d) => a + weights[d] * CLIP_STRIDE[g][d], 0);
-  const sW = stride("walk"), sR = stride("run");
-  const vW = sW / dur.walk, vR = sR / dur.run;
-  const runB = crouch ? 1 : THREE.MathUtils.clamp((speed - vW) / (vR - vW), 0, 1);
-  const s = crouch ? stride("sit") : THREE.MathUtils.lerp(sW, sR, runB);
-  const nat = crouch ? 1 / dur.sit : THREE.MathUtils.lerp(1 / dur.walk, 1 / dur.run, runB);
-  const cyclesPerSec = speed > 0.05 ? THREE.MathUtils.clamp(speed / s, nat * RATE_MIN, nat * RATE_MAX) : nat;
-  return { weights, runB, cyclesPerSec };
 }
 
 /** PB lower time scale for one locomotion state ("Front", "WalkBackLeft", ...) at a horizontal speed (m/s). */
@@ -290,7 +254,6 @@ export class CharAnimator {
   /** weapon.pef _ZoomType 2|3 selects the Zoom AI when aiming (_CharaChangeAIContext 0xa1beb0) */
   private zoomAI = true;
   private cls: UpperClass = "assault";
-  private lowState = "";
   private lowKey = "";
   private upStance: "AttackIdle" | "Zoom" | "CrossIdle" | "Grenade" = "AttackIdle";
   private upState = "";
@@ -324,8 +287,6 @@ export class CharAnimator {
   aimFrame: THREE.Object3D | null = null;
   /** names of the clips currently weighted > 0.05, for debugging / headless validation */
   readonly active: string[] = [];
-  /** debug hook: called whenever the dominant low/up/one-shot clip changes ("Stand.FrontLeft -> clip") */
-  onState: ((layer: "low" | "up" | "shot" | "death", clip: string) => void) | null = null;
 
   readonly root: THREE.Object3D;
 
@@ -352,20 +313,9 @@ export class CharAnimator {
   get upperClass(): UpperClass {
     return this.cls;
   }
-  /** bound weapon AI (weapon.pef LinkedToCharaAI), null while on the model.glb stand-in */
-  get weaponAI(): string | null {
-    return this.aiName;
-  }
   /** weapon.pef _ZoomType 2|3 (has its own Zoom stance): gates the `zoom` input and the wire zoomType */
   get zoomCapable(): boolean {
     return this.zoomAI;
-  }
-  /** current lower / upper state names (headless validation) */
-  get lowerState(): string {
-    return this.lowState;
-  }
-  get upperState(): string {
-    return this.oneShot ? this.oneShot.state : `${this.upStance}.${this.upState}`;
   }
 
   /** Weapon class from charModel.setWeapon. Ignored while that weapon's own AI is bound: its family's class and its AI's driver
@@ -394,7 +344,6 @@ export class CharAnimator {
     this.aiKey = key === null ? "" : String(key);
     this.cls = classOfDriver(upper.driver);
     this.lowKey = "";
-    this.lowState = "";
     this.resetUpper();
   }
 
@@ -464,7 +413,6 @@ export class CharAnimator {
     tr.rate = s.blend > 0 ? 1 / s.blend : Infinity;
     this.oneShot = { track: tr, state, until: this.t - since + Math.max(len, 0.1), fadeOut: Math.min(0.15, len * 0.5 + 0.05) };
     this.notePivot(c, s.blend, since);
-    this.onState?.("shot", `${state} -> ${s.clip}`);
     return true;
   }
 
@@ -577,12 +525,7 @@ export class CharAnimator {
     this.death = a;
     this.oneShot = null;
     this.pitch = 0;
-    this.onState?.("death", name);
     return name;
-  }
-
-  get dead(): boolean {
-    return this.death !== null;
   }
 
   /** [RECRIADO] theater demo editor: the death clip playing now, and every death clip this character has */
@@ -609,7 +552,7 @@ export class CharAnimator {
       tr.target = 0;
     }
     this.oneShot = null;
-    this.lowKey = this.lowState = "";
+    this.lowKey = "";
     this.upKey = this.upState = "";
   }
 
@@ -672,8 +615,7 @@ export class CharAnimator {
   /** switch the base state of a layer: the other tracks of the layer fade out at the new state's blend rate */
   private enter(layer: "low" | "up", s: AnimState, name: string, restart = false): void {
     const cur = layer === "low" ? this.lowKey : this.upKey;
-    if (layer === "low") this.lowState = name;
-    else this.upState = name;
+    if (layer === "up") this.upState = name;
     if (cur === s.clip && !restart) return;
     const tr = this.track(s.clip, s.loop);
     if (!tr) return;
@@ -689,7 +631,6 @@ export class CharAnimator {
       this.upKey = s.clip;
       this.notePivot(tr.action.getClip(), s.blend);
     }
-    this.onState?.(layer, `${layer === "low" ? "" : this.upStance + "."}${name} -> ${s.clip}`);
   }
 
   update(dt: number, s: CharAnimInput): void {

@@ -1,35 +1,20 @@
-# dependencies and build output
+# dependencies and caches
 node_modules/
-dist/
 *.tsbuildinfo
 .vite/
 
-# game client and extracted assets: never committed (see docs/SETUP.md, "Assets")
+# game client and extracted assets: never committed (see README.md)
 /Clients/
 /public/assets/
-/out/
+
+# demos, scenes, looks, mods and renders (scripts/mvm-server.ts)
+/mvm/
 
 # local env, logs, database files
 .env
 .env.*
-!server/.env.example
 *.log
 *.db
-/db/pgdata/
-# movie maker demos, campaths and renders (scripts/mvm-server.ts)
-/mvm/
-*.db-shm
-*.db-wal
-
-# dev harness output and screenshots
-**/dev/out/
-src/lobby/core/dev/shop-live.json
-test-results/
-playwright-report/
-screenshots/
-shots/
-
-# local editor/agent settings
 
 # OS / editor
 .DS_Store

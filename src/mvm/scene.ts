@@ -108,7 +108,7 @@ export class Scene {
   /** actors whose keys are all recorded states and unedited: they play the recorded records as they are */
   private readonly pristine = new Set<string>();
 
-  // a plain field, not a parameter property: node's type stripping (src/net/test) cannot run those
+  // a plain field, not a parameter property: node's type stripping (src/mvm/test) cannot run those
   constructor(recs: DemoRecord[], made: readonly ActorDef[] = [], len = 0) {
     this.load(recs, made, len);
   }

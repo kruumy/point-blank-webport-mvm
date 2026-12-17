@@ -394,7 +394,6 @@ export class SmokeField {
 
   add(s: SmokeSource): void { this.sources.push(s); }
   clear(): void { this.sources = []; }
-  get count(): number { return this.sources.length; }
 
   private gather(): SmokeSphere[] {
     const out = this.buf;

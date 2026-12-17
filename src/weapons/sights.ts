@@ -70,12 +70,6 @@ export function loadWeaponFx(assetBase = "/assets/weapons"): Promise<WeaponFxDat
     .then((d) => (data = d));
   return loading;
 }
-/** headless / tests: inject the parsed json and the folder its relative paths resolve against */
-export function setWeaponFx(d: WeaponFxData, folder: string): void {
-  data = d;
-  base = folder.replace(/\/$/, "");
-  loading = Promise.resolve(d);
-}
 export const weaponFx = (): WeaponFxData | null => data;
 export const fxUrl = (rel: string): string => `${base}/${rel}`;
 export const weaponFxInfo = (id: number): WeaponFxInfo | null => data?.weapons[String(id)] ?? null;

@@ -8,10 +8,8 @@ import { noteActorEquip, type HeadEquip } from "../game/actorEquip.ts";
 type Cb<T> = (e: T) => void;
 interface Death { id: string; t: number; end: number; key: string; pick: number; kind?: DeathKind; carriers: { deathPick?: number | string; deathKind?: DeathKind }[] }
 
-/** [RECRIADO] Plays a demo into Game as if its actors were the other players of a net match: the guest code path
- * (RemoteActor, remote fire tracers / sounds, kill feed, grenades) draws them, the local player only watches. */
+/** [RECRIADO] Plays a demo into Game as remote actors (RemoteActor, fire tracers / sounds, kill feed, grenades); the local player only watches. */
 export class DemoNet implements NetAdapter {
-  readonly mode = "net" as const;
   readonly localId = "mvm-viewer";
   private readonly state: Cb<PlayerState>[] = [];
   private readonly hit: Cb<HitEvent>[] = [];
@@ -35,7 +33,7 @@ export class DemoNet implements NetAdapter {
   /** the records played: the scene compiled (a recording no one edited: its own records) */
   recs: DemoRecord[] = [];
 
-  // a plain field, not a parameter property: node's type stripping (src/net/test) cannot run those
+  // a plain field, not a parameter property: node's type stripping (src/mvm/test) cannot run those
   constructor(demo: Demo) {
     this.demo = demo;
     this.scene = new Scene(demo.recs, demo.actors, demo.len);
@@ -186,7 +184,8 @@ export class DemoNet implements NetAdapter {
   private noteEquip(id: string, eq: HeadEquip): void {
     this.recEquip.set(id, eq);
     const hat = this.demo.hats?.[id];
-    noteActorEquip(id, hat ? { ...eq, ...hat } : eq);
+    // "No hat" (head and beret 0) takes the default helmet off as well
+    noteActorEquip(id, hat ? { ...eq, ...hat, ...(!hat.head && !hat.beret && { ownHelmet: false as const }) } : eq);
   }
 
   /** [RECRIADO] demo editor: the hat edit of that actor (undefined = the recorded head items) */
@@ -335,21 +334,12 @@ export class DemoNet implements NetAdapter {
   }
   private rosterList: { id: string; name: string; team: number }[] | null = null;
 
-  sendState(): void {}
-  sendHit(): void {}
-  sendKill(): void {}
-  onRemoteState(cb: Cb<PlayerState>) { return sub(this.state, cb); }
-  onRemoteHit(cb: Cb<HitEvent>) { return sub(this.hit, cb); }
-  onRemoteKill(cb: Cb<KillEvent>) { return sub(this.kill, cb); }
-  onRemoteLeave(cb: Cb<string>) { return sub(this.leave, cb); }
-  onRemoteThrow(cb: Cb<ThrowEvent>) { return sub(this.thrown, cb); }
-  onRemotePropBreak(cb: Cb<number>) { return sub(this.prop, cb); }
-  dispose(): void {}
-}
-
-function sub<T>(list: Cb<T>[], cb: Cb<T>): () => void {
-  list.push(cb);
-  return () => { const i = list.indexOf(cb); if (i >= 0) list.splice(i, 1); };
+  onRemoteState(cb: Cb<PlayerState>) { this.state.push(cb); }
+  onRemoteHit(cb: Cb<HitEvent>) { this.hit.push(cb); }
+  onRemoteKill(cb: Cb<KillEvent>) { this.kill.push(cb); }
+  onRemoteLeave(cb: Cb<string>) { this.leave.push(cb); }
+  onRemoteThrow(cb: Cb<ThrowEvent>) { this.thrown.push(cb); }
+  onRemotePropBreak(cb: Cb<number>) { this.prop.push(cb); }
 }
 
 /** the first index whose value is > v (list ascending) */
@@ -358,4 +348,3 @@ function firstAfter(list: readonly number[], v: number): number {
   while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] <= v) lo = m + 1; else hi = m; }
   return lo;
 }
-

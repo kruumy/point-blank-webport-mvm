@@ -14,10 +14,9 @@ import { flashFor, onFlashbang, smokeField, type FlashBurst } from "../weapons/t
 import type { SpawnPoint } from "./spawns";
 import { ACTOR_COLLISION_GROUPS, KCC_QUERY, WORLD_ONLY_QUERY, type Actor, type HitZone, type ObsState, type Team } from "./types";
 import type { DeathHit } from "./ragdoll";
-import { BOT_WEAPON, spreadDir, type WeaponDef } from "./weaponAdapter";
-import { botPerf } from "./perf";
+import { BOT_WEAPON, spreadDir, type BotWeapon } from "./weaponAdapter";
 import type { PlayerState } from "./netAdapter";
-import { BOT_NAMES, botNameOfSlot } from "./botNames";
+import { BOT_NAMES } from "./botNames";
 import { AI_CHARACTER, type AiRow } from "../gameData.ts";
 
 /** Level 1..10 from the bot skill; the archetype AI_1..8 from the bot's index. */
@@ -37,7 +36,7 @@ export interface BotHost {
   canAct(): boolean;
   actors(): Iterable<Actor>;
   /** Fire one bullet for `shooter` along `dir`; the game resolves hits/damage/effects. */
-  botFire(shooter: Bot, weapon: WeaponDef, origin: THREE.Vector3, dir: THREE.Vector3): void;
+  botFire(shooter: Bot, weapon: BotWeapon, origin: THREE.Vector3, dir: THREE.Vector3): void;
   enemySpawns(team: Team): SpawnPoint[];
 }
 
@@ -63,9 +62,6 @@ function angleDiff(a: number, b: number): number {
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
 }
-
-/** [RECRIADO] how far a bot fires at a Destroy objective (the AI rows have no objective range; the rifle range of the bot weapons) */
-const OBJECTIVE_RANGE = 40;
 
 /** NOT ORIGINAL: bot KCC rate (perf). Hz of the fixed physics step; max steps folded into one frame after a hitch. */
 export const BOT_PHYS_HZ = 30;
@@ -115,15 +111,6 @@ export class Bot implements Actor {
   private curFeet = new THREE.Vector3();
 
   private state: BotState = "patrol";
-  /** Bomb Mission objective set by Game each frame (game.ts bombBots): walk here instead of patrolling; `holding` = stand still while the plant / defuse hold runs */
-  objective: THREE.Vector3 | null = null;
-  /** Destroy mode: the enemy objective this bot shoots when it is in front of it (game.ts destroyBots, perceive) [RECRIADO] */
-  objTarget: Actor | null = null;
-  holding = false;
-  /** which hold it is (botBomb.ts): replicated as the torso action so the other peers play the C4 hold sound from the bot */
-  holdKind: "plant" | "defuse" | null = null;
-  /** shooting at somebody: the objective hold is broken */
-  get inCombat(): boolean { return this.state === "combat"; }
   private path: number[] = [];
   private pathIdx = 0;
   private repathIn = 0;
@@ -147,7 +134,7 @@ export class Bot implements Actor {
   private strafe = 1;
   private strafeTimer = 0;
   private aimHead = false;
-  private weapon: WeaponDef;
+  private weapon: BotWeapon;
   /** flashbang white time left (throwables.ts flashFor, same test as the player's) */
   private blindUntil = -1;
   private offFlash: () => void;
@@ -161,8 +148,7 @@ export class Bot implements Actor {
     this.team = team;
     this.id = id;
     noteBotEquip(id); // no 5138 for an AI seat: no head item, whoever held the seat before
-    const netSlot = /^slot(\d+)$/.exec(id); // online: the name follows the slot, so every peer shows the same one
-    this.name = netSlot ? botNameOfSlot(Number(netSlot[1])) : `${BOT_NAMES[nameIdx++ % BOT_NAMES.length]}`;
+    this.name = BOT_NAMES[nameIdx++ % BOT_NAMES.length];
     this.skill = skill;
     this.ai = aiRowFor(skill, id);
     this.maxHp = this.hp = this.ai.hp;
@@ -260,10 +246,7 @@ export class Bot implements Actor {
     this.crouch = false;
     this.vel.set(0, 0, 0);
     this.state = "patrol";
-    this.objective = null;
     this.direct = null;
-    this.holding = false;
-    this.holdKind = null;
     this.path = [];
     this.target = null;
     this.targetVisible = false;
@@ -281,20 +264,14 @@ export class Bot implements Actor {
     this.syncVisual(0);
   }
 
-  /** Host change: the bot goes on from the last replicated state of the old host (position, aim, hp) instead of a fresh spawn. */
-  resumeAt(feet: THREE.Vector3, yaw: number, hp: number): void {
-    this.spawn({ name: "resume", feet, yaw, team: this.team }, 0);
-    this.hp = Math.max(1, Math.min(this.maxHp, hp));
-  }
-
-  /** What the match host replicates of this bot: the same PlayerState a player sends (net/battle.ts packs it into a slot record). */
+  /** What the demo records of this bot: the same PlayerState as the player's. */
   netState(): PlayerState {
     this.feet(_c);
     const speed = Math.hypot(this.vel.x, this.vel.z);
     const moving = this.alive && speed > 0.15;
     // [RECRIADO] as the player's (game.ts sendState): a reload right after the shot wins once ~2 records carried the shot
     const fire = this.firingT > 0 && !(this.reloadLeft > 0 && this.host.now() - this.shotAt >= 0.08);
-    const torsoAction: PlayerState["torsoAction"] = this.alive && this.holding && this.holdKind ? this.holdKind : fire ? "fire" : this.reloadLeft > 0 ? "reload" : this.zoom ? "zoom" : "idle";
+    const torsoAction: PlayerState["torsoAction"] = fire ? "fire" : this.reloadLeft > 0 ? "reload" : this.zoom ? "zoom" : "idle";
     return {
       id: this.id, name: this.name, team: this.team, pos: [_c.x, _c.y, _c.z], vel: [this.vel.x, this.vel.y, this.vel.z], yaw: this.yawV, pitch: this.pitchV,
       crouch: this.crouch, alive: this.alive, hp: this.alive ? this.hp : 0, weapon: this.weapon.name, weaponId: this.weapon.id, weaponSlot: 0,
@@ -307,24 +284,6 @@ export class Bot implements Actor {
     this.alive = false;
     this.collider.setEnabled(false);
     this.vel.set(0, 0, 0);
-  }
-
-  hide(): void {
-    this.visual.root.visible = false;
-  }
-
-  dispose(): void {
-    this.offFlash();
-    this.host.scene.remove(this.visual.root);
-    this.host.world.removeCharacterController(this.controller);
-    this.host.world.removeRigidBody(this.body);
-  }
-
-  // ---- AI ----
-  /** new Bomb Mission goal (null = patrol): the path is recomputed when it moves */
-  setObjective(p: THREE.Vector3 | null): void {
-    if (!p) { if (this.objective) { this.objective = null; this.path = []; } return; }
-    if (!this.objective || this.objective.distanceTo(p) > 0.5) { this.objective = (this.objective ?? new THREE.Vector3()).copy(p); this.path = []; }
   }
 
   update(dt: number): void {
@@ -342,9 +301,7 @@ export class Bot implements Actor {
     this.perceiveIn -= dt;
     if (this.perceiveIn <= 0) {
       this.perceiveIn = 0.12 + Math.random() * 0.08;
-      const t = performance.now();
       this.perceive(now);
-      botPerf().perceive += performance.now() - t;
     }
 
     let wishX = 0, wishZ = 0;
@@ -373,12 +330,12 @@ export class Bot implements Actor {
       else if (dist < 5) { wishX -= fx; wishZ -= fz; }
       // [RECRIADO] bots aim down sights at range (the PB AI bots' zoom rule is not decoded)
       this.zoom = dist > 20 && this.reloadLeft <= 0;
-      this.fireLogic(dt, dist);
+      this.fireLogic(dt);
     } else {
       this.crouch = false;
       this.zoom = false;
       if (this.state === "investigate" && now - this.lastSeenTime > 7) this.state = "patrol";
-      const wp = this.holding ? null : this.nextWaypoint(me, now, dt);
+      const wp = this.nextWaypoint(me, now, dt);
       if (wp) {
         wishX = wp.x - me.x;
         wishZ = wp.z - me.z;
@@ -397,12 +354,8 @@ export class Bot implements Actor {
     const fwdX = -Math.sin(this.yawV), fwdZ = -Math.cos(this.yawV);
     const localZ = ux * fwdX + uz * fwdZ, localX = ux * -fwdZ + uz * fwdX;
     const speed = pbBotSpeed(localX, localZ, { crouch: this.crouch, zoom: this.zoom, firing: this.firingT > 0 });
-    const P = botPerf(), t0 = performance.now();
     this.stepPhysics(dt, ux, uz, speed);
-    const t1 = performance.now();
     this.syncVisual(dt);
-    P.move += t1 - t0;
-    P.visual += performance.now() - t1;
   }
 
   private perceive(now: number): void {
@@ -431,12 +384,6 @@ export class Bot implements Actor {
         heard = a;
         heardD = d;
       }
-    }
-    // Destroy mode: no player in sight, so an enemy objective in front of the bot is the target (no sight ray: the bullet decides)
-    if (!best && this.objTarget && !blind) {
-      const p = chestPoint(this.objTarget, _c);
-      const d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z);
-      if (d <= OBJECTIVE_RANGE && (fx * (p.x - eye.x) + fz * (p.z - eye.z)) / Math.max(1e-3, Math.hypot(p.x - eye.x, p.z - eye.z)) > this.ai.ang) best = this.objTarget;
     }
     if (best) {
       if (!this.targetVisible || best !== this.target) {
@@ -528,6 +475,11 @@ export class Bot implements Actor {
     this.visual.reload(BOT_PEF.reloadTime);
   }
 
+  dispose(): void {
+    this.offFlash();
+    this.visual.dispose();
+  }
+
   private reloadTick(dt: number): boolean {
     if (this.reloadLeft > 0) {
       this.reloadLeft -= dt;
@@ -537,7 +489,7 @@ export class Bot implements Actor {
     return false;
   }
 
-  private fireLogic(dt: number, dist: number): void {
+  private fireLogic(dt: number): void {
     this.fireCd -= dt;
     this.reaction -= dt;
     if (this.reloadTick(dt)) return;
@@ -578,16 +530,13 @@ export class Bot implements Actor {
     // AICharacter Deviation as the cone half-angle in degrees: 45 at level 1 down to 0.5..5 at level 10 [INFERIDO unit]
     this.fireSeq++;
     this.visual.fire(); // first: a dual-wield visual picks the firing hand, botFire traces from its muzzle
-    const tF = performance.now();
     this.host.botFire(this, this.weapon, eye, spreadDir(dir, this.ai.dev, _spread));
-    botPerf().fire += performance.now() - tF;
   }
 
   private pickGoal(me: THREE.Vector3): number {
     const nav = this.host.nav;
     if (!nav) return -1;
     if (this.state === "investigate") return nav.nearest(this.lastSeen, 3);
-    if (this.objective) return nav.nearest(this.objective, 3);
     const r = Math.random();
     if (r < 0.45) {
       const spawns = this.host.enemySpawns(this.team);
@@ -608,12 +557,10 @@ export class Bot implements Actor {
       const sp = this.host.enemySpawns(this.team)[0];
       return this.state === "investigate" ? this.lastSeen : sp ? sp.feet : null;
     }
-    // at the objective: nothing left to walk (Game starts the hold)
-    if (this.objective && this.state !== "investigate" && Math.hypot(this.objective.x - me.x, this.objective.z - me.z) < 1.0) return null;
     this.repathIn -= dt;
     if (!this.path.length && this.direct && this.repathIn > 0) return this.direct;
     if (!this.path.length || this.pathIdx >= this.path.length || this.repathIn <= 0) {
-      this.repathIn = this.state === "investigate" ? 2.5 : this.objective ? 3 : 12;
+      this.repathIn = this.state === "investigate" ? 2.5 : 12;
       // a spawn can sit farther than 3 cells from every node (or in a piece the graph does not link): look wider before giving up
       let start = nav.nearest(me, 3);
       if (start < 0) start = nav.nearest(me, 10);
@@ -625,7 +572,7 @@ export class Bot implements Actor {
         // instead of standing at the spawn for good
         this.repathIn = 1.5;
         if (!this.navWarned) { this.navWarned = true; console.warn(`[bot] ${this.id} (team ${this.team}) has no route: start node ${start}, goal node ${goal}`); }
-        this.direct = goal >= 0 ? nav.pos(goal, new THREE.Vector3()) : this.objective ? this.objective.clone() : this.host.enemySpawns(this.team)[0]?.feet.clone() ?? null;
+        this.direct = goal >= 0 ? nav.pos(goal, new THREE.Vector3()) : this.host.enemySpawns(this.team)[0]?.feet.clone() ?? null;
         return this.direct;
       }
       this.direct = null;

@@ -134,6 +134,12 @@ export class LaserSight {
     }
   }
 
+  hide(): void {
+    this.active = false;
+    if (this.beam) this.beam.visible = false;
+    if (this.dot) this.dot.visible = false;
+  }
+
   dispose(): void {
     this.offKey?.();
     this.beam?.removeFromParent();

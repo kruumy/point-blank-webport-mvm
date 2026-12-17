@@ -5,7 +5,6 @@
 // The source sits at the centre of the box that holds the player [INFERIDO: the i3SoundNode is a child of the trigger].
 // Madness is code, not map data: 4 announcer-path (2D) clips, one every 15 s, a 60 s cycle.
 import * as THREE from "three";
-import { assetKnown } from "../assetMap";
 import { loadClip } from "../audioUrl";
 import { PbPositionalAudio, audio2D, namedInfo, type SoundInfo } from "../gameplay/soundMix";
 
@@ -91,8 +90,7 @@ function ambientJson(base: string, mapKey: string): Promise<AmbientJson | null> 
   const url = `${base}/maps/${mapKey}/ambient.json`;
   let p = jsons.get(url);
   if (!p) {
-    // prod: not in the asset map = no file (most maps have no live ambient evt): no 404 per match
-    p = !assetKnown(url) ? Promise.resolve(null) : fetch(url).then(async (res) => {
+    p = fetch(url).then(async (res) => {
       // vite serves index.html on any 404 in dev: only parse when the response really is JSON
       if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return null;
       return (await res.json().catch(() => null)) as AmbientJson | null;

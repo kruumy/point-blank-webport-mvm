@@ -6,7 +6,7 @@ import {
 } from "./sights";
 import { smokeField, type SmokeSphere } from "./throwables";
 import type { Family } from "./types";
-import { addPbFog, applyPbCharaLighting, clearPbPointLights, copyPbFog, flashPbPointLight, PB_VIEWER_MTL, pbUniforms, tickPbPointLights } from "../render/pbLighting";
+import { addPbFog, clearPbPointLights, copyPbFog, flashPbPointLight, pbUniforms, tickPbPointLights } from "../render/pbLighting";
 import { markFx } from "../render/layers";
 
 /**
@@ -39,9 +39,6 @@ let texLoader: FxTextureLoader = (url) => {
   texLoaded.set(t, ready);
   return t;
 };
-export function setFxTextureLoader(f: FxTextureLoader): void {
-  texLoader = f;
-}
 const texCache = new Map<string, THREE.Texture>();
 export function fxTexture(rel: string): THREE.Texture {
   let t = texCache.get(rel);
@@ -323,8 +320,6 @@ class DecalBatcher {
   private ids = new WeakMap<FxParticle, number>();
   private nextId = 0;
   constructor(private readonly parent: THREE.Object3D) {}
-  /** number of drawable meshes (smoke hook) */
-  get meshCount(): number { let n = 0; for (const b of this.batches.values()) n += b.length; return n; }
   add(p: FxParticle, l: Live, renderOrder: number): BatchSlot {
     let id = this.ids.get(p);
     if (id === undefined) this.ids.set(p, (id = this.nextId++));
@@ -718,6 +713,8 @@ function trailMaterial(tex: string, c: number[]): THREE.MeshBasicMaterial {
   return m;
 }
 
+/** weaponfx.json Bul_* mesh layers, rgbInit */
+const SHELL_COLOR = 0xafafaf;
 const shellMeshes = new Map<string, THREE.Object3D | null>();
 const shellLoads = new Map<string, Promise<THREE.Object3D | null>>();
 const shellName = (i3s: string | undefined): string | undefined => i3s?.split(/[\\/]/).pop()?.replace(/\.[^.]*$/, "").toLowerCase();
@@ -725,9 +722,13 @@ function loadShellMesh(name: string): Promise<THREE.Object3D | null> {
   let p = shellLoads.get(name);
   if (!p) {
     p = new GLTFLoader().loadAsync(`/assets/weapons/fx/mesh/${name}.glb`).then((gltf) => {
-      // PB chara shader once on the template: every clone shares it (no per-casing material). Casings only come from the local
-      // viewmodel (WeaponSystem.ejectShell), so the shooter's light state is PB_VIEWER_MTL, already updated at its feet each frame.
-      applyPbCharaLighting(gltf.scene, PB_VIEWER_MTL);
+      // an effect layer: its texture times the layer's colour, unlit (the mesh has no normals). Every Bul_* layer has the same colour.
+      // Set once on the template: every clone shares the material
+      gltf.scene.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const { map } = o.material as THREE.MeshStandardMaterial;
+        o.material = new THREE.MeshBasicMaterial({ map, color: SHELL_COLOR, side: THREE.DoubleSide, fog: false });
+      });
       shellMeshes.set(name, gltf.scene);
       return gltf.scene;
     }, () => null);
@@ -847,9 +848,6 @@ export function loadSurfaceTable(mapAssetBase: string): Promise<SurfaceTable | n
     .then((r) => (r.ok ? (r.json() as Promise<SurfaceTable>) : null))
     .then((t) => (surfaceTable = t))
     .catch(() => (surfaceTable = null));
-}
-export function setSurfaceTable(t: SurfaceTable | null): void {
-  surfaceTable = t;
 }
 /**
  * Surface code ("Cm" default) of a raycast hit against the map collision: `shapeName` is the i3PhysixShapeSet /
@@ -987,8 +985,6 @@ export class WeaponEffects {
   firstPerson = true;
 
   private readonly decalBatcher: DecalBatcher;
-  /** drawable meshes of the frozen bullet holes (smoke hook) */
-  get decalMeshCount(): number { return this.decalBatcher.meshCount; }
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -1126,11 +1122,6 @@ export class WeaponEffects {
     return inst;
   }
 
-  /** live non-persistent Hmk_* effects (MAX_TRANSIENT_MARK_FX budget; smoke hook) */
-  get transientMarkCount(): number {
-    return this.transientMarks.filter((f) => f.hasTransient()).length;
-  }
-
   tracer(from: THREE.Vector3, to: THREE.Vector3): void {
     const d = this.data;
     const len = from.distanceTo(to);
@@ -1243,7 +1234,7 @@ export class WeaponEffects {
   }
 
   /** shell ejection; with weaponfx.json `parent` (EmptyCartridgeFXDummy) carries the effect frame */
-  shell(worldPos: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, parent?: THREE.Object3D): void {
+  shell(worldPos: THREE.Vector3, parent?: THREE.Object3D): void {
     const fxName = SHELL_FX[this.family];
     if (fxName && this.data?.effects[fxName] && parent) {
       // world-space effect with the dummy's orientation (the casing must not follow the gun)
@@ -1256,7 +1247,6 @@ export class WeaponEffects {
         return;
       }
     }
-
   }
 
   /** the MESH layer of Bul_* (Effect/H/Assult_Vol.i3s ...): pb-extract-tools export-fxmesh.mjs GLB; the first shot after load skips it */
@@ -1269,6 +1259,7 @@ export class WeaponEffects {
     const dir = new THREE.Vector3().fromArray(mp.emitDir).normalize();
     let speed = mp.speed.init, vy = 0, age = 0;
     m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    m.scale.setScalar(mp.scale.init); // per calibre: 0.7 pistols and SMGs, 0.9 rifles
     g.add(m);
     // g carries the eject dummy's orientation: gravity must pull along world -Y, not the dummy's local Y
     const inv = g.quaternion.clone().invert();

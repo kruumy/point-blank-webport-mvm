@@ -1,17 +1,6 @@
 import * as THREE from "three";
 import type { GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
-/**
- * Per-map cache of what a match rebuilt from the network every time: the parsed visual / prop GLBs
- * (geometry + decoded textures) and the collision arrays. The second match on the same map loads nothing; the Rapier world,
- * the prop instances and every per-match object are still built fresh (props start intact, handles stay per world).
- * A different map releases the previous one (geometry, materials, textures) before the new one loads.
- *
- * Shared entries are read-only: callers take `cloneGltf` (shares geometry / materials / textures, own node tree).
- */
-
-export const levelCacheStats = { loads: 0, hits: 0, releases: 0 };
-
 interface Entry {
   p: Promise<unknown>;
   /** the resolved value (levelCacheOwned reads the geometry / materials / textures it holds) */
@@ -33,10 +22,8 @@ export function levelCacheScope(key: string): void {
 export function cachedOnce<T>(key: string, make: () => Promise<T>, dispose?: (v: T) => void): Promise<T> {
   const e = entries.get(key);
   if (e) {
-    levelCacheStats.hits++;
     return e.p as Promise<T>;
   }
-  levelCacheStats.loads++;
   const p = make();
   const entry: Entry = { p, dispose: dispose as Entry["dispose"] };
   p.then((v) => { entry.v = v; }, () => { if (entries.get(key) === entry) entries.delete(key); });
@@ -80,7 +67,7 @@ export function disposeGltf(g: GLTF): void {
 }
 
 /**
- * What the cache holds right now (geometry, materials, textures of the shared GLTFs + the collision debug geometry). A match end
+ * What the cache holds right now (geometry, materials, textures of the shared GLTFs). A match end
  * (render/sharedRenderer.ts releaseMatch) disposes everything of its scene except this: the renderer is kept between matches,
  * so these stay uploaded to the GPU for the next match on the same map. Built per call (applyBakedLightmaps swaps the
  * materials of a cached scene after it loaded).
@@ -88,7 +75,7 @@ export function disposeGltf(g: GLTF): void {
 export function levelCacheOwned(): { has(o: object): boolean } {
   const owned = new WeakSet<object>();
   for (const e of entries.values()) {
-    const v = e.v as { scene?: THREE.Object3D; meshes?: { geom?: object }[] } | undefined;
+    const v = e.v as { scene?: THREE.Object3D } | undefined;
     if (!v) continue;
     v.scene?.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -99,7 +86,6 @@ export function levelCacheOwned(): { has(o: object): boolean } {
         for (const t of texturesOfMaterial(m)) owned.add(t);
       }
     });
-    for (const m of v.meshes ?? []) if (m.geom) owned.add(m.geom);
   }
   return owned;
 }
@@ -108,7 +94,6 @@ export function releaseLevelCache(): void {
   for (const e of entries.values()) {
     void e.p.then((v) => e.dispose?.(v as never), () => {});
   }
-  if (entries.size) levelCacheStats.releases++;
   entries.clear();
   scope = "";
 }

@@ -1,4 +1,4 @@
-import { C4_ITEM_ID, isMissionWeapon } from "./mission";
+import { isMissionWeapon } from "./mission";
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { WeaponAudio } from "./audio";
@@ -16,14 +16,13 @@ import {
   C5_TRIGGER_DELAY, CLAYMORE_CONE_COS, CLAYMORE_DETECT_RANGE, DUAL_GRENADE_TIMES, noReadySound, FlashTinnitus, emitFlashbang, isDualGrenade, isServerThrowable, flashFor, localFlash, smokeField, throwAttackSecs, throwableBaseId, throwKind, type FlashBurst, type ThrowKind,
 } from "./throwables";
 import type {
-  FireEvent, HitEvent, HitTarget, HitZone, LoadoutIds, PbItemEffects, ReloadEvent, SlotIndex, SwitchEvent,
+  FireEvent, HitEvent, HitTarget, HitZone, LoadoutIds, SlotIndex,
   WeaponContext, WeaponDef, WeaponHudState, WeaponInput,
 } from "./types";
 import { Viewmodel, getViewmodelChara } from "./viewmodel";
 import { createWeaponModel, dualFire } from "./worldModel";
 
 import { pbHitDamage } from "../game/damage";
-import { fxFireDelay, fxPct, titleFxLive } from "../gameplay/titleFx";
 import { blastPoints, type BlastPoints } from "../game/hitbox";
 import type { Actor } from "../game/types";
 import { actorHelmetDefense } from "../game/actorEquip";
@@ -56,39 +55,6 @@ const DEG = Math.PI / 180;
 const wrap180 = (d: number) => d - 360 * Math.round(d / 360);
 /** i3 FP guard added to the item factors before use (exe: f + (f > 0 ? 2e-5 : -2e-5)) */
 const PB_EPS = 0.00002;
-
-/**
- * Swap speed, exe-2017 CGameCharaActionControl 0xa0c3d0 (the swap action: cancels zoom, then
- * _Animation_Upper(9, 0, scale) plays the upper Change state): scale starts at 1 and, once per source, scale += scale *
- * 0.5 (+eps); sources = Quick Change item (IsUseFuncItemSlot(net, 7)) and a beret of type 10 (0x622cc0 == 10); then
- * min(scale, 2.3). The new weapon is drawn at once (there is no lowering phase) and can fire when the Change state
- * ends: changeTime / scale. The upper Change clip (1PV / 3PV) and the weapon's own Change clip (0x6084f0, same loop at
- * 0x608655) play at that scale, so animation, sound events and the fire gate stay in step. Multiplicative: 1.5 (item or
- * beret), 2.25 (both). The beret comes in as fx.beretQuickChange (game/loadout.ts itemEffectsOf: the equipped
- * beret, pair 17; no equip / skill bonus is read: 0x801c90 unused here).
- */
-export function pbSwapScale(fx: PbItemEffects = {}, beretQuickChange = !!fx.beretQuickChange): number {
-  const n = (fx.quickChangeWeapon ? 1 : 0) + (beretQuickChange ? 1 : 0);
-  let scale = 1;
-  for (let i = 0; i < n; i++) scale += scale * (0.5 + PB_EPS);
-  return Math.min(scale, 2.3);
-}
-
-/**
- * Reload speed, exe-2017 OnActionLoadMagazine 0xa0cd50 / OnActionLoadBullet 0xa0d2d0 and the weapon side 0x611980:
- * both the character LoadMagazine and the weapon's own LoadMag i3a play at i3AIState dur / ReloadTime; the Quick
- * Change Reload item (IsUseFuncItemSlot(net, 8)) adds scale * 0.25 (+eps), i.e. ReloadTime / 1.25. The fast-reload
- * beret multiplies by 1.25 first (isUseFastReloadTime_CurrentBeret 0x613710, constant 0xb434d8; weapons with
- * FastReloadAnimation=1 play their fast clip at scale 1 instead - that clip is not exported, so they get the same 1.25
- * [INFERRED]); the item then stacks multiplicatively: 1.5625 with both. The item is skipped for GaugeReload == 1 (only
- * WaterGun2016, not in weapons.json). LoadBullet (bolt / pump) runs at the same scale (0xa0d379). The ammo is loaded
- * when the weapon's LoadMag state passes its actual duration (0x9d0ef0), i.e. at the end.
- */
-export function pbReloadScale(fx: PbItemEffects = {}): number {
-  let scale = fx.beretFastReload ? 1.25 : 1;
-  if (fx.quickChangeReload) scale += scale * (0.25 + PB_EPS);
-  return scale;
-}
 /** How a dual weapon fires: worldModel.ts dualFire (shared with the 3rd-person models). */
 export { dualFire };
 /**
@@ -130,26 +96,6 @@ export function pbShotOffsets(dev: number, rng: () => number = Math.random): { p
   const pitch = dev * 0.5 * 0.5 * pbRandSigned(rng);
   const yaw = pbRandSigned(rng) * dev * 0.5 * 0.5;
   return { pitch, yaw };
-}
-
-/** one shot of the numeric trace (smoke / tuning); angles in degrees, t in s */
-export interface PbShotTrace {
-  t: number;
-  /** 0-based shot index inside the trigger pull (weapon+0xd00 when _ProcessFire runs) */
-  n: number;
-  /** deviation used for this bullet (boneCtx+0xb4) */
-  dev: number;
-  /** random offset of this bullet from the aim */
-  offPitch: number;
-  offYaw: number;
-  /** vertical recoil R.v after this shot's kick (aim gets v, camera v * CamSyncRate) */
-  recV: number;
-  /** horizontal kick queued by this shot (0 when the shot had no horizontal kick) */
-  kickH: number;
-  /** accumulated yaw offset from horizontal recoil when the shot fired */
-  yaw: number;
-  /** crosshair value after the shot (b0) */
-  cross: number;
 }
 
 const MAX_TRACE = 300; // visual trace length; damage only inside weapon range
@@ -230,7 +176,6 @@ export class WeaponSystem {
   private reloadWasDown = false;
   private switchTimer = 0; // counts down the Change (draw) state: changeTime / pbSwapScale
   private switchTotal = 0;
-  private itemFx: PbItemEffects = {};
   private reloading = false;
   private reloadTimer = 0;
   private reloadDuration = 0;
@@ -278,8 +223,6 @@ export class WeaponSystem {
   private sinceZoomShot = 10;
   /** stands in for MSVC rand() / 32768 in the recoil / bullet rolls (deterministic in the smoke) */
   rng: () => number = Math.random;
-  /** set to [] to record every shot (PbShotTrace) */
-  trace: PbShotTrace[] | null = null;
   private burstLeft = 0;
   private recoilPitch = 0; // deg
   private recoilYaw = 0;
@@ -294,7 +237,7 @@ export class WeaponSystem {
   /** CGameCamera zoom (0x5281d0 / 0x528260): from -> to over PB_FPS_CAMERA.zoomTime, sin(90deg * t / T) */
   private fovTween: { from: number; to: number; t: number } | null = null;
   private baseFov: number;
-  /** ESC menu / lobby FOV slider (gameplay/settings.ts): re-anchors the non-aiming FOV live. */
+  /** the Settings view's FOV slider (gameplay/settings.ts): re-anchors the non-aiming FOV live. */
   setBaseFov(fov: number): void {
     this.baseFov = fov;
   }
@@ -334,8 +277,6 @@ export class WeaponSystem {
 
   private fireL: Listener<FireEvent>[] = [];
   private hitL: Listener<HitEvent>[] = [];
-  private reloadL: Listener<ReloadEvent>[] = [];
-  private switchL: Listener<SwitchEvent>[] = [];
 
   constructor(ctx: WeaponContext) {
     this.ctx = ctx;
@@ -345,7 +286,7 @@ export class WeaponSystem {
     this.baseFov = camera.fov;
     this.audio = new WeaponAudio(scene, camera, this.base, ctx.audioListener);
     this.effects = new WeaponEffects(scene);
-    this.viewmodel = ctx.viewmodel === false ? null : new Viewmodel(camera, this.base);
+    this.viewmodel = ctx.viewmodel === false ? null : new Viewmodel(camera);
     this.scope = new ScopeOverlay();
     // weapon FX data of the 2017 client (scope HUD textures, i3 particle effects, laser) — fx/weaponfx.json
     void loadWeaponFx(this.base);
@@ -377,8 +318,6 @@ export class WeaponSystem {
   // ---- events --------------------------------------------------------------
   onFire(cb: Listener<FireEvent>): () => void { return this.sub(this.fireL, cb); }
   onHit(cb: Listener<HitEvent>): () => void { return this.sub(this.hitL, cb); }
-  onReload(cb: Listener<ReloadEvent>): () => void { return this.sub(this.reloadL, cb); }
-  onSwitch(cb: Listener<SwitchEvent>): () => void { return this.sub(this.switchL, cb); }
   private sub<T>(arr: Listener<T>[], cb: Listener<T>) {
     arr.push(cb);
     return () => {
@@ -408,7 +347,7 @@ export class WeaponSystem {
       }
       const old = this.slots[i];
       if (keepAmmo && old && old.def.id === id) old.def = def;
-      else this.slots[i] = this.fresh(def, i);
+      else this.slots[i] = this.fresh(def);
       this.audio.preload(def);
     });
     // before weapons.json loads only the built-in stats exist: a primary missing from them made the pistol current, and the
@@ -420,25 +359,7 @@ export class WeaponSystem {
     const cur = this.slots[this.cur];
     if (cur && !keepAmmo) {
       this.viewmodel?.setWeapon(cur.def);
-      this.emit(this.switchL, { from: null, to: cur.def, slot: this.cur });
     } else if (cur && keepAmmo) this.viewmodel?.setWeapon(cur.def);
-  }
-
-  /** Room weapon limit (sniper / shotgun / knife modes): the slot has no allowed weapon this life, so it stays empty;
-   * the hand goes to the first slot still armed. */
-  clearSlot(idx: SlotIndex): void {
-    if (!this.slots[idx]) return;
-    this.slots[idx] = null;
-    this.owned[idx] = null;
-    if (idx !== this.cur) return;
-    this.cancelReload();
-    const first = this.slots.findIndex(Boolean);
-    if (first < 0) return;
-    this.cur = first as SlotIndex;
-    const def = this.slots[first]!.def;
-    this.startChange(def);
-    this.viewmodel?.setWeapon(def);
-    this.emit(this.switchL, { from: null, to: def, slot: this.cur });
   }
 
   /**
@@ -576,7 +497,7 @@ export class WeaponSystem {
     // his crosshair: one deviation per round at the weapon's own rate (the arms' cycle below runs faster) [INFERIDO: his shots = his fire events + held fire]
     if (def && def.family !== "KNIFE" && def.family !== "GRENADE" && !(this.obs?.ext && def.params.ext?.type === "GrenadeLauncher") && this.time >= this.obsNextRound) {
       this.obsNextRound = this.time + Math.max(0.05, def.fireDelay) - 1e-4;
-      this.bumpCrosshair(def, !!this.obs?.ext, 1);
+      this.bumpCrosshair(def, !!this.obs?.ext);
     }
     if (!vm || !def || this.time < this.obsNextFire) return;
     this.obsNextFire = this.time + Math.max(0.05, def.fireDelay) * 0.8; // one arms shot per weapon cycle (shot events + the firing flag both land here)
@@ -607,56 +528,13 @@ export class WeaponSystem {
     }
   }
 
-  /** put any weapon id in its slot (by weapons.json slot: 1..4 -> index 0..3) */
-  equip(id: number): boolean {
-    const def = this.db.def(id);
-    if (!def) return false;
-    const idx = (isMissionWeapon(def.id) ? 5 : Math.min(5, Math.max(1, def.slot)) - 1) as SlotIndex;
-    this.slots[idx] = this.fresh(def, idx);
-    this.owned[idx] = id;
-    this.audio.preload(def);
-    if (idx === this.cur) {
-      this.cancelReload();
-      this.nextFire = 0;
-      this.startChange(def); // draw the new weapon
-      this.viewmodel?.setWeapon(def);
-      this.emit(this.switchL, { from: null, to: def, slot: idx });
-    }
-    return true;
-  }
-
-  /** Bomb Mission C4 in hand: the Install arm clip runs while the plant is held */
-  plantHold(on: boolean): void {
-    this.viewmodel?.plantHold(on);
-  }
-
-  /** install progress 0..1 on the C4's LCD in the hand (null: off) */
-  plantProgress(p: number | null): void {
-    this.viewmodel?.plantProgress(p);
-  }
-
-  /** Bomb Mission: the attackers carry the C4 in the 6th (mission) slot, key 6 (exe: Cmd_ChangeWeapon(5); firing a class 9 weapon = Cmd_Install). */
-  setMission(on: boolean): void {
-    const has = !!this.slots[5];
-    if (on) {
-      if (!has && !this.equip(C4_ITEM_ID)) console.warn(`[weapons] C4 ${C4_ITEM_ID} not in weapons.json / not loaded: no bomb for the attackers`);
-      return;
-    }
-    if (has) this.clearSlot(5);
-  }
-
-  private fresh(def: WeaponDef, slot = -1): SlotState {
+  private fresh(def: WeaponDef): SlotState {
     if (def.family === "GRENADE") {
-      // Increase Grenade Slot (throwing slot, a pair for dual grenades) / Increase Smoke Slot (special slot) [INFERIDO +1]
-      const extra = slot === 3 && this.itemFx.extraGrenade ? (isDualGrenade(def.id) ? 2 : 1)
-        : slot === 4 && this.itemFx.extraSpecialThrow ? 1 : 0;
-      return { def, ammo: Math.max(1, def.loadedBullet) + extra, reserve: 0 };
+      return { def, ammo: Math.max(1, def.loadedBullet), reserve: 0 };
     }
     if (isBallisticKnife(def)) return { def, ammo: def.loadedBullet, reserve: 0 };
     if (def.family === "KNIFE") return { def, ammo: 0, reserve: 0 };
-    // Ammo Up coupon: reserve (weapon.pef MaxBullet) + 40% / 10% [INFERIDO: the exe's Ability bullet formula is not
-    // decoded; applied to the reserve of every firearm, rounded down]
-    const s: SlotState = { def, ammo: def.loadedBullet, reserve: Math.floor(def.totalBullet * (1 + (this.itemFx.ammoUp ?? 0))) };
+    const s: SlotState = { def, ammo: def.loadedBullet, reserve: def.totalBullet };
     const t = def.params.ext?.type;
     if (t === "DualMag") s.mag2 = def.loadedBullet; // LoadBullet per magazine, the taped one full at spawn [INFERIDO]
     // shells: the shell entry's LoadBullet (1); its MaxBullet is 0, so no spare shells [INFERIDO: no refill but respawn]
@@ -688,7 +566,7 @@ export class WeaponSystem {
     this.slots = this.slots.map((s, i) => {
       const own = this.owned[i] != null ? this.db.def(this.owned[i]!) : null;
       const def = own ?? s?.def ?? null;
-      return def ? this.fresh(def, i) : null;
+      return def ? this.fresh(def) : null;
     });
     this.cancelReload();
     this.throwReady = false; // a readied grenade does not survive death
@@ -704,10 +582,6 @@ export class WeaponSystem {
   resetLast(): void {
     const order = [1, 0, 2, 3, 4, 5] as SlotIndex[];
     this.prev = order.find((i) => i !== this.cur && this.slots[i] && this.usable(this.slots[i]!)) ?? this.cur;
-  }
-
-  current(): WeaponDef | null {
-    return this.slots[this.cur]?.def ?? null;
   }
 
   /** weapon ids the player owns per slot (setLoadout / equip); refill() restores them after a drop / pickup */
@@ -775,29 +649,10 @@ export class WeaponSystem {
     return true;
   }
 
-  /** Battle item effects (Quick Change / Quick Change Reload) of the local player. */
-  setItemEffects(fx: PbItemEffects): void {
-    this.itemFx = { ...fx };
-  }
-
-  /** 1600187 muzzle tint of the local player's own flash, set by game.ts from the room slot (undefined = the weapon's own colour) */
-  ownMuzzleTint: () => Tint | undefined = () => undefined;
-
-  /** Swap time of a weapon with the current item effects (s). */
-  changeTimeOf(def: WeaponDef): number {
-    // the observed player's swap: the spectator's own Quick Change / beret does not apply (his are not networked: scale 1)
-    return def.params.changeTime / pbSwapScale(this.obsDef ? {} : this.itemFx);
-  }
-
-  /** Reload time of a weapon with the current item effects (s; per shell for shell-by-shell weapons). */
-  reloadTimeOf(def: WeaponDef): number {
-    return def.params.reloadTime / pbReloadScale(this.itemFx);
-  }
-
   private startChange(def: WeaponDef) {
     // the weapon comes out in its normal stance: crossed arms / raised launcher are off on every slot, a silencer stays on [INFERIDO]
     for (const x of this.slots) if (x && x.def.params.ext?.type !== "Silencer") x.ext = false;
-    this.switchTotal = this.changeTimeOf(def);
+    this.switchTotal = def.params.changeTime;
     this.switchTimer = this.switchTotal;
   }
 
@@ -830,7 +685,6 @@ export class WeaponSystem {
     this.nextFire = 0; // LoadBullet / burst pause of the weapon put away: dropped (0xa1383c)
     this.boltUntil = 0;
     this.setZoom(false); // the swap action cancels zoom first (0xa0c3d0 -> OnActionActiveZoom(0))
-    const from = this.slots[this.cur]?.def ?? null;
     this.prev = this.cur;
     this.cur = slot;
     this.startChange(g.def);
@@ -838,7 +692,6 @@ export class WeaponSystem {
     this.audio.play(this.audio.swap(g.def));
     this.xhCur = 0;
     this.xhTarget = -1;
-    this.emit(this.switchL, { from, to: g.def, slot });
   }
 
   /**
@@ -856,7 +709,7 @@ export class WeaponSystem {
     const to = s.def.pb?.dualId ?? s.def.pb?.dualOf;
     const def = to !== undefined ? this.db.def(to) : undefined;
     if (!def) return;
-    const alt = s.alt ?? this.fresh(def, this.cur);
+    const alt = s.alt ?? this.fresh(def);
     alt.alt = { def: s.def, ammo: s.ammo, reserve: s.reserve };
     this.slots[this.cur] = alt;
     this.audio.preload(def);
@@ -872,7 +725,6 @@ export class WeaponSystem {
     this.audio.play(this.audio.swap(def));
     this.xhCur = 0;
     this.xhTarget = -1;
-    this.emit(this.switchL, { from: s.def, to: def, slot: this.cur });
   }
 
   /** a slot can be drawn: throwables need one left, or (C5) a planted one to detonate with the bomb trigger */
@@ -979,9 +831,9 @@ export class WeaponSystem {
     // spread / recoil recovery (0x7e7f10: vertical 0x7e7f60, crosshair target 0x7e7d90, interpolation 0x7e8100)
     if (!input.fire) this.shotCount = 0; // FireEnd vf1a8 0x606ac0 resets weapon+0xd00 on release
     this.sinceZoomShot += dt; // WeaponBase::OnUpdate 0x611559: weapon+0x66c += dt
-    // the watched player's crosshair from his replicated posture; his titles are not networked [INFERIDO: none]
+    // the watched player's crosshair from his replicated posture;
     const watched = od && this.obs;
-    if (watched) this.updateCrosshair(od, watched.speed, watched.grounded, !!watched.crouch, dt, !!watched.walking, 0);
+    if (watched) this.updateCrosshair(od, watched.speed, watched.grounded, !!watched.crouch, dt, !!watched.walking);
     if (s) {
       this.updateRecoil(dt);
       if (!watched) this.updateCrosshair(s.def, speed, grounded, !!input.crouching, dt);
@@ -991,10 +843,10 @@ export class WeaponSystem {
     // laser after this frame's recoil reached the camera (no shake yet: the shake only turns the camera, 0x5285e0), so
     // the dot, the overlay and the view move together in the same frame
     this.syncCamera();
-    if (vdef) {
+    if (vdef && this.viewmodelEnabled) { // no arms (theater third / free / dolly, dead): the camera is nobody's eye
       this.laser.setWeapon(vdef.id, this.viewmodel?.laserDummy ?? null);
       this.laser.update(cam, this.aiming, vdef.params.range ?? vdef.range, this.time - this.lastShot < 0.1, this.aimRay());
-    } else this.laser.active = false;
+    } else this.laser.hide();
     // live link to the player controller (MoveNormal_* speed factors, WeaponBase::GetMoveSpeed 0x615ea0)
     const armed = !!s && s.def.family !== "KNIFE" && s.def.family !== "GRENADE" && !isMissionWeapon(s.def.id);
     pbLive.moveNormal = s?.def.params.moveNormal ?? null;
@@ -1031,7 +883,7 @@ export class WeaponSystem {
    *   clamp(0, CrossHair_Max)
    * The chara-state-0x10 x g_d80b3c+0x2c factor on Stand is not modelled (state not identified).
    */
-  private crosshairTarget(def: WeaponDef, speed: number, grounded: boolean, crouch: boolean, walking: boolean, firstShot: number): number {
+  private crosshairTarget(def: WeaponDef, speed: number, grounded: boolean, crouch: boolean, walking: boolean): number {
     const c = def.params.spread.cross;
     const m = c.min > 0 ? c.min : 0.01;
     let t = m;
@@ -1041,7 +893,6 @@ export class WeaponSystem {
     if (!grounded) t += m * c.jump;
     else if (speed > 0.5) t += m * (walking ? (crouch ? c.walkSit : c.walk) : crouch ? c.moveSit : c.move);
     else if (crouch) t += m * c.sit;
-    t += firstShot; // title First_Shot_Rate (0x7e7d90)
     return Math.min(c.max, Math.max(0, t));
   }
 
@@ -1059,9 +910,9 @@ export class WeaponSystem {
    * current value). 0x7e8100 per frame: t += dt; T > 2e-5 ? cur = start + (target - start) * sin(pi/2 * t/T) (0x7ecde0);
    * t > T ? cur = start = target, done.
    */
-  private updateCrosshair(def: WeaponDef, speed: number, grounded: boolean, crouch: boolean, dt: number, walking = pbLive.walking, firstShot = titleFxLive.firstShot) {
+  private updateCrosshair(def: WeaponDef, speed: number, grounded: boolean, crouch: boolean, dt: number, walking = pbLive.walking) {
     const c = def.params.spread.cross;
-    const tgt = this.crosshairTarget(def, speed, grounded, crouch, walking, firstShot);
+    const tgt = this.crosshairTarget(def, speed, grounded, crouch, walking);
     if (tgt !== this.xhTarget) {
       this.xhDur = tgt > this.xhCur ? c.expandTime : this.crossTime(def);
       this.xhTarget = tgt;
@@ -1176,38 +1027,36 @@ export class WeaponSystem {
    *     T = crossTime; t = 0
    * rand = pbRandSigned. Max values get x(1 + equip bonus) in the exe (no equipment here: bonus 0).
    */
-  private kick(def: WeaponDef): { kickH: number } {
+  private kick(def: WeaponDef): void {
     const rc = def.params.recoil, ext = def.params.ext ?? {}, on = this.extOn(def);
     const n = this.shotCount;
     const vc = on && ext.recoilVertCount !== undefined ? ext.recoilVertCount : rc.vertCount;
     if (vc === 0 || (rc.oneVert ? vc <= n : vc < n)) {
       this.recV += rc.vertAngle * (on ? ext.recoilVertFactor ?? 1 : 1);
-      const vMax = rc.vertMax * fxPct(titleFxLive.reactionControl); // title Weapon_Reaction_Control
+      const vMax = rc.vertMax;
       if (this.recV > vMax) this.recV = vMax + pbRandSigned(this.rng) * 0.1;
       this.recV0 = this.recV;
       this.recVT = Math.log10(this.recV / rc.vertRecoverTime);
       this.recVt = 0;
     }
-    let kickH = 0;
     const hc = on && ext.recoilHorzCount !== undefined ? ext.recoilHorzCount : rc.horzCount;
     if (rc.oneHorz ? hc <= n : hc < n) {
       let h = pbRandSigned(this.rng) * rc.horzAngle * (on ? ext.recoilHorzFactor ?? 1 : 1);
       // 0x5ced10: |theta + h - base| > Max flips h (theta = the absolute chara yaw passed by the caller)
-      if (Math.abs(wrap180(this.theta() - this.yawBase) + h) > rc.horzMax * fxPct(titleFxLive.reactionControl)) h = -h;
-      this.recH = kickH = h;
+      if (Math.abs(wrap180(this.theta() - this.yawBase) + h) > rc.horzMax) h = -h;
+      this.recH = h;
       this.recHt = 0;
       this.recHdur = Math.min(def.fireDelay, 0.5);
       this.recHrecov = rc.horzRecoverTime;
     }
-    this.bumpCrosshair(def, on, fxPct(titleFxLive.hitRate)); // title Target_Declination
-    return { kickH };
+    this.bumpCrosshair(def, on);
   }
 
   /** 0x7e8400: the shot's deviation onto the crosshair */
-  private bumpCrosshair(def: WeaponDef, on: boolean, rate: number): void {
+  private bumpCrosshair(def: WeaponDef, on: boolean): void {
     const c = def.params.spread.cross;
     this.xhPrev = this.xhCur;
-    this.xhCur += def.params.spread.deviation * (on ? def.params.ext?.deviationFactor ?? 1 : 1) * rate;
+    this.xhCur += def.params.spread.deviation * (on ? def.params.ext?.deviationFactor ?? 1 : 1);
     this.xhStart = this.xhCur;
     this.xhTarget = Math.min(this.xhCur, c.max);
     this.xhT = 0;
@@ -1293,7 +1142,6 @@ export class WeaponSystem {
       this.flipping = null;
       if (this.slots[this.cur] !== s) return;
       [s.ammo, s.mag2] = [s.mag2!, s.ammo];
-      this.emit(this.reloadL, { weapon: s.def, phase: "end", ammo: s.ammo, reserve: s.reserve, reloadTime: dur });
     });
   }
 
@@ -1317,13 +1165,11 @@ export class WeaponSystem {
     this.burstLeft = 0;
     this.setZoom(false); // OnLoadMagazine 0xa14a30 / OnLoadMagazine_Ready: zoomed -> _Idle_Camera 0x78adc0, no re-zoom after
     const p = s.def.params;
-    const rt = this.reloadTimeOf(s.def);
+    const rt = s.def.params.reloadTime;
     this.reloadTime = rt;
-    if (this.viewmodel) this.viewmodel.reloadScale = pbReloadScale(this.itemFx);
     // partial magazine: the same LoadMag state (PB has no empty/tactical variants); the missing rounds come at the end
     this.reloadDuration = p.reloadPerShell ? rt * (s.def.loadedBullet - s.ammo) + 0.3 : rt;
     this.reloadTimer = p.reloadPerShell ? rt + 0.3 : rt;
-    this.emit(this.reloadL, { weapon: s.def, phase: "start", ammo: s.ammo, reserve: s.reserve, reloadTime: rt });
     if (s.shellDue) this.later(BOLT_SHELL_RELOAD, () => { if (this.reloading && this.slots[this.cur] === s && s.shellDue) { s.shellDue = false; this.ejectShell(); } });
     // the weapon AI's own LoadMag sounds (Remove / Load / ReLoad at their state times); shells replay it per shell
     this.reloadEv = this.stateSounds("reload", rt, () => this.reloading, p.reloadPerShell ? 0.3 : 0);
@@ -1354,20 +1200,19 @@ export class WeaponSystem {
     if (!this.reloading || !s) return;
     const p = s.def.params;
     // shotgun: firing interrupts the shell-by-shell reload
-    if (p.reloadPerShell && input.fire && s.ammo > 0) return this.finishReload(s, "cancel");
+    if (p.reloadPerShell && input.fire && s.ammo > 0) return this.finishReload();
     this.reloadTimer -= dt;
     if (this.reloadTimer > 0) return;
     if (p.reloadPerShell) {
       s.ammo++;
       s.reserve--;
       if (!this.reloadEv) this.audio.playReload(this.audio.reloadClips(s.def)[1] ?? this.audio.reloadClips(s.def)[0]);
-      this.emit(this.reloadL, { weapon: s.def, phase: "shell", ammo: s.ammo, reserve: s.reserve, reloadTime: this.reloadTime });
       if (s.ammo < s.def.loadedBullet && s.reserve > 0) {
         this.reloadTimer += this.reloadTime;
         if (this.reloadEv) this.stateSounds("reload", this.reloadTime, () => this.reloading);
         return;
       }
-      return this.finishReload(s, "end");
+      return this.finishReload();
     }
     const need = s.def.loadedBullet - s.ammo;
     const take = Math.min(need, s.reserve);
@@ -1380,18 +1225,16 @@ export class WeaponSystem {
       s.reserve -= t2;
       s.magR = false;
     }
-    this.finishReload(s, "end");
+    this.finishReload();
   }
 
-  private finishReload(s: SlotState, phase: "end" | "cancel") {
+  private finishReload() {
     this.reloading = false;
     this.reloadTimer = 0;
-    this.emit(this.reloadL, { weapon: s.def, phase, ammo: s.ammo, reserve: s.reserve, reloadTime: this.reloadTime });
   }
 
   private cancelReload() {
-    const s = this.slots[this.cur];
-    if (this.reloading && s) this.finishReload(s, "cancel");
+    if (this.reloading) this.finishReload();
     // a cut flip never swapped: the first magazine stays in
     if (this.flipping) this.flipping.magR = false;
     this.flipping = null;
@@ -1421,7 +1264,7 @@ export class WeaponSystem {
     if (s.ext && s.def.params.ext?.type === "GrenadeLauncher") return this.updateLauncher(s, input);
     const mode = s.def.fireMode;
     // CrossFire: Ext_FireDelay (0.65 s) while the arms are crossed
-    const delay = fxFireDelay(s.ext && s.def.params.ext?.fireDelay || s.def.fireDelay); // + equipped-title Fire_Speed
+    const delay = s.ext && s.def.params.ext?.fireDelay || s.def.fireDelay;
     let want = false;
     if (mode === "auto") want = input.fire;
     else if (mode === "burst") {
@@ -1481,7 +1324,7 @@ export class WeaponSystem {
     s.ammo -= guns.length;
     // NeedToLoadBullet weapons (bolt / pump) cycle LoadBulletTime after the shot; bursts pause AutoFireDelay at the end
     // LoadBullet (bolt / pump) also runs at the Quick Change Reload scale (OnActionLoadBullet 0xa0d2d0)
-    const cycle = p.loadBulletTime !== undefined ? Math.max(fxFireDelay(def.fireDelay), p.loadBulletTime / pbReloadScale(this.itemFx)) : fxFireDelay(def.fireDelay);
+    const cycle = p.loadBulletTime !== undefined ? Math.max(def.fireDelay, p.loadBulletTime) : def.fireDelay;
     // the FireDelay itself is the fireT gate (updateGun); nextFire only holds the bolt / pump cycle and the burst pause
     this.nextFire = def.fireMode === "burst" && this.burstLeft === 0 ? this.time + Math.max(cycle, p.burstDelay ?? 0)
       : p.loadBulletTime !== undefined ? this.time + cycle : 0;
@@ -1494,8 +1337,7 @@ export class WeaponSystem {
     // bullets, so for the local shot this only matters through crossTime (instant crosshair while freshly zoomed)
     if (this.zoomOn) this.sinceZoomShot = 0; // NET_Fire 0x612e8b: 0x66c = 0 while zoomed (state 0x10000)
     this.fastZoomFresh = false;
-    const yawAtShot = this.yawOff;
-    const { kickH } = this.kick(def); // _ProcessFire: recoil + deviation (b4 = pre-shot crosshair)
+    this.kick(def); // _ProcessFire: recoil + deviation (b4 = pre-shot crosshair)
     const dev = this.xhPrev;
     const pellets = Math.max(1, p.pellets ?? 1);
     this.effects.setWeapon(def.id, def.family);
@@ -1523,8 +1365,6 @@ export class WeaponSystem {
       this.effects.tracer(muzzle, end);
     }
     this.shotCount++; // weapon+0xd00 += 1 after the pellets (0x6071a3)
-    this.trace?.push({ t: this.time, n: this.shotCount - 1, dev, offPitch: off.pitch, offYaw: off.yaw, recV: this.recV, kickH,
-      yaw: yawAtShot, cross: this.xhCur });
     this.recoilPitch = this.recV * p.recoil.camSyncRate;
     this.syncCamera();
 
@@ -1533,14 +1373,14 @@ export class WeaponSystem {
       vm.fireKick(kick, guns.length === 2 ? "both" : guns[0] === "L");
       guns.forEach((g, i) => {
         vm.side = g === "L" && vm.dual ? "L" : "R";
-        this.effects.muzzleFlash(vm.muzzleNode, muzzles[i], undefined, this.ownMuzzleTint());
+        this.effects.muzzleFlash(vm.muzzleNode, muzzles[i]);
         if (def.fireMode !== "pump" && def.fireMode !== "bolt") this.ejectShell();
       });
     }
     // bolt rifles chamber the next round (LoadBullet state, arms + bolt) whenever a round is left, scoped or not
     let loadAt: number | null = null; // when the LoadBullet anim starts
     if (p.loadBulletTime !== undefined && s.ammo > 0) {
-      const lever = p.loadBulletTime / pbReloadScale(this.itemFx), wait = cycle - lever; // see firePhase
+      const lever = p.loadBulletTime, wait = cycle - lever; // see firePhase
       this.viewmodel?.loadBullet(wait);
       this.stateSounds("loadBullet", lever, () => this.slots[this.cur] === s, wait); // ReLoadC
       loadAt = wait;
@@ -1563,8 +1403,7 @@ export class WeaponSystem {
     if (!this.viewmodel?.canEject) return; // no casing and no casing sound either
     if (def) this.effects.setWeapon(def.id, def.family); // a pump's casing comes late: another player's shot may have set the effects' weapon since
     const cam = this.ctx.camera;
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
-    this.effects.shell(this.viewmodel.ejectWorld(), right, new THREE.Vector3(0, 1, 0), this.viewmodel.ejectNode);
+    this.effects.shell(this.viewmodel.ejectWorld(), this.viewmodel.ejectNode);
     // _OnProcessFireEndAnim 0x617bb0 -> 0x610200: one WM_Bullet_<terrain> 0.7 s after the shot (no random roll; G11 / Jackhammer
     // excluded); WeaponBase::OnUpdate 0x6103c0 plays it when the timer runs out. Terrain = the surface under the shooter, read at
     // the shot (the exe reads the owner's +0x200) [INFERIDO]. Bolt / pump: the delay counts from the eject call [INFERIDO]
@@ -1661,7 +1500,7 @@ export class WeaponSystem {
     const t = terrainOfCollider(collider.handle);
     if (!t) return false;
     // GetWeaponPenetrate(false) 0x618080 = HelmetPenetrate + the equip bonus (the bullet coupon stands in for it [INFERIDO])
-    const pen = (def.params.helmetPenetrate ?? def.helmetPenetrate / 100) + (this.itemFx.bulletPenetrateUp ?? 0);
+    const pen = (def.params.helmetPenetrate ?? def.helmetPenetrate / 100);
     return wallPenetrates(t, dist, maxDist, pen, def.params.bulletWeight, Math.floor(Math.random() * 100));
   }
 
@@ -1691,7 +1530,7 @@ export class WeaponSystem {
     maxRange = def.params.range > 0 ? def.params.range : def.range): THREE.Vector3 {
     const shot = ++this.shotSeq;
     // the walk's range: GetRange vf+0x218 (pef Range); a hit past the XML range is dropped (the server rejects it)
-    const range = maxRange + titleFxLive.range; // title Fire_Range
+    const range = maxRange;
     const sniper = def.classType === 5; // 0x609d90: class 5 hits every character on the line, the others the nearest
     let o = origin.clone();
     let travelled = 0;
@@ -1763,31 +1602,17 @@ export class WeaponSystem {
     return o;
   }
 
-  /** Character.pef DamageRate for a zone (weapons.json hitzone = SWAT_Male). */
-  zoneMultiplier(zone: HitZone): number {
-    const h = this.db.hitzone;
-    switch (zone) {
-      case "head": return h.head;
-      case "arm": case "limb": return h.arm;
-      case "leg": return h.leg;
-      default: return h.body;
-    }
-  }
-
   /**
    * pef Damage x part rate x DPD falloff over the pef Range (0x540690) x helmet roll (0x5425e0), rounded like CalcDamage
    * (0x5448d0). Hits beyond the XML range are dropped by traceBullet (the server rejects them). `wallThickness` = info.f10
    * of a bullet that went through a wall (0x60c904).
    */
   bulletDamage(def: WeaponDef, zone: HitZone, dist: number, helmet: boolean, base = def.params.damage, wallThickness = 0, helmetDefense?: number): number {
-    // bullet coupons (Hollow Point / Plus / Jack / Full Metal Jack, loadout.ts BATTLE_COUPONS [INFERIDO values])
-    const up = this.itemFx.bulletDamageUp ?? 0, pen = this.itemFx.bulletPenetrateUp ?? 0;
     return pbHitDamage({
-      base: base * (1 + up), zone, distance: dist, range: def.params.range > 0 ? def.params.range + titleFxLive.range : def.params.range, dpdRate: def.params.dpdRate, dpdBonus: 0.01 * titleFxLive.dpd, helmet,
-      helmetPenetrate01: Math.min(1, (def.params.helmetPenetrate ?? def.helmetPenetrate / 100) + pen),
+      base, zone, distance: dist, range: def.params.range, dpdRate: def.params.dpdRate, helmet,
+      helmetPenetrate01: Math.min(1, def.params.helmetPenetrate ?? def.helmetPenetrate / 100),
       wallThickness, // part rates: PB_CHARA.damageRate (2017 SWAT_Male); weapons.json hitzone is the Cross SWAT_Male table
       helmetDefense, // the target's head item rate (actorEquip.ts); undefined = damage.ts default
-
     }).damage;
   }
 
@@ -1879,14 +1704,13 @@ export class WeaponSystem {
     const idx = this.slots.indexOf(s);
     const def = this.db.def(this.db.defaultLoadout.melee);
     if (idx < 0 || !def || def.id === s.def.id) return;
-    this.slots[idx] = this.fresh(def, idx);
+    this.slots[idx] = this.fresh(def);
     this.audio.preload(def);
     if (idx !== this.cur) return;
     this.cancelReload();
     this.startChange(def);
     this.viewmodel?.setWeapon(def);
     this.audio.play(this.audio.swap(def));
-    this.emit(this.switchL, { from: s.def, to: def, slot: this.cur });
   }
 
   /** Kunai thrown blades: flying to the hit point, then stuck in the wall for a while */
@@ -2116,10 +1940,10 @@ export class WeaponSystem {
       if (s.ammo <= 0) return;
       const p = s.def.params;
       const { origin, dir } = this.throwRay();
-      const vel = dir.clone().multiplyScalar((p.throwSpeed ?? 18.5) + titleFxLive.throwSpeed); // title Throw_Speed
+      const vel = dir.clone().multiplyScalar((p.throwSpeed ?? 18.5));
       s.ammo--;
       // C5: no fuse until the trigger (flag 8), sticks where it lands (AttachableItem)
-      const g = this.spawnGrenade(s.def.id, origin, vel, kind === "c5" || kind === "mine" ? Infinity : kind === "heal" ? (s.def.pb?.grenade?.explosionTime ?? 10) : Math.max(0.1, (p.fuse ?? 2.5) + titleFxLive.bombTime), true); // title Bomb_Time
+      const g = this.spawnGrenade(s.def.id, origin, vel, kind === "c5" || kind === "mine" ? Infinity : kind === "heal" ? (s.def.pb?.grenade?.explosionTime ?? 10) : Math.max(0.1, (p.fuse ?? 2.5)), true);
       if (g && kind === "c5") this.planted.push(g);
       // Claymore: no fuse until an enemy comes near (updateMines); it sticks where it lands (AttachableItem)
       if (g && kind === "mine") this.mines.set(g, { look: dir.clone().normalize(), triggered: false });
@@ -2212,9 +2036,6 @@ export class WeaponSystem {
     }, undefined, this.ctx.filterGroups);
     return found;
   }
-
-  /** C5 of the local player waiting for the trigger (smoke / HUD) */
-  plantedC5(): number { return this.planted.length; }
   /** a ThrowingGrenade is readied (pin out) and waits for the fire release */
   isThrowReady(): boolean { return this.throwReady; }
 
@@ -2241,7 +2062,7 @@ export class WeaponSystem {
     });
     if (dur > 0) {
       // Flashbang Protection coupon: half the blind time (ScreenEffect_Flashbang 0xAA25F3, server EffectId note)
-      localFlash.start(this.itemFx.flashProtect ? dur / 2 : dur);
+      localFlash.start(dur);
       this.audio.explosionHurt(true); // WM_Flash_Explosion_Damage (0x6340bf)
     }
     return dur;
@@ -2287,7 +2108,7 @@ export class WeaponSystem {
 
   private explode(g: LiveGrenade, pos: THREE.Vector3) {
     const def = g.weapon, p = def.params;
-    const radius = Math.max(0.1, (p.explosionRadius ?? 7) + (g.local ? titleFxLive.bombRange : 0)); // title Bomb_Range
+    const radius = Math.max(0.1, (p.explosionRadius ?? 7));
     const kind = throwKind(def);
     this.planted = this.planted.filter((x) => x !== g);
     this.mines.delete(g);
@@ -2427,27 +2248,6 @@ export class WeaponSystem {
     }
   }
 
-  /** visual + positional sound for another player's shot (net replication); `owner` = the shooter (its fire channel) */
-  playRemoteFire(weaponId: number, from: THREE.Vector3, to?: THREE.Vector3, owner?: string | number): void {
-    const def = this.db.def(weaponId);
-    if (!def) return;
-    this.effects.setWeapon(def.id, def.family);
-    if (def.family === "KNIFE") {
-      // a remote stab: swing sound at the attacker, knife blow + cut mark at the hit, never a tracer
-      this.audio.swing(def, false, from, owner);
-      if (to) {
-        this.effects.impact(to, from.clone().sub(to).normalize(), true);
-        this.audio.knifeHit(soundTerrainOf(undefined), to);
-      }
-      return;
-    }
-    this.audio.fireAt(def, from, owner);
-    if (to) {
-      this.effects.tracer(from, to);
-      this.effects.impact(to, from.clone().sub(to).normalize(), false);
-    }
-  }
-
   /** the local player was hit from `from`: the arms' Damage* clip */
   hurtView(from: "FrontLeft" | "FrontRight" | "Back"): void {
     this.viewmodel?.hurt(from);
@@ -2566,15 +2366,6 @@ export class WeaponSystem {
   }
 
   /**
-   * crosshair gap in px for a viewport height: Crosshair::CalcRminLen 0x7598b0 = tan(b0 deg) * H/2 (Crosshair_Ring
-   * 0xa41680 passes H/2). No FOV term: zooming does not scale the gap. The bullets land within +-b0/4 deg per axis
-   * (pbShotOffsets), well inside it.
-   */
-  crosshairRadiusPx(viewportHeight: number): number {
-    return Math.tan(this.spreadNow * DEG) * (viewportHeight / 2);
-  }
-
-  /**
    * Round start (Bomb Mission). ROUND_START packet (ClientTCPSocket::_PacketParsingBattle, call at 0x99f8d4) ->
    * CGameWeaponManager::PreStartRound 0x66fa00: every thrown weapon (THROWING_MAX lists, +0x418) and grenade shell
    * (GRENADESHELL_MAX, +0x41c) goes back to its pool (0x66e8f0: off the world root), RemoveAllDropWeapon 0x670150.
@@ -2620,7 +2411,5 @@ export class WeaponSystem {
     this.viewmodel?.group.parent?.remove(this.viewmodel.group);
     this.fireL = [];
     this.hitL = [];
-    this.reloadL = [];
-    this.switchL = [];
   }
 }

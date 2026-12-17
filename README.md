@@ -1,48 +1,55 @@
-# Point Blank web port
+# Point Blank Theater
 
-Point Blank in the browser, with a movie theater for making videos from your matches.
-The client is TypeScript and three.js, the server speaks the original binary protocol, and matches run peer-to-peer.
+Record bot matches, build scenes and render cinematics with Point Blank's maps, characters and weapons. It runs on your own machine, in the browser: no account, server or database.
 
-A fork of [jgenoss/point-blank-webport](https://github.com/jgenoss/point-blank-webport) that adds the theater, mods, an admin panel and Postgres without Docker.
+Based on [jgenoss/point-blank-webport](https://github.com/jgenoss/point-blank-webport).
 
-## Features
+- **Bot matches:** play a Deathmatch against bots on any map. Every match is recorded.
+- **[Theater](docs/THEATER.md):** play a demo back with free and dolly cameras, animate players with keyframes, change the lighting, and render to ProRes.
+- **[Mods](docs/MODS.md):** add maps, characters, weapons and animations, or load another Point Blank client's.
 
-- **Online play:** lobby, rooms, shop, clans and missions, with Deathmatch, Bomb Mission, Sabotage, Defence, HeadHunter, Chaos and bot rooms.
-- **Theater:** every match is recorded. Play it back with free and dolly cameras, animate players with keyframes, change the lighting, and render to ProRes.
-- **Mods:** add maps, characters, weapons and animations to the theater, or load another Point Blank client's.
+## Setup
 
-## Quick start
-
-You need Node.js 22.18+, Docker, and your own copy of the Point Blank Cross client. Game assets are not included: you extract them from your client.
+You need [Node.js](https://nodejs.org) 22.18 or newer, your own copy of the Point Blank Cross client, and ffmpeg on `PATH` to render movies.
 
 ```sh
 git clone https://github.com/kruumy/point-blank-webport-mvm point-blank-webport
 git clone https://github.com/kruumy/pb-extract-tools-public pb-extract-tools
+npm --prefix pb-extract-tools install
 cd point-blank-webport
 npm install
-npm --prefix server install
-npm --prefix ../pb-extract-tools install
 ```
 
-Copy your client to `Clients/PBCross/`, then:
+Copy your client to `Clients/PBCross/`, with `PointBlank.exe` directly in it, then export its assets once:
 
 ```sh
-npm run extract            # export the game assets (about 5 GB)
-npm run navgraph -- --all  # bake the bots' navigation
-npm run dev:all            # start everything
+npm run extract            # into public/assets, which must be empty (about 5 GB)
+npm run navgraph -- --all  # the bots' navigation; without it they build it when a match loads
 ```
 
-Open http://localhost:8000 and create an account. Press **F3** in the lobby for the theater.
+`PB_TOOLS` points `extract` at a `pb-extract-tools` folder that isn't beside this one.
 
-## More
+## Run
 
-- [Setup](docs/SETUP.md): configuration, Postgres without Docker, ports, tests, troubleshooting
-- [Theater](docs/THEATER.md): cameras, scene editing, rendering
-- [Making a mod](docs/MODS.md)
-- [Architecture](docs/ARCHITECTURE.md)
+```sh
+npm run dev
+```
+
+Open http://localhost:8000. The server only answers this machine. After changing code, reload the page. Restart the server after extracting.
+
+Demos, scenes, looks, mods and movies are in `mvm/`.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `client has no "..."` for every extract step | `PointBlank.exe` must be directly in `Clients/PBCross/` |
+| Missing models, sounds or 404s | an extract step failed, or the assets are older than the code: extract again into an empty `public/assets/` and check the table at the end |
+| "Rendering needs ffmpeg" | install ffmpeg so `ffmpeg -version` works in a new terminal, then restart the server |
+| `ERR_UNKNOWN_FILE_EXTENSION` with `.ts` | update Node to 22.18 or newer |
 
 ## Legal
 
-The code is under the [MIT License](LICENSE). Game assets are not included: you extract them from your own client into `public/assets/`, and you shouldn't share them.
+The code is under the [MIT License](LICENSE). Game assets are not included: you extract them from your own client, and you shouldn't share them.
 
-The server still needs some original game data to run, in `server/runtime/`, `db/init/` and the item name list in `src/lobby/state/data/`. That data, and Point Blank itself, belong to Zepetto and are not covered by the MIT license. This project is not affiliated with Zepetto.
+`extract-data/` holds original server data the extractor needs. That data, and Point Blank itself, belong to Zepetto and are not covered by the MIT license. This project is not affiliated with Zepetto.

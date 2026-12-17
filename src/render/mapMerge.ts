@@ -17,10 +17,6 @@ import { trackAniso } from "./compressedTex";
 /** cell side (m, XZ) of a merged mesh: smaller = better culling, more draw calls */
 export const MAP_MERGE_CELL = 96;
 
-export function mapMergeEnabled(): boolean {
-  return typeof location !== "undefined" && new URLSearchParams(location.search).get("mapmerge") !== "0";
-}
-
 export interface MergeStats {
   meshesIn: number;
   meshesOut: number;

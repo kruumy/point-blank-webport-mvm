@@ -29,13 +29,11 @@ interface Visual {
 }
 
 export class DropVisuals {
-  readonly field: DropField;
+  readonly field = new DropField();
   private vis = new Map<number, Visual>();
   private gen = new Map<number, number>();
 
-  constructor(private scene: THREE.Scene, private world: RAPIER.World, private R: typeof RAPIER, timedMode = true, maxIndex?: number) {
-    this.field = new DropField(maxIndex, timedMode);
-  }
+  constructor(private scene: THREE.Scene, private world: RAPIER.World, private R: typeof RAPIER) {}
 
   /** Spawns the weapon at the dropper (feet + yaw) and returns the drop record. */
   spawn(d: Omit<DroppedWeapon, "t" | "pickable" | "alpha" | "idx" | "pos"> & { idx?: number }, feet: Vec3, yaw: number): DroppedWeapon {
@@ -69,20 +67,6 @@ export class DropVisuals {
       v.mats = applyPbCharaLighting(m.object, v.mtl, pbUniforms.pbFogPlayers);
     });
     return w;
-  }
-
-  /** The owner's position stream (SubHead.DroppedWeapon): moves the drop there; at rest it stops falling here too. */
-  place(idx: number, pos: Vec3, resting: boolean): void {
-    const d = this.field.drops.get(idx), v = this.vis.get(idx);
-    if (!d || !v) return;
-    v.root.position.set(pos.x, pos.y, pos.z);
-    d.pos.x = pos.x;
-    d.pos.y = pos.y;
-    d.pos.z = pos.z;
-    if (resting) {
-      v.resting = true;
-      v.vel.set(0, 0, 0);
-    }
   }
 
   /** Removes a drop (picked up / expired) from the field and the scene. */

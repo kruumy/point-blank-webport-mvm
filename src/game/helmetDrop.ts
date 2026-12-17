@@ -118,9 +118,4 @@ export class HelmetDrops {
   clear(): void {
     for (const f of [...this.live]) this.remove(f);
   }
-
-  /** debug / smoke: positions of the helmets in the scene */
-  debugState(): { pos: [number, number, number]; resting: boolean; t: number; loaded: boolean }[] {
-    return [...this.live].map((f) => ({ pos: [f.root.position.x, f.root.position.y, f.root.position.z], resting: f.resting, t: f.t, loaded: f.root.children.length > 0 }));
-  }
 }

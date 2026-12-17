@@ -2,7 +2,6 @@
 // compiled mid-match at 45-55 ms each on a cold GPU cache (the bots' 3PV weapon, the transparent chara of the spawn
 // protection blink, the casing's MeshStandard...), and the first frame uploading the new textures.
 import * as THREE from "three";
-import { setLeakPhase } from "./sharedRenderer";
 
 /** every texture a material reads: its own maps and, for ShaderMaterials, the texture uniforms */
 function texturesOf(m: THREE.Material, out: Set<THREE.Texture>): void {
@@ -30,7 +29,6 @@ function materialsOf(root: THREE.Object3D): Set<THREE.Material> {
  */
 export async function warmScene(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, extra: THREE.Object3D[] = []): Promise<void> {
   const t0 = performance.now();
-  setLeakPhase("warmup");
   const group = new THREE.Group();
   group.name = "warmup";
   for (const o of extra) group.add(o);
@@ -58,7 +56,6 @@ export async function warmScene(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     renderer.info.reset();
     console.info(`[warmup] ${(renderer.info.programs?.length ?? 0) - before} programs, ${tex.size} textures: ${Math.round(performance.now() - t0)} ms (render ${Math.round(performance.now() - tR)} ms)`);
   } finally {
-    setLeakPhase("");
     standIn?.removeFromParent();
     for (const o of extra) group.remove(o);
     group.removeFromParent();

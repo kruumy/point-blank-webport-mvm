@@ -19,11 +19,6 @@ export function loadClip(loader: THREE.AudioLoader, url: string): Promise<AudioB
   return o ? loader.loadAsync(o).catch(() => loader.loadAsync(url)) : loader.loadAsync(url);
 }
 
-/** callback form of loadClip (THREE.AudioLoader.load shape) */
-export function loadClipCb(loader: THREE.AudioLoader, url: string, onLoad: (b: AudioBuffer) => void, onError?: (e: unknown) => void): void {
-  loadClip(loader, url).then(onLoad, onError);
-}
-
 /** new Audio(url) on the .ogg twin; a media error (missing twin / undecodable) swaps to the .wav once */
 export function newAudio(url: string): HTMLAudioElement {
   const o = oggTwin(url);

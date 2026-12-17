@@ -32,8 +32,3 @@ export function charaIsFemale(itemId: number | null | undefined, team: Team): bo
   ensureLoaded();
   return resolveChara(list, itemId, team).entry?.family === "female";
 }
-
-/** Sync (chars/index.json loads in the background; "Man" until it does — same default the visual model starts with). */
-export function radioVoiceOf(itemId: number | null | undefined, team: Team): "Man" | "Women" {
-  return charaIsFemale(itemId, team) ? "Women" : "Man";
-}

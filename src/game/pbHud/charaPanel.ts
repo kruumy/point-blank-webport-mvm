@@ -1,7 +1,7 @@
 // CHUD_CharaState of the Point Blank Cross client (PointBlank.exe, create 0x720f70, text pos 0x723550, weapon update 0x724650 ..
 // 0x7269b6; RE of the Cross exe, / 4): the HP / ammo / weapon panel. Positions are absolute
 // window px: W / H = the view size (no 768 design scaling). Panel origin X0 = W - 175, Y0 = H - 104. Textures: Gui/Ingame/Hud.i3i
-// (cross-hud/hud/Hud.png); uv is l, t, r, b. `charaLayout` is pure (the PNG check dev/cross-hud.node.ts draws the same list).
+// (cross-hud/hud/Hud.png); uv is l, t, r, b. `charaLayout` is pure.
 //  - Sprites shown for a gun: background, portrait (crouch uv on crouch, 0x723ca6), ammo frame + fill (4 px per round, 0x724f51).
 //    The update (0x725142..0x7255dd) disables every weapon-class icon (+0x78 idx1..4, 9..11; hud2 +0xa4; hud3 +0xa8) for a gun;
 //    they belong to special weapons (knife kinds, dino, K-201...).
@@ -16,7 +16,7 @@
 // for every melee weapon (the knife branches of 0x7257cd.. pick per knife name); the fill capped at 21 rounds (84 px frame);
 // slot >= 3 = the "        %d" count text; ammo text colour white (no SetColor at create).
 import { CROSS_HUD } from "./crossAssets.ts";
-import { FONTS } from "../../lobby/ui/assets.ts";
+import { FONTS } from "../../ui/assets.ts";
 import { textCss, type I3Text, type RGB } from "./hudText.ts";
 import type { HudData } from "./model.ts";
 

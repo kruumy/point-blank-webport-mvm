@@ -1,8 +1,8 @@
 # Theater
 
-Every match is recorded to `mvm/demos/`. Press **F3** in the lobby, or open http://localhost:8000/?theater, to play one back, edit it and render it. The theater needs the dev server.
+The menu lists the demos in `mvm/demos/`. Click one to play it back, edit it and render it. From the menu you also start a **bot match** on any map, recorded as you play, or a **new scene**: an empty map with no recording.
 
-The demo browser also starts a **bot match** on any map, recorded like any other, and a **new scene**: an empty map with no recording.
+**Settings** holds the mouse, field of view, sound and graphics options, saved as you change them. **Mods** picks what is laid over the base game.
 
 The **Controls** tab lists every shortcut. This page covers how things work.
 
@@ -64,4 +64,4 @@ The **Render** tab writes ProRes files to `mvm/movies/`, and needs ffmpeg on `PA
 
 ## Mods
 
-The theater can load extra maps, characters, weapons and animations. Pick them with the **MODS** button on the login screen. See [Making a theater mod](MODS.md).
+The theater can load extra maps, characters, weapons and animations. Pick them with the **Mods** button in the menu. See [Making a theater mod](MODS.md).

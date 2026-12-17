@@ -88,9 +88,6 @@ export const PB_CHARA: PbCharacter = {
   },
 };
 
-/** pef-2017 Character.SWAT_Male.DamageRate (now PB_CHARA.damageRate; 3.123 lowered Head 35 -> 5 and raised HP 100 -> 110). */
-export const SWAT_MALE_2017_DAMAGE_RATE = { head: 35, body: 1.2, arm: 0.8, hand: 0.6, leg: 0.8, foot: 0.6 } as const;
-
 /** pef-cross Character (globals; the same values as the 2017 pef). */
 export const PB_CHARA_GLOBAL = {
   fallMinDamage: 2,
@@ -107,15 +104,6 @@ export const PB_CHARA_GLOBAL = {
   respawnTime: 5,
   aimingAngleMin: -80,
   aimingAngleMax: 80,
-} as const;
-
-/** pef-cross Character.Mode.* part multipliers (SuddenDeath 3 everywhere; HeadHunter_Killer 0 everywhere in Cross, was
- *  head 150 / rest 0.01 in 3.123): no client code reads this table yet (the HeadHunter rule is in matchCore). The Cross exe
- *  loads HeadHunter_Killer (0x532a50 into 0xd86e80) but its per-part getter 0x532dc0 is a stub returning 1.0 (`fld1`), so the
- *  0 values are never used; MinDamage (0x532e00) only applies on stage type 7 and is 0. */
-export const PB_MODE_RATES = {
-  SuddenDeath: { head: 3, body: 3, arm: 3, hand: 3, leg: 3, foot: 3 },
-  HeadHunter_Killer: { head: 0, body: 0, arm: 0, hand: 0, leg: 0, foot: 0 },
 } as const;
 
 /**
@@ -169,21 +157,6 @@ export const PB_CAMERA_SHAKE = {
     return k > 0 ? { amp: 15 * k * k, freq: 10 * k, phase: 0.2, time: k } : null;
   },
 } as const;
-
-/** pef-cross Basic.json Physix.Gravity -9.81 (PhysX scene: ragdolls, grenades, objects). */
-export const PB_PHYSX_GRAVITY = 9.81;
-
-/**
- * Ballistic summary of the jump for code that only needs a gravity (bots, scripts/dev/test-stairs.mjs). The player runs the
- * real curves from src/gameplay/pbMove.ts: a sine rise over JumpTime/2 and a fall drop = K t^2 with
- * K = JumpHeight / (JumpTime/2)^2 (exe-2017 OnReset 0x7ee29c / 0x7ef6d0), so gravity = 2K = 8h/T^2 exactly; v0 is the
- * take-off speed of a parabola with the same apex and rise time (the real rise is a sine, not a parabola).
- */
-export function jumpBallistics(c: PbCharacter = PB_CHARA, crouch = false): { gravity: number; v0: number } {
-  const h = crouch ? c.crouchJumpHeight : c.jumpHeight;
-  const T = c.jumpTime;
-  return { gravity: (8 * c.jumpHeight) / (T * T), v0: (4 * h) / T };
-}
 
 /** Direction type exactly as CGameCharaMoveContext::_GetMoveVelocity (0x7f0db0), local dir: z forward, x right. */
 export function moveDirType(localX: number, localZ: number): keyof DirSpeeds {

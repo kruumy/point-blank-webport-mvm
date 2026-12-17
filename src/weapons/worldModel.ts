@@ -5,8 +5,10 @@ import { loadLodFirst } from "../assetLod";
 import { jsonOnce } from "../jsonOnce";
 import { isServerThrowable, pack2017Id, throwableBaseId } from "./throwables";
 import type { Family } from "./types";
-import { BAREFIST_ID } from "../game/respawnSelect";
 import { loadWeaponAnimSet, WeaponAnimator, type WeaponView } from "./weaponAnim";
+
+/** weapons.json: the bare fist (no model) */
+export const BAREFIST_ID = 323001;
 
 /*
  * Original PB weapon models (public/assets/weapons/models/<file>.glb, pb-extract-tools export-model.mjs).
@@ -174,7 +176,7 @@ function loadGlb(entry: WeaponModelEntry): Promise<THREE.Group | null> {
   if (p) { glbCache.delete(entry.file); glbCache.set(entry.file, p); } // LRU touch
   if (!p) {
     // ponytail: LRU without dispose (live instances keep their meshes; an evicted unreferenced model is left to GC),
-    // bounds what the shop prefetch (lobby/screensCross/preview.ts) keeps resident while paging 700+ weapons
+    // bounds what the cache keeps resident while paging 700+ weapons
     if (glbCache.size >= 64) glbCache.delete(glbCache.keys().next().value!);
     p = loadLodFirst(loader, `${BASE}/models/${entry.file}`)
       .then((gltf) => {

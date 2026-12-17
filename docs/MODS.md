@@ -1,8 +1,6 @@
 # Making a theater mod
 
-A mod adds or replaces files in the theater: maps, characters, weapons, animations, sounds, UI. It never touches the game proper. The login screen, lobby and online matches always load Point Blank Cross alone (`public/assets/`). The theater (`?theater`, or F3 in the lobby) and its bot matches load Cross with the mods you selected laid over it.
-
-Mods are read by the dev server (`npm run dev:all`, or `npm run dev`). A production build has no mods.
+A mod adds or replaces files in the theater: maps, characters, weapons, animations, sounds, UI. It never touches the base, Point Blank Cross (`public/assets/`): the mods you select are laid over it when the page loads.
 
 ## 1. Make the folder
 
@@ -19,16 +17,16 @@ point-blank-webport/mvm/mods/my-mod/
 { "name": "My mod", "version": "1.0", "author": "you", "description": "What it adds." }
 ```
 
-Open the login screen and press **MODS**. Your mod is listed under **Available**, with its file count and what it adds. A broken `mod.json` shows its error there. Press **Add** to move it to **Selected**. In the theater, the browser console prints `[mods] My mod 1.0` once mods are loaded.
+Press **Mods** in the menu. Your mod is listed under **Available**, with its file count and what it adds. A broken `mod.json` shows its error there. Press **Add** to move it to **Selected**. Closing the window reloads the page, and the browser console prints `[mods] My mod 1.0` once mods are loaded.
 
 ### Load order
 
-The MODS panel works like resource packs:
+The Mods window works like resource packs:
 
 - **Selected** mods load, **Available** ones don't. A new mod folder starts in Available; **Add** puts it at the top of Selected.
 - **The top mod wins.** Where two selected mods change the same thing, the higher one's version is used. Move a mod with ▲ and ▼. Point Blank Cross sits under every mod.
 - Each selected mod lists its conflicts: what it overrides in the mods below it, and what the mods above it override in it, item by item (a JSON value, a GLB clip or material, a whole file). Two mods that add different entries to the same index don't conflict: both entries load.
-- The list is saved at once to `mvm/mods/load-order.json` (`{ "selected": [ids, top first] }`), on this machine only. The theater reads it each time it opens.
+- The list is saved at once to `mvm/mods/load-order.json` (`{ "selected": [ids, top first] }`), on this machine only. It is read each time the page loads.
 - Before the list was first saved, every mod is selected, the last folder name on top.
 
 `mvm/` is git-ignored, so mods never reach the repository.
@@ -52,7 +50,7 @@ Change only what you mean to. Every value or clip your mod carries is one that a
 - **Changing part of a file** (one clip, one material, one index field): a JSON file with only those values, or a `<name>.patch.glb`. A mod that changes one pistol clip conflicts only with another mod that changes that clip.
 - **Replacing a whole file**: a plain file at the base path; for a JSON file, `{ "$replace": { ... } }` as its whole content. Use it when the file really is yours whole, such as a client export (pb324 ships V3.24's files as they are) or a retexture.
 
-Textures, sounds and other single assets can only be replaced whole. For example `assets/chars/swat_male/tex/swat_male_body_diff.dds` retextures the SWAT male in the theater only. No JSON is needed.
+Textures, sounds and other single assets can only be replaced whole. For example `assets/chars/swat_male/tex/swat_male_body_diff.dds` retextures the SWAT male. No JSON is needed.
 
 ### Change part of a GLB (a patch)
 
@@ -62,7 +60,7 @@ To change some animations, materials or meshes of a GLB and keep the rest, ship 
 - **Nodes** match by name and must exist in the base. A node is how a patch names an animation's target bones, and it sets the fields it has on the base node: `translation`, `rotation`, `scale`, `matrix`, `weights`, `mesh` (a mesh of the patch). Its children, skin and camera are ignored: a patch cannot add or remove nodes or change the hierarchy.
 - **A patch never deletes.** What it leaves out stays the base's. To remove something, replace the whole file instead.
 - **Textures** come with the materials that use them. An image `uri` is relative to the GLB's folder, so a patch can use the base's textures or the mod's own.
-- **No glTF extensions**, and the data stays in the GLB's own binary chunk. A patch that breaks a rule is left out with a warning in the dev server's console; the file below it still loads.
+- **No glTF extensions**, and the data stays in the GLB's own binary chunk. A patch that breaks a rule is left out with a warning in the server's console; the file below it still loads.
 
 Patches stack: the highest whole copy of the GLB (the base's, or a mod's `<name>.glb`), then the patch of each mod above it, bottom to top. Where two mods patch the same clip, the higher mod wins. A whole `<name>.glb` hides every patch below it.
 
@@ -99,7 +97,7 @@ The entry with `"id": "nstation"` keeps all its other fields.
 }]
 ```
 
-3. Optional: a bot navigation graph, `maps/<id>/navgraph.bin`. Without one, bots build it when the match loads, which takes a few seconds to a few minutes on a big map. To bake it ahead, run this from the web app:
+3. Optional: a bot navigation graph, `maps/<id>/navgraph.bin`. Without one, bots build it when the match loads, which takes a few seconds to a few minutes on a big map. To bake it ahead, run this from the repository:
 
 ```powershell
 $env:PB_ASSETS = "mvm/mods/my-mod/assets"; $env:PB_BASE_ASSETS = "public/assets"; npm run navgraph -- --all; Remove-Item Env:PB_ASSETS, Env:PB_BASE_ASSETS
@@ -132,7 +130,7 @@ Death clips are animations of the two skeletons every character borrows its clip
 | `Stand_Death<Front/Back/Left/Right><anything>`, `Sit_Death<...>` | also joins the clips a hit from that side picks from, as Point Blank's own `Stand_DeathFrontA` |
 | the name of a base clip (`Stand_DeathFrontA`) | replaces Point Blank's clip |
 
-Use your mod's id as the group (`showtime:death:Corkscrew`), so two death mods never claim the same clip. A clip starts from its own first frame, so one made from a crouch suits a crouched death. With Options > Graphics > physics effects on, the ragdoll takes over from any death clip.
+Use your mod's id as the group (`showtime:death:Corkscrew`), so two death mods never claim the same clip. A clip starts from its own first frame, so one made from a crouch suits a crouched death. With Settings > Graphics > Ragdoll deaths on, the ragdoll takes over from any death clip.
 
 ## 3. How JSON files merge
 
@@ -143,7 +141,7 @@ Each JSON file is the base copy, then each mod's copy in order (`scripts/modMerg
 - **Any other array** is a list: by default the mod adds members it doesn't already have, so a mod that adds one id to a list can't wipe the base's. To change or shorten a list (a position vector, a spawn list), wrap the mod's value: `"pos": { "$replace": [4, 0, 3] }`. The mod's list then replaces the base's whole.
 - **A mod never deletes.** A key or entry the mod leaves out stays the base's.
 - **Scalars** (strings, numbers, booleans, null): the mod's value wins.
-- **A JSON file that doesn't parse** is left out with a warning in the dev server's console and an `unreadable` line in the MODS panel. The rest of the mod still loads.
+- **A JSON file that doesn't parse** is left out with a warning in the server's console and an `unreadable` line in the Mods window. The rest of the mod still loads.
 
 ## 4. Code: `mod.js` (optional)
 
@@ -156,7 +154,7 @@ export default ({ mod, url, onGame }) => {
 };
 ```
 
-Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a lower one's. `mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the port's own, with no stable API: a mod that uses it may break on any update.
+Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a lower one's. `mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the theater's own, with no stable API: a mod that uses it may break on any update.
 
 ## 5. A mod from another Point Blank client
 
@@ -164,7 +162,7 @@ Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a 
 
 ```sh
 npm run extract                                                                   # the base into public/assets, first
-node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --server . --fallback Clients/PBCross
+node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --server extract-data --fallback Clients/PBCross
 npm run navgraph -- --all   # with PB_ASSETS=mvm/mods/pb324/assets PB_BASE_ASSETS=public/assets: the mod's own maps
 ```
 

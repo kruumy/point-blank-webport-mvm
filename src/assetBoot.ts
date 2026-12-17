@@ -1,17 +1,9 @@
-// First import of the entry point (boot.ts). With VITE_ASSET_BASE (a production build whose /assets/ tree lives on
-// Cloudflare R2,: load the asset map and hook every URL sink before any other module
-// asks for a file, so no call site has to know (port of the reference port
-//  - fetch() / XMLHttpRequest: JSON, glb, wav for WebAudio, three's FileLoader / ImageBitmapLoader (GLTFLoader,
-//    AudioLoader). GLTFLoader resolves a glb's external files against the logical URL, so they get remapped too;
-//  - <img>.src: three's ImageLoader / TextureLoader, new Image(), DOM icons. No crossOrigin is added: three's loaders
-//    set their own, the 2D canvases (HUD, scope) only draw, never read pixels back;
-//  - <audio>.src and new Audio(url);
+// Sends every URL the page's DOM asks for through assetUrl (assetMap.ts), so no call site has to know the mod overlay:
+//  - <img>.src: three's ImageLoader / TextureLoader, new Image(), DOM icons; <audio>.src and new Audio(url);
 //  - src= / href= / url() in markup (innerHTML, outerHTML, insertAdjacentHTML);
 //  - url(...) in CSS text: el.style.<prop> = / el.style.cssText = (through a Proxy of the declaration),
-//    style.setProperty, el.style = '...', and <style>.textContent (the lobby's @font-face).
-// index.html is rewritten at build time instead (vite.config.ts hashedAssets). Without VITE_ASSET_BASE (dev, the
-// Node tests never load this file): nothing is installed.
-import { assetUrl, cssUrls, installFetchHooks, loadAssetMap } from "./assetMap.ts";
+//    style.setProperty, el.style = '...', and <style>.textContent.
+import { assetUrl, cssUrls } from "./assetMap.ts";
 
 const assetCss = (css: string): string => cssUrls(css, assetUrl);
 
@@ -80,12 +72,4 @@ export function installDomHooks(): void {
     get() { return text.get!.call(this); },
     set(v: string | null) { text.set!.call(this, typeof v === "string" ? assetCss(v) : v); },
   });
-}
-
-const base = import.meta.env.VITE_ASSET_BASE;
-if (base) {
-  const ready = loadAssetMap(base, import.meta.env.VITE_ASSET_MAP ?? "", fetch.bind(globalThis));
-  installFetchHooks(ready);
-  installDomHooks();
-  await ready;
 }

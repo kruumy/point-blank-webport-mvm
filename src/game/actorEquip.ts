@@ -8,6 +8,8 @@ export interface HeadEquip {
   head?: number;
   face?: number;
   beret?: number;
+  /** false = the chara's own default helmet is off too (theater "No hat") */
+  ownHelmet?: false;
 }
 
 /**
@@ -41,7 +43,6 @@ const actorEquipMap = new Map<string, HeadEquip>();
 
 export function noteActorEquip(actorId: string, eq: HeadEquip): void { actorEquipMap.set(actorId, eq); }
 export function actorEquip(actorId: string): HeadEquip | undefined { return actorEquipMap.get(actorId); }
-export function clearActorEquip(): void { actorEquipMap.clear(); }
 /** A bot / AI seat has no 5138: its loadout is the empty one, whoever held the seat before. */
 export function noteBotEquip(actorId: string): void { actorEquipMap.set(actorId, EMPTY); }
 

@@ -64,7 +64,7 @@ export class DemoRecorder {
 
   private readonly head: Omit<DemoHeader, "v" | "date">;
 
-  // a plain field, not a parameter property: node's type stripping (src/net/test) cannot run those
+  // a plain field, not a parameter property: node's type stripping (src/mvm/test) cannot run those
   constructor(head: Omit<DemoHeader, "v" | "date">) {
     this.head = head;
     this.line({ v: 1, date: new Date().toISOString(), ...head });

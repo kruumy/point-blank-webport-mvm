@@ -147,10 +147,6 @@ export class WeaponDb {
     this.loaded = true;
   }
 
-  stat(id: number): WeaponStat | undefined {
-    return this.stats.get(id);
-  }
-
   all(): WeaponStat[] {
     return [...this.stats.values()];
   }

@@ -4,7 +4,7 @@ import { PB_CHARA, PB_FPS_CAMERA } from "../gameplay/pbConfig";
 import { bindWeaponAnim, bindWeaponAnimNow } from "./charAnimLib";
 import { actorHasHelmet, actorHeadgearOn, noteBotEquip } from "./charEquip";
 import { charaMaxHp } from "../gameplay/charaHp";
-import { createCharVisual, preloadChara, spawnBlinkAlpha, type CharVisual } from "./charModel";
+import { createCharVisual, preloadChara, type CharVisual } from "./charModel";
 import type { PlayerState } from "./netAdapter";
 import { firesOn } from "./remoteFire";
 import { replicatedZoom } from "./replicatedZoom";
@@ -139,14 +139,8 @@ export class RemoteActor implements Actor {
   onFire: ((heavy: boolean) => void) | null = null;
   /** RMB extension switched on / off by the remote player (silencer sound, game.ts) */
   onExt: ((on: boolean) => void) | null = null;
-  /** plant / defuse hold started (kind) or ended (null): game.ts plays the hold sound at the holder */
-  onBombHold: ((kind: "plant" | "defuse" | null) => void) | null = null;
   extOn = false;
   private extSeen = false;
-  /** current weapon's class carries a laser (WeaponDotLaser); resolved async off weapons.json + weaponfx.json */
-  /** spawn protection length (s), set by game.ts from the match config; remaining time of the current one */
-  protectTime = 0;
-  private protectLeft = 0;
   private laserOn = false;
   private laserTok = 0;
   private changeTok = 0;
@@ -203,17 +197,12 @@ export class RemoteActor implements Actor {
       this.loadChara(s.chara);
     }
     this.hp = s.hp;
-    if (s.alive && !this.alive) {
-      this.helmetLost = false; // respawned: the equipped helmet is back
-      this.protectLeft = this.protectTime; // spawn protection starts (Character.pef InvincibleTime)
-    }
+    if (s.alive && !this.alive) this.helmetLost = false; // respawned: the equipped helmet is back
     // only "off" is taken live: the states sent before the victim took the hit (and an older peer's) still say false. A snap
     // (theater seek) takes either; a respawn puts the helmet back above
     // [RECRIADO] a demo's states come in order: one saying "on" after one saying "off" is the helmet back (the Helmet off row's end)
     if (s.alive && (s.helmetOff || (snap && s.helmetOff === false) || (this.demo && this.stateHelmetOff && s.helmetOff === false))) this.helmetLost = !!s.helmetOff;
     this.stateHelmetOff = !!s.helmetOff;
-    // firing drops the protection (same rule as the local player, game.ts)
-    if (s.firing && s.alive) this.protectLeft = 0;
     if (!s.alive && this.alive) this.setDeath(s.deathPick, s.deathKind);
     if (s.alive && !this.alive) this.deathOf = {}; // a respawn: the next death picks again
     this.alive = s.alive;
@@ -268,8 +257,6 @@ export class RemoteActor implements Actor {
       this.torsoAction = torso;
       if (torso === "plant") this.visual.plant(true);
       else if (was === "plant") this.visual.plant(false);
-      if (torso === "plant" || torso === "defuse") this.onBombHold?.(torso);
-      else if (was === "plant" || was === "defuse") this.onBombHold?.(null);
       // a reload that ends before its clip (a theater block cut short, or a shot on its last frame) stops on the body too
       if (was === "reload") this.visual.endReload();
       if (torso === "plant") { /* the Install clip holds until the plant ends */ }
@@ -344,8 +331,6 @@ export class RemoteActor implements Actor {
   }
 
   update(dt: number): void {
-    this.protectLeft = Math.max(0, this.protectLeft - dt);
-    this.visual.setAlpha(this.alive ? spawnBlinkAlpha(this.protectLeft) : 1);
     const k = Math.min(1, dt * 15);
     this.pos.lerp(this.target, k);
     let d = this.targetYaw - this.yawV;
@@ -442,10 +427,6 @@ export class RemoteActor implements Actor {
   /** Muzzle position of the 3rd-person weapon (tracers/flash for remote shots). */
   muzzle(out = new THREE.Vector3()): THREE.Vector3 {
     return this.visual.muzzleWorld(out);
-  }
-  /** Muzzle(s) of the last shot: both guns for a DualSMG / crossed HK45 Dual */
-  muzzles(): THREE.Vector3[] {
-    return this.visual.muzzles();
   }
   /** muzzles() of the pose update() just set (the render has not refreshed the world matrices yet) */
   muzzlesNow(): THREE.Vector3[] {

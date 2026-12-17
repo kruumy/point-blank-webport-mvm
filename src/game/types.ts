@@ -5,7 +5,6 @@ import type { DeathHit } from "./ragdoll";
 
 // 0 = RED, 1 = BLUE (PB team order).
 export type Team = 0 | 1;
-export const TEAM_COLORS = [0xd33a2c, 0x2c6fd3] as const;
 
 export type HitZone = "head" | "torso" | "limb";
 
@@ -49,8 +48,6 @@ export interface Actor {
   /** the helmet model on the head (HELMET PROTECTION drop); absent / null = nothing drawn */
   helmetSource?(): HelmetSource | null;
   alive: boolean;
-  /** Defense Up coupons: share of the damage taken removed (0..1; local player only) */
-  defense?: number;
   /** Game-time (s) until which the actor ignores damage (spawn protection). */
   invulnUntil: number;
   /** Game-time (s) until which a stopped head hit keeps every hit at 0 damage (damage.ts HELMET_PROTECTION_TIME) */

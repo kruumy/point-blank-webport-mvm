@@ -8,8 +8,8 @@
 //
 //   npm run navgraph -- <map ...>                     bake the listed maps
 //   npm run navgraph -- --all [--jobs N] [--force]   every map the game offers (one process per map; N = --jobs, else min(4, cores))
-// Reads public/assets, or PB_ASSETS laid over PB_BASE_ASSETS for a theater mod (src/game/dev/navLevel.node.ts).
-import './dev/lib/nodeTs.mjs';
+// Reads public/assets, or PB_ASSETS laid over PB_BASE_ASSETS for a theater mod (scripts/lib/navLevel.ts).
+import './lib/nodeTs.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +24,7 @@ const ji = args.indexOf('--jobs');
 const jobs = (ji >= 0 && Number(args[ji + 1])) || Math.min(4, os.availableParallelism());
 const maps = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--jobs');
 
-const { installNodeEnv, buildNodeLevel, availableMaps, ASSETS, BASE_ASSETS } = await import(pathToFileURL(path.join(WEB, 'src/game/dev/navLevel.node.ts')).href);
+const { installNodeEnv, buildNodeLevel, availableMaps, ASSETS, BASE_ASSETS } = await import(pathToFileURL(path.join(WEB, 'scripts/lib/navLevel.ts')).href);
 installNodeEnv();
 
 // the web app's node harness reads the maps (its public/assets, or PB_ASSETS over PB_BASE_ASSETS for a theater mod): the graph

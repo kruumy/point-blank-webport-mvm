@@ -34,7 +34,6 @@ export const VIRTUAL_VOL = 0.0125;
  *  the list's max only mutes */
 const FMOD_MAX_DISTANCE = 10000;
 
-
 /** the list's data of a clip by name (no path, no .wav, any case), undefined when no list has it */
 export function namedInfo(name: string | undefined): SoundInfo | undefined {
   const r = name ? SOUND_RSC[name.toLowerCase()] : undefined;
@@ -111,8 +110,6 @@ export function claimVoice(aud: number, stop: () => void): Voice | null {
 export function releaseVoice(v: Voice | null | undefined): void {
   if (v) live.delete(v);
 }
-/** voices holding a real channel (smokes) */
-export const liveVoices = (): number => live.size;
 
 const _s = new THREE.Vector3(), _l = new THREE.Vector3();
 

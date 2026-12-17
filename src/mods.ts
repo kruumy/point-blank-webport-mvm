@@ -1,6 +1,6 @@
 // [RECRIADO] Theater mods, page half. The dev server (scripts/mods.ts) lays the selected mods of mvm/mods/ over public/assets/;
-// enableMods() sends this page's /assets/ URLs there, then runs each selected mod's mod.js. Only the theater page calls it (boot.ts),
-// so the game proper never sees a mod: its pages load the Cross files alone.
+// importing this module sends the page's /assets/ URLs there, and enableMods() runs each selected mod's mod.js. main.ts imports it
+// first: some modules fetch as they load (game/charGender.ts), and jsonOnce would keep the Cross copy for the whole page.
 import { installFetchHooks, setAssetOverlay } from "./assetMap.ts";
 import { installDomHooks } from "./assetBoot.ts";
 import type { ModReport } from "../scripts/mods.ts";
@@ -19,16 +19,15 @@ export interface ModApi {
 
 const gameHooks: ((game: Game) => void)[] = [];
 
-/** main.ts startGame: the mods' onGame callbacks; a failing one is logged, the game goes on */
+/** main.ts: the mods' onGame callbacks; a failing one is logged, the game goes on */
 export function runGameHooks(game: Game): void {
   for (const cb of gameHooks) {
     try { cb(game); } catch (e) { console.error("[mods] onGame failed", e); }
   }
 }
 
-/** the mod list of the dev server; [] without one (a production build has no mods) */
+/** the mod list of the dev server */
 export async function listMods(): Promise<ModReport[]> {
-  if (!import.meta.env.DEV) return [];
   try {
     const r = await fetch("/__mvm/mods");
     return r.ok ? ((await r.json()) as ModReport[]) : [];
@@ -48,14 +47,13 @@ const overlay = (url: string): string => {
   return u.origin === location.origin && u.pathname.startsWith("/assets/") ? `/__mvm${u.pathname}${u.search}` : url;
 };
 
-/** Before anything of the page loads: the asset overlay, then each selected mod's code, the bottom of the list first (as
- *  its files: a higher mod's code runs later). */
+setAssetOverlay(overlay);
+installFetchHooks();
+installDomHooks();
+
+/** Runs each selected mod's code, the bottom of the list first (as its files: a higher mod's code runs later). */
 export async function enableMods(): Promise<ModReport[]> {
   const mods = await listMods();
-  if (!import.meta.env.DEV) return mods;
-  setAssetOverlay(overlay);
-  installFetchHooks();
-  installDomHooks();
   for (const m of mods) if (m.error) console.warn(`[mods] ${m.id} not loaded: ${m.error}`);
   const on = mods.filter((m) => m.selected);
   for (const m of [...on].reverse()) {

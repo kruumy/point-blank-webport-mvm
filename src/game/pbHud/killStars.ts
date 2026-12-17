@@ -61,8 +61,6 @@ export class KillStars {
   private crest: Sprite = { x: 0, y: 0, w: 0, h: 0, a: 255 };
   private crestOn = false;
 
-  get count(): number { return this.n; }
-
   /** _ResetStars: empty ring, crest hidden */
   reset(): void {
     this.head = 0;

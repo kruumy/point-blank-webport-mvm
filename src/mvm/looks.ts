@@ -44,13 +44,12 @@ export class LookStage {
   private readonly ownSky: THREE.Object3D | null;
   private readonly skies = new Map<string, Promise<THREE.Object3D | null>>();
   private readonly loaded: THREE.Object3D[] = [];
-  private shown: THREE.Object3D | null;
   private disposed = false;
   // the map's own sky fog (fog 1): the look's fog stands in for it until dispose
   private readonly mapSkyFog: [number, THREE.Vector3, THREE.Vector3];
 
   constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer) {
-    this.ownSky = this.shown = scene.getObjectByName("pbSky") ?? null;
+    this.ownSky = scene.getObjectByName("pbSky") ?? null;
     const d = U.pbLightDir.value.clone().normalize(), l = U.pbLightDiffuse.value, a = U.pbAmbient.value;
     const f = U.pbFogParams.value, fc = U.pbFogColor.value;
     const [sunColor, sunStrength] = split([l.x, l.y, l.z]), [ambientColor, ambientStrength] = split([a.x, a.y, a.z]);
@@ -108,7 +107,6 @@ export class LookStage {
       if (this.look.sky !== id || this.disposed) return; // another pick meanwhile
     }
     for (const s of [this.ownSky, ...this.loaded]) if (s) s.visible = s === sky;
-    this.shown = sky;
     sky?.traverse((o) => { if (o instanceof THREE.Mesh) (o.material as THREE.MeshBasicMaterial).color.set(this.look.skyColor).multiplyScalar(this.look.skyStrength); });
   }
 

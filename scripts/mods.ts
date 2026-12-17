@@ -219,7 +219,7 @@ function walk(dir: string, rel = ""): string[] {
 }
 
 // reports by the mod's tree (file list, sizes, times) and the base copies it is measured against: a big mod is walked
-// once per change, not on each login page
+// once per change, not on each page load
 const reports = new Map<string, { key: string; report: ModReport; files: string[] }>();
 function report(m: Mod): ModReport {
   const { assets, ...info } = m;

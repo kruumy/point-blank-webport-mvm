@@ -246,10 +246,6 @@ export class RagdollSystem {
   clear(): void {
     for (const r of [...this.live]) this.release(r);
   }
-
-  get count(): number {
-    return this.live.length;
-  }
 }
 
 /** set by game.ts with the match's physics world (null between matches = the death clip) */

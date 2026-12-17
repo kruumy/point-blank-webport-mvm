@@ -1,5 +1,5 @@
 // Pure geometry of the code-drawn HUD parts (no scene file behind them in the client): crosshair, hit marker,
-// damage direction, kill feed, minimap transform. Shared by PbHud.ts (DOM/canvas) and dev/cross-hud.node.ts (PNG).
+// damage direction, kill feed, minimap transform. Drawn by PbHud.ts (DOM/canvas).
 // Sources are exe addresses of the 2017 client (PBKaybo PointBlank.exe, VA) or the 2017 textures exported by
 // pb-extract-tools ui-export/hud-2017.mjs; everything else is marked [INFERIDO] / [RECRIADO].
 
@@ -203,95 +203,8 @@ export function minimapTransform(m: MinimapInfo) {
  * (image down), so the heading-up radar shows the map turned 180 degrees (baked texts upside down): not a mirror.
  */
 export const MINIMAP = {
-  area: "mm_Frm_Area", view: { x: 9, y: 9, w: 153, h: 153 }, zoom: 0.8, zoomMin: 0.5, zoomMax: 1.1, zoomStep: 0.1, mapAlpha: 1,
+  view: { x: 9, y: 9, w: 153, h: 153 }, zoom: 0.8, zoomMin: 0.5, zoomMax: 1.1, zoomStep: 0.1, mapAlpha: 1,
   self: { x: 227, y: 44, w: 18, h: 34.5, dw: 17, dh: 34.5 },
   ally: { x: 172, y: 89, w: 10, h: 22, dw: 10, dh: 22 },
   dead: { x: 255, y: 69, w: 12, h: 12, dw: 12, dh: 12 },
 };
-
-// ---- mission panel (CChallengeBoard, Cross CHud+0x5fc; Create 0x6fc220, Update 0x6fc620, icon UV 0x6fccd0, icon rect 0x6fce20;
-// 1, the same code as the 2017 board 0x7066d0 / 0x706ad0)
-/**
- * Fixed left panel listing the active mission card's tasks, absolute window px (not scaled). Sprite set +0x6c = 3 frame pieces of
- * the Cross Hud.i3i (texture 0, Hud.png): top (4,188 166x29, title "Alerta de Missão" baked in the texture), middle (4,217 166xH),
- * bottom; Update sets the middle to H = the rows' total advance and the bottom to (4, 217+H, 166x9) (the 29 px tall UV squashed to
- * 9, 0x6fcbd4 / 0x6fcc1f); with no row the set is disabled (0x6fcb76). Sprite set +0x70 = 4 state icons 15x16 (UV 14x15 at
- * (515,281) + 17 px in u per state: 0 empty, 1 in progress, 2 done); Create puts icon i at (6 + 4, 29 + 188 + 35 i) (0x6fce20 adds
- * 4 / 188 to its table), Update keeps row 0 there and moves every next row to the previous y + (getTextHeight + 1) *
- * getVisibleLineCount + 6 (0x6fca6e..0x6fcad6). Text node per row: setPos(icon + (18, 2)), width = board width 166 - icon x - 18
- * = 138, auto wrap, size 10 weight 0 (0x4ada50), SetTextSpace(0, 2).
- * Font: i3TextAttrDX2::CreateEx (2017 i3SceneDx.dll 0x10105b40) sets lfHeight = i3Gfx::FontPointToPixel(10) = 13 at 96 dpi,
- * positive = cell height, so the Arial em is 13 * 2048 / 2288 = 11.6 px (GDI renders it at 12 ppem) and getTextHeight = 13.
- * The panel's top (188) sits 2 px under the Cross minimap frame (CBattleHUD_MiniMap 0x6fe500: 164x181 at 5,5, bottom 186).
- * [INFERIDO] 12 px CSS font (the 12 ppem GDI size), line pitch = getTextHeight + 1 = 14 px, colour white, word wrap rule of
- * i3TextNodeDX2's auto wrap (break at spaces, a word wider than the box breaks between characters).
- */
-export const MISSION_PANEL = {
-  sheet: "Hud.png", x: 4, w: 166,
-  top: { y: 188, h: 29, src: { x: 515, y: 148, w: 165, h: 29 } },
-  mid: { src: { x: 515, y: 179, w: 165, h: 27 } },
-  bottom: { h: 9, src: { x: 515, y: 209, w: 165, h: 29 } },
-  icon: { x: 10, w: 15, h: 16, src: { x: 515, y: 281, w: 14, h: 15 }, step: 17 },
-  text: { dx: 18, dy: 2, w: 138, font: 12, line: 14, gap: 6 },
-};
-/** Hud.i3i cell of a task state icon (0x6fccd0: u + 0x11 for 1, + 0x22 for 2) */
-export function missionIcon(state: 0 | 1 | 2): Rect {
-  const s = MISSION_PANEL.icon.src;
-  return { x: s.x + state * MISSION_PANEL.icon.step, y: s.y, w: s.w, h: s.h };
-}
-/**
- * Lines of an auto-wrapped text node (i3TextNodeDX2 setAutoWrapEnable + setSize(w, ...)): each "\n" starts a line, words go on
- * the line while it fits, a word wider than the box alone breaks between characters. Spaces are kept as written (the quest texts
- * have double spaces where an empty piece sits). `measure` = width in px of a string in the panel font [INFERIDO wrap rule].
- */
-export function wrapText(text: string, w: number, measure: (s: string) => number): string[] {
-  const out: string[] = [];
-  for (const para of text.split("\n")) {
-    let line = "";
-    for (const word of para.split(/(?<= )/)) { // words keep their trailing space
-      if (line && measure(line + word.trimEnd()) > w) { out.push(line.trimEnd()); line = ""; }
-      line += word;
-      // a word wider than the box on its own line: cut it between characters
-      while (measure(line.trimEnd()) > w && line.trimEnd().length > 1) {
-        let n = line.length - 1;
-        while (n > 1 && measure(line.slice(0, n)) > w) n--;
-        out.push(line.slice(0, n));
-        line = line.slice(n);
-      }
-    }
-    out.push(line.trimEnd());
-  }
-  return out;
-}
-export interface MissionPanelBox {
-  top: Rect; mid: Rect; bottom: Rect;
-  /** per task: state icon rect + its Hud.i3i cell, the text box and its wrapped lines (`y` = top of a `text.line` px tall line) */
-  rows: { icon: Rect; src: Rect; text: Rect; lines: { text: string; x: number; y: number }[] }[];
-}
-/**
- * Update 0x706ad0 laid out from the panel top `y`: middle piece from y + 29, row 0 at its top, each next row
- * (getTextHeight + 1) * lines + 6 lower; the middle as tall as the rows' total advance, the 9 px bottom right under it.
- */
-export function missionPanelBox(rows: { text: string; icon: Rect }[], y: number, measure: (s: string) => number): MissionPanelBox {
-  const P = MISSION_PANEL, T = P.text, x0 = P.icon.x;
-  const midY = y + P.top.h;
-  let ry = midY;
-  const out = rows.map((r) => {
-    const lines = wrapText(r.text, T.w, measure);
-    const tx = x0 + T.dx, ty = ry + T.dy;
-    const row = {
-      icon: { x: x0, y: ry, w: P.icon.w, h: P.icon.h }, src: r.icon,
-      text: { x: tx, y: ty, w: T.w, h: lines.length * T.line },
-      lines: lines.map((text, i) => ({ text, x: tx, y: ty + i * T.line })),
-    };
-    ry += T.line * lines.length + T.gap;
-    return row;
-  });
-  const h = ry - midY;
-  return {
-    top: { x: P.x, y, w: P.w, h: P.top.h },
-    mid: { x: P.x, y: midY, w: P.w, h },
-    bottom: { x: P.x, y: midY + h, w: P.w, h: P.bottom.h },
-    rows: out,
-  };
-}

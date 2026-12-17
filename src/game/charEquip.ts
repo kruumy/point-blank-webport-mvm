@@ -8,16 +8,14 @@
 // character's helmet slot falls back to its family Helmet, GetResNameHead 0x56b230 (case Helmet 0x56b302: the item's
 // res name, else "Helmet" 0x56b318) and the equip preload 0x56b590 ("Equip/%s/%s_%s.I3CHR" 0xb4cabc, every family 1..0x2a)
 // never branch on a character flag; the Cross pef has no PartsList / ResDftPartSkin (the 3.123 costume rule).
-// Pure three + fetch, no DOM: shared by src/game/charModel.ts (match: bots, remotes, local shadow) and the lobby
-// preview (src/lobby/screens/preview3d.ts). Equipment of match actors comes from BATTLE_RESPAWN_ACK 5138
-// (parts[0] head, parts[1] face, beret), recorded per actor id by watchRespawnEquip().
+// Pure three + fetch, no DOM: used by src/game/charModel.ts (bots, remotes, local shadow).
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { registerModelCompressedTextures } from "../render/compressedTex";
-import { noteActorEquip, type HeadEquip } from "./actorEquip";
+import type { HeadEquip } from "./actorEquip";
 
 export type { HeadEquip } from "./actorEquip";
-export { actorEquip, actorHasBeret, actorHasHelmet, actorHelmetDefense, actorHeadgearOn, clearActorEquip, noteActorEquip, noteBotEquip } from "./actorEquip";
+export { actorEquip, actorHasBeret, actorHasHelmet, actorHelmetDefense, actorHeadgearOn, noteActorEquip, noteBotEquip } from "./actorEquip";
 
 /** a GLB drawn on the head; at = [x, y, z, scale] on the attach node, absent = as exported */
 interface Piece { file: string; at?: [number, number, number, number] }
@@ -26,9 +24,9 @@ interface Piece { file: string; at?: [number, number, number, number] }
 interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string>; fits?: Record<string, Piece> }
 export interface EquipIndex {
   attach: string;
-  /** helmet = the chara's default helmet entry; null = a costume character with its own head (none). mask = its default
+  /** helmet = the chara's default helmet entry; null = a costume character with its own head (none); absent = helmet_default. mask = its default
    *  face item (V3.24 layout). family null = no item of the per-family kind fits it */
-  charas: Record<string, { family: string | null; helmet: string | null; fit?: string; mask?: string | null }>;
+  charas: Record<string, { family: string | null; helmet?: string | null; fit?: string; mask?: string | null }>;
   entries: Record<string, EquipEntry>;
   items: Record<string, { key: string; slot: "head" | "face" | "beret"; name3?: string }>;
 }
@@ -36,9 +34,6 @@ export interface EquipIndex {
 const BASE = "/assets/equip";
 let index: EquipIndex | null = null;
 let loading: Promise<EquipIndex | null> | null = null;
-
-/** Tests / Node: the parsed index (null = no accessories). */
-export function setEquipIndex(j: EquipIndex | null): void { index = j; loading = Promise.resolve(j); }
 
 export function loadEquipIndex(): Promise<EquipIndex | null> {
   return (loading ??= fetch(`${BASE}/index.json`)
@@ -67,7 +62,7 @@ export async function hatChoices(): Promise<HatChoices> {
   };
 }
 
-export const equipKey = (e: HeadEquip | null | undefined): string => `${e?.head ?? 0}/${e?.face ?? 0}/${e?.beret ?? 0}`;
+export const equipKey = (e: HeadEquip | null | undefined): string => `${e?.head ?? 0}/${e?.face ?? 0}/${e?.beret ?? 0}${e?.ownHelmet === false ? "/bare" : ""}`;
 
 interface Picked { helmet: Piece | null; mask: Piece | null; head: Piece | null }
 
@@ -88,7 +83,7 @@ function pick(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefine
   const helmetSlot = beret ?? (head?.replacesHelmet ? head : null);
   const mask = face ?? (head && !head.replacesHelmet ? head : null);
   // a mask on the head takes the default hat off (it clipped through the mask); a beret / hat item stays
-  const own = ch.helmet === null ? null : piece(ix.entries[ch.helmet] ?? ix.entries.helmet_default);
+  const own = ch.helmet === null || eq?.ownHelmet === false ? null : piece(ix.entries[ch.helmet ?? "helmet_default"] ?? ix.entries.helmet_default);
   return { helmet: helmetSlot?.p ?? (mask ? null : own), mask: mask?.p ?? (ch.mask ? piece(ix.entries[ch.mask]) : null), head: head?.p ?? null };
 }
 
@@ -202,27 +197,4 @@ export async function loadHelmetModel(charaName: string, eq: HeadEquip | null | 
   const file = ix ? helmetFile(ix, charaName, eq) : null;
   const t = file ? await template(file) : null;
   return t ? t.clone(true) : null;
-}
-
-// ---- match: equipment per actor from BATTLE_RESPAWN_ACK (the map lives in actorEquip.ts) --------------------------
-
-/** The part of RoomClient this needs (src/net/roomClient.ts onRespawnAck, src/net/metaGame.ts RespawnAck). */
-export interface RespawnAckSource {
-  onRespawnAck: ((a: { slot: number; parts: number[]; beret: number }) => void) | null;
-  /** USER_EQUIPMENT 3667 that arrived before the chain below existed */
-  replayEquip?(): void;
-}
-
-const watched = new WeakSet<object>();
-
-/** Chains the room's 5138 handler (once per room): records head/face/beret per actor (`slot<N>`, src/net/battle.ts slotId). */
-export function watchRespawnEquip(room: RespawnAckSource | null | undefined): void {
-  if (!room || watched.has(room)) return;
-  watched.add(room);
-  const prev = room.onRespawnAck;
-  room.onRespawnAck = (a) => {
-    prev?.(a);
-    noteActorEquip(`slot${a.slot}`, { head: a.parts[0] || 0, face: a.parts[1] || 0, beret: a.beret || 0 });
-  };
-  room.replayEquip?.();
 }

@@ -303,54 +303,6 @@ export interface HitEvent {
   origin: THREE.Vector3;
 }
 
-export interface ReloadEvent {
-  weapon: WeaponDef;
-  phase: "start" | "shell" | "end" | "cancel";
-  ammo: number;
-  reserve: number;
-  /** reload time actually used (ReloadTime / pbReloadScale; per shell for shell-by-shell weapons) */
-  reloadTime: number;
-}
-
-/**
- * Battle item effects that change handling (server CouponEffects; items 1600026/1600165 = QuickChangeWeapon,
- * 1600027/1600166 = QuickChangeReload). The exe reads them as CGameContext::IsUseFuncItemSlot(net, 7 | 8).
- */
-export interface PbItemEffects {
-  quickChangeWeapon?: boolean;
-  quickChangeReload?: boolean;
-  /** equipped beret of type 10 (chara+0xcdc, 0x622cc0): a 2nd x1.5 swap source (0xa0c3d0) */
-  beretQuickChange?: boolean;
-  /** equipped beret with fast reload (isUseFastReloadTime_CurrentBeret 0x613710): reload x1.25 before the item */
-  beretFastReload?: boolean;
-  /** respawn coupons (CouponEffects Respawn20/30/50/100): share of the respawn time cut, 0.2 / 0.3 / 0.5 / 1 */
-  respawnCut?: number;
-  /** Ammo Up coupons (CouponEffects Ammo40 / Ammo10): extra share of the reserve rounds, 0.4 / 0.1 */
-  ammoUp?: number;
-  /** HP Up 5% / 10% (CouponEffects HP5 / HP10): extra share of the character's max HP */
-  hpUp?: number;
-  /** Defense Up 5% / 10% / 20% / Vest 90% (CouponEffects Defense5/10/20/90): share of the damage taken removed */
-  defense?: number;
-  /** "Invisible +1 Seconds" (CouponEffects Invincible): extra spawn protection (s) */
-  invincibleExtra?: number;
-  /** Flashbang Protection (CouponEffects FlashProtect): the flash blinds for half the time */
-  flashProtect?: boolean;
-  /** Increase Grenade Slot (CouponEffects ExtraGrenade): one more grenade (a pair for dual grenades) */
-  extraGrenade?: boolean;
-  /** Increase Smoke Slot (CouponEffects ExtraThrowGrenade): one more throwable in the special slot */
-  extraSpecialThrow?: boolean;
-  /** bullet coupons (Hollow Point / Hollow Point Plus / Jack Hollow Point / Full Metal Jack): damage share added */
-  bulletDamageUp?: number;
-  /** bullet coupons: added to the weapon's helmet penetration (0..1) */
-  bulletPenetrateUp?: number;
-}
-
-export interface SwitchEvent {
-  from: WeaponDef | null;
-  to: WeaponDef;
-  slot: SlotIndex;
-}
-
 export interface WeaponHudSlot {
   slot: SlotIndex;
   id: number;

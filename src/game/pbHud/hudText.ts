@@ -1,7 +1,7 @@
-// i3TextNodeDX2 text boxes of the Cross HUD, shared by the DOM panels and the PNG check (dev/cross-hud.node.ts). No DOM here.
+// i3TextNodeDX2 text boxes of the Cross HUD, shared by the DOM panels. No DOM here.
 // Every HUD text of the Cross exe is a text node made by i3TextNodeDX2::Create(face, bufLen, size, weight, ...) then setPos /
 // setSize / SetAlign / SetColor. Faces: "Gunplay" (Font/Gunplay.ttf) for the numbers, the default font (0x4ada40 = "Arial") for
-// the rest (FONTS in lobby/ui/assets.ts).
+// the rest (FONTS in ui/assets.ts).
 //  - size: i3TextAttrDX2::CreateEx sets lfHeight = FontPointToPixel(size) = MulDiv(size, 96, 72), positive = the GDI cell height
 //    (ascent + descent), so the em is cell * unitsPerEm / (winAscent + winDescent) of the face.
 //  - SetAlign(x, y) (Cross i3SceneDx.dll 0x101040a0 stores +0x60 / +0x64; _ArrangeText 0x101041d0 reads them): x 1 = centre
@@ -37,15 +37,6 @@ export const cellPx = (size: number): number => Math.round((size * 96) / 72);
 export function emPx(face: I3Face, size: number): number {
   const m = FACE_METRICS[face];
   return (cellPx(size) * m.upm) / (m.asc + m.desc);
-}
-
-/** top-left of the (single line) text and its baseline, for a text `textW` px wide: _ArrangeText 0x101041d0 */
-export function textOrigin(t: I3Text, textW: number): { x: number; top: number; baseline: number; em: number; cell: number } {
-  const cell = cellPx(t.size), em = emPx(t.face, t.size), m = FACE_METRICS[t.face];
-  const tw = Math.trunc(textW);
-  const x = t.ax === 1 ? t.x + (t.w >> 1) - (tw >> 1) : t.ax === 2 ? t.x + t.w - tw : t.x;
-  const top = t.ay === 1 ? t.y + (t.h >> 1) - (cell >> 1) : t.ay === 2 ? t.y + t.h - cell : t.y;
-  return { x, top, baseline: top + (m.asc * em) / m.upm, em, cell };
 }
 
 /** CSS of a text node box: the browser lays the line out with the same em / cell and the same alignment */

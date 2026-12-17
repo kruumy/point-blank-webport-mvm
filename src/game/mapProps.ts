@@ -2,7 +2,6 @@ import * as THREE from "three";
 import type { GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { cloneGltf, loadGltfShared } from "../levelCache";
-import type { ObjectiveSide } from "./objectives.ts";
 import { createPbMtl, pbCharaMaterial, pbWorldMaterial, queryLightVolume, type PbMtl } from "../render/pbLighting";
 
 /**
@@ -111,8 +110,8 @@ export interface PropInstanceJson {
   quat: [number, number, number, number];
   scale: [number, number, number];
   net?: PropNet;
-  /** Destroy objective: the colour of the side that defends it (blue = CT, red = FR); see objectives.ts */
-  objective?: ObjectiveSide;
+  /** Destroy mode objective (Transformer, helicopter): never breaks here */
+  objective?: "red" | "blue";
 }
 
 /** CLadderTrigger box of the map (export-props.mjs `ladders`): centre, rotation, full size, climb axis (world) */
@@ -134,8 +133,6 @@ export interface MapProp {
   matrix: THREE.Matrix4;
   /** server object (MapStructure.xml) when the instance maps onto one */
   net: PropNet | null;
-  /** Destroy objective (Transformer / helicopter_uh60, Helispot heli): never breaks by a local hit, its life is the server's bar */
-  objective: ObjectiveSide | null;
   /** current life, starts at the .i3Obj life (server Life overrides when mapped and >= 0) */
   life: number | null;
   colliders: RAPIER.Collider[];
@@ -159,7 +156,6 @@ export interface LoadedMapProps {
   group: THREE.Group;
   props: MapProp[];
   ladders: MapLadder[];
-  debugMeshes: THREE.Mesh[];
   /** damage to the breakable prop owning this collider handle; null when the collider is not a breakable prop */
   damage(handle: number, dmg: number): PropHit | null;
   /** explosion at `pos`: every intact breakable prop whose centre is within `radius` takes dmg * (1 - slope * d / radius); slope 1 = linear [INFERIDO], the C4 passes its 0.01 */
@@ -182,10 +178,6 @@ export interface LoadedMapProps {
   claimPanes(vertices: Float32Array, indices: Uint32Array, register: (c: RAPIER.Collider, triangles: number) => void): Uint32Array;
   /** break a prop by index (the same break another player made); no-op when already broken */
   breakIndex(index: number): void;
-  /** a bullet hit an objective (prop.objective) of the enemy side: game.ts sends it to the match host (ObjectType.Object) */
-  onObjectiveHit: ((p: MapProp, dmg: number) => void) | null;
-  /** the server's bar of an objective (5167 GENERATOR_INFO): 0 breaks it (effect + sound, onBreak remote) */
-  setObjectiveLife(index: number, life: number): void;
   /** called once per prop the moment it breaks (effect + sound); `remote` = came from breakIndex */
   onBreak: ((p: MapProp, remote: boolean) => void) | null;
 }
@@ -322,12 +314,9 @@ export async function loadMapProps(
   /** intact-state sounds: `t` = clock time of the next play, `every` = replay period (loop: the clip length, cycle: the generator's) */
   const ambient: { prop: MapProp; s: PropSound; t: number; every: number; cycle: boolean }[] = [];
   let clock = 0;
-  const debugMeshes: THREE.Mesh[] = [];
-  const debugMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true });
-  const boxGeo = new THREE.BoxGeometry(2, 2, 2);
 
   /** Rapier colliders of an NX collision description placed by matrix M (boxes, or the visual triangles of `meshes`). */
-  const buildColliders = (col: PropObjectDef["collision"], M: THREE.Matrix4, meshes: MeshSnap[], name: string, debug: THREE.Mesh[] | null): RAPIER.Collider[] => {
+  const buildColliders = (col: PropObjectDef["collision"], M: THREE.Matrix4, meshes: MeshSnap[], name: string): RAPIER.Collider[] => {
     const colliders: RAPIER.Collider[] = [];
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scl = new THREE.Vector3();
     M.decompose(pos, rot, scl);
@@ -338,13 +327,6 @@ export async function loadMapProps(
         const h = new THREE.Vector3(...b.half).multiply(new THREE.Vector3(Math.abs(scl.x), Math.abs(scl.y), Math.abs(scl.z)));
         const desc = RAPIER_MOD.ColliderDesc.cuboid(h.x, h.y, h.z).setTranslation(c.x, c.y, c.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
         colliders.push(world.createCollider(desc, body));
-        if (debug) {
-          const dbg = new THREE.Mesh(boxGeo, debugMat);
-          dbg.matrixAutoUpdate = false;
-          dbg.matrix.compose(c, q, h);
-          dbg.visible = false;
-          debug.push(dbg);
-        }
       }
     } else if (col?.kind === "visual") {
       // [RECRIADO] convex NX shape not decoded: the visual triangles are the collider
@@ -421,17 +403,16 @@ export async function loadMapProps(
         }
       }
 
-      const colliders = buildColliders(def?.collision, M, snaps, p.name, debugMeshes);
+      const colliders = buildColliders(def?.collision, M, snaps, p.name);
 
       const serverLife = p.net && p.net.life >= 0 ? p.net.life : null;
       const index = order.get(p)!;
       props[index] = {
         index,
         name: p.name,
-        def: def ?? { id, life: null, stateCount: null, breakable: false, states: [] },
+        def: def ? { ...def, breakable: def.breakable && !p.objective } : { id, life: null, stateCount: null, breakable: false, states: [] },
         matrix: M,
         net: p.net ?? null,
-        objective: p.objective ?? null,
         life: serverLife ?? def?.life ?? null,
         colliders,
         panes: [],
@@ -443,13 +424,13 @@ export async function loadMapProps(
     });
   }
 
-  for (const pr of props) if (pr.def.breakable || pr.objective) for (const c of pr.colliders) byHandle.set(c.handle, pr);
+  for (const pr of props) if (pr.def.breakable) for (const c of pr.colliders) byHandle.set(c.handle, pr);
 
   // world-space boxes (inverse matrix + half extents + PANE_MARGIN) of the breakable box-collision props, for claimPanes
   const boxProps: { prop: MapProp; boxes: { inv: THREE.Matrix4; half: THREE.Vector3 }[] }[] = [];
   for (const pr of props) {
     const col = pr.def.collision;
-    if (!pr.def.breakable || pr.objective || col?.kind !== "boxes") continue;
+    if (!pr.def.breakable || col?.kind !== "boxes") continue;
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scl = new THREE.Vector3();
     pr.matrix.decompose(pos, rot, scl);
     boxProps.push({ prop: pr, boxes: col.boxes.map((b) => ({
@@ -502,7 +483,7 @@ export async function loadMapProps(
     group.add(o);
     brokenObj.set(pr, o);
     // the broken state's own collision (glass: none)
-    pr.colliders = buildColliders(st.collision, pr.matrix, brokenSnaps.get(pr.def.id) ?? [], pr.name, null);
+    pr.colliders = buildColliders(st.collision, pr.matrix, brokenSnaps.get(pr.def.id) ?? [], pr.name);
   };
 
   const unbreak = (pr: MapProp) => {
@@ -514,7 +495,7 @@ export async function loadMapProps(
     if (pr.object3d) pr.object3d.visible = true;
     const ctx = defCtx.get(pr.def.id);
     if (pr.instanced && ctx) pr.instanced.meshes.forEach((im, k) => { im.setMatrixAt(pr.instanced!.index, tmp.multiplyMatrices(pr.matrix, ctx.meshes[k].matrixWorld)); im.instanceMatrix.needsUpdate = true; });
-    pr.colliders = buildColliders(pr.def.collision, pr.matrix, ctx?.meshes ?? [], pr.name, null);
+    pr.colliders = buildColliders(pr.def.collision, pr.matrix, ctx?.meshes ?? [], pr.name);
     for (const c of pr.colliders) byHandle.set(c.handle, pr);
   };
 
@@ -530,16 +511,7 @@ export async function loadMapProps(
   };
 
   const api: LoadedMapProps = {
-    group, props, ladders: json.ladders?.list ?? [], debugMeshes, onBreak: null, onObjectiveHit: null,
-    setObjectiveLife(index, life) {
-      const pr = props[index];
-      if (!pr?.objective || pr.broken) return;
-      pr.life = Math.max(0, life);
-      if (pr.life > 0) return;
-      breakProp(pr);
-      api.onBreak?.(pr, true); // the break effect + sound; remote = true: the bar came from the server, nothing to send
-    },
-    onAmbient: null,
+    group, props, ladders: json.ladders?.list ?? [], onBreak: null, onAmbient: null,
     update(dt) {
       for (const m of mixers) m.update(dt);
       clock += dt;
@@ -552,7 +524,6 @@ export async function loadMapProps(
     },
     damage(handle, dmg) {
       const pr = byHandle.get(handle);
-      if (pr?.objective) { api.onObjectiveHit?.(pr, dmg); return { prop: pr, broke: false }; } // the life is the server's bar (setObjectiveLife)
       return pr ? hurt(pr, dmg) : null;
     },
     claimPanes(vertices, indices, register) {
@@ -607,7 +578,7 @@ export async function loadMapProps(
     },
     blast(pos, radius, dmg, slope = 1) {
       for (const pr of props) {
-        if (!pr.def.breakable || pr.broken || pr.objective) continue;
+        if (!pr.def.breakable || pr.broken) continue;
         const d = pr.center.distanceTo(pos);
         if (d < radius) hurt(pr, Math.round(dmg * (1 - slope * d / radius)));
       }
@@ -615,8 +586,7 @@ export async function loadMapProps(
     reset() {
       for (const a of ambient) if (a.cycle) a.t = clock + a.s.t; // the repeating generators restart with the round [INFERIDO]
       for (const pr of props) {
-        if (!pr.broken) { if (pr.objective) pr.life = pr.net?.life ?? pr.life; continue; } // a damaged objective's bar starts over
-        unbreak(pr);
+        if (pr.broken) unbreak(pr);
       }
       buildPanes();
     },

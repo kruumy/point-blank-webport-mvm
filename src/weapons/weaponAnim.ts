@@ -213,7 +213,6 @@ export class WeaponAnimator {
   syncExt(on: boolean): void {
     if (!this.extBusy && on !== this._ext) this.setExt(on, false);
   }
-  get ext(): boolean { return this._ext; }
   setExt(on: boolean, animate: boolean, duration?: number): void {
     if (on === this._ext && !this.extOffPending) return;
     this.extBusy = animate;
@@ -273,10 +272,6 @@ export class WeaponAnimator {
   state(kind: WeaponAnimKind): { clip: THREE.AnimationClip; dur: number; left?: boolean } | null {
     const k = this.stateKey(kind);
     return k ? this.set.states[k] : null;
-  }
-
-  has(kind: WeaponAnimKind): boolean {
-    return !!this.state(kind);
   }
 
   private start(kind: WeaponAnimKind, speed: number, driven: boolean): boolean {

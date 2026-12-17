@@ -128,11 +128,6 @@ export function pbFallK(c: PbCharacter): number {
   return c.jumpHeight / (th * th);
 }
 
-/** Ground push while standing on the floor: UpdateJumping 0x7efaa6 sets the move Y to -0.1 per frame. The web player
- * uses gameplay/kcc.ts KCC_GROUND_PUSH instead: Rapier sweeps the push and the side move together (PhysX splits them),
- * and 0.1 m down per frame blocked the autostep on every stair riser. */
-export const PB_GROUND_PUSH = -0.1;
-
 /** Fall damage needs more than 0.1 s of fall (0x7ef615) besides the height rule (_CalcFallingDamage 0x7f0ec0). */
 export const PB_FALL_DAMAGE_MIN_TIME = 0.1;
 

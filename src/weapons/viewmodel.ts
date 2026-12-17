@@ -6,13 +6,12 @@ import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { loadLodFirst } from "../assetLod";
 import { jsonOnce } from "../jsonOnce";
 import type { Family, WeaponDef } from "./types";
-import { createWeaponModel, type WeaponModelInstance } from "./worldModel";
+import { BAREFIST_ID, createWeaponModel, type WeaponModelInstance } from "./worldModel";
 import type { WeaponAnimator } from "./weaponAnim";
 import { PB_VIEWER_MTL, pbCharaMaterial } from "../render/pbLighting";
 import { PB_FPS_CAMERA, pbLive } from "../gameplay/pbConfig";
 import { resolveChara } from "../game/loadout";
 import { dualClip } from "../game/charAnimLib";
-import { BAREFIST_ID } from "../game/respawnSelect";
 import { DUAL_GRENADE_TIMES, isDualGrenade, throwKind, throwableBaseId } from "./throwables";
 
 // First-person weapon.
@@ -353,11 +352,6 @@ class ArmsRig {
     return x ? (x.s.dur > 0 ? x.s.dur : x.c.duration) : null;
   }
 
-  has(kind: "reload" | "change"): boolean {
-    if (this.pb) return !!this.st(kind === "reload" ? "LoadMagazine" : "Change");
-    return !!(kind === "reload" ? this.find(/(^|\/)Reload(_A)?$/i) : this.find(/(^|\/)Change$/i));
-  }
-
   /** Class clips of the arms GLB (fallback while / when the weapon's PB tables are not available). */
   setClass(cls: ArmsClass): void {
     this.cls = cls;
@@ -674,8 +668,6 @@ class ArmsRig {
   }
 }
 
-const animLog = typeof location !== "undefined" && new URLSearchParams(location.search).has("animlog");
-
 export class Viewmodel {
   readonly group = new THREE.Group();
   private holder = new THREE.Group();
@@ -692,11 +684,9 @@ export class Viewmodel {
   private rigWeaponL: THREE.Object3D | null = null;
   /** FXLaserSightDummy of the mounted model (laser.ts beam), null when absent */
   laserDummy: THREE.Object3D | null = null;
-  private base: string;
   private family: Family = "AR";
   private semi = false;
   private burst = false;
-  private aimingNow = false;
   private token = 0;
   private anim1pv = "";
   private rig: ArmsRig | null = null;
@@ -729,8 +719,7 @@ export class Viewmodel {
   throwTotal = 1;
   hidden = false;
 
-  constructor(camera: THREE.Camera, base: string) {
-    this.base = base;
+  constructor(camera: THREE.Camera) {
     this.group.add(this.holder);
     camera.add(this.group);
     this.group.renderOrder = 10;
@@ -752,7 +741,6 @@ export class Viewmodel {
       if (this.rig) { this.holder.remove(this.rig.root); this.rigActive = false; this.rigWeapon = null; }
       this.rig = new ArmsRig(a);
       this.anim1pv = a.anim1pv;
-      if (animLog) this.rig.onClip = (n) => console.info(`[anim] 1pv: ${n}`);
       this.holder.add(this.rig.root);
       this.rig.root.visible = false;
       if (this.lastDef) this.setWeapon(this.lastDef, this.observing, this.noDraw); // observing: the rebuilt arms of the new target must mount too
@@ -770,11 +758,6 @@ export class Viewmodel {
   }
 
   private lastDef: WeaponDef | null = null;
-
-  /** Name of the 1PV clip currently dominant ("" in procedural mode). */
-  get activeClip(): string {
-    return this.rigActive && this.rig ? this.rig.current : "";
-  }
 
   /** Bomb Mission C4: hold the plant (Install clip on the arms) / release */
   plantHold(on: boolean): void {
@@ -828,7 +811,6 @@ export class Viewmodel {
     const bare = w.id === BAREFIST_ID;
     void Promise.all([model, pbP]).then(([inst, pb]) => {
       if (tok !== this.token) return;
-      if (animLog) console.info(`[anim] 1pv ${w.id} ${w.name}: ${pb ? pb.ai : `class clips (${cls})`}`);
       if ((inst || bare) && wantRig && this.rig?.hand && (cls || pb)) this.mountRig(inst, cls ?? "assault", pb);
       else if (inst && !grenade) this.mountWeaponOnly(inst);
       else if (keepRig) this.detachCurrent(); // nothing to show on the arms
@@ -1322,7 +1304,6 @@ export class Viewmodel {
       this.wAnim = a;
       a?.syncExt(this.extWanted);
       this.resumeShot("gun");
-      if (a && animLog) console.info(`[anim] weapon ${a.set.id}: ${Object.keys(a.set.states).join(", ")}`);
     });
   }
 
@@ -1407,11 +1388,6 @@ export class Viewmodel {
       const want = a.leftHand && rig.handL ? rig.handL : rig.hand;
       if (want && w.parent !== want) want.add(w);
     }
-  }
-
-  /** clip of the weapon's running state ("" = Idle / none) - headless validation */
-  get weaponClip(): string {
-    return this.wAnim?.current ?? "";
   }
   /** the weapon's animator (headless render / tests) */
   get weaponAnimator(): WeaponAnimator | null {

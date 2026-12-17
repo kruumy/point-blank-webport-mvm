@@ -1,4 +1,3 @@
-import type { Vec3 } from "../game/netAdapter";
 import type { Chan, KeyVals } from "./scene";
 
 /** [RECRIADO] the dope sheet's rows (Blender's action editor): a double-click adds `make` for `add` s, a moved block leaves `rest` */

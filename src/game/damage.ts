@@ -29,12 +29,6 @@ export const ZoneMultiplier: Record<HitZone, number> = {
 };
 
 /**
- * PB soldiers have no armor points. CalcDamage's percent term info.f10 is the thickness of the wall a bullet went through
- * (_CalcHitChara 0x60c904, src/weapons/penetration.ts), not a vest.
- */
-export const VEST_ABSORB = 0;
-
-/**
  * PLACEHOLDER DPD_Rate for callers that do not pass the weapon's own value (game.ts botFire / weaponAdapter
  * non-final hits call rangeFalloff(distance, range)). 0.35 = K-2. Pass WeaponStat.pb.dpdRate to be exact.
  */
@@ -54,28 +48,7 @@ export interface DamageRequest {
   falloff?: number;
   /** base already is the final damage from src/weapons (pbHitDamage, helmet roll included): only the helmet pop applies */
   preScaled?: boolean;
-  /** the battle room's rule and type (ruleDamage); undefined = no rule */
-  room?: RoomRule;
   now: number;
-}
-
-/** The room a battle runs in: Rules.xml rule (MapRules) and room type (RoomCondition). */
-export interface RoomRule { rule: number; roomType: number }
-
-/** MapRules (matchCore.ts) and RoomCondition.DeathMatch: the Cross Deathmatch rules that change the damage. [INFERIDO] values */
-export const RULE_HEADHUNTER = 32;
-export const RULE_CHAOS = 80;
-export const ROOM_DEATHMATCH = 4;
-
-/**
- * Damage of a hit under the room rule (matchCore.ts damage branch, same numbers): HeadHunter = 1 unless it is a headshot,
- * Chaos = 200. Only Deathmatch rooms. Shared by every client path that lands damage (computeDamage).
- */
-export function ruleDamage(room: RoomRule | undefined, damage: number, headshot: boolean): number {
-  if (!room || room.roomType !== ROOM_DEATHMATCH) return damage;
-  if (room.rule === RULE_HEADHUNTER) return headshot ? damage : 1;
-  if (room.rule === RULE_CHAOS) return 200;
-  return damage;
 }
 
 export interface DamageResult {
@@ -201,10 +174,6 @@ export function computeDamage(req: DamageRequest): DamageResult {
     if (hit.helmetBlocked) t.helmetProtectUntil = req.now + HELMET_PROTECTION_TIME;
     dmg = hit.helmetBlocked ? hit.damage : pbCalcDamage(req.zone === "head" ? HEAD_HIT_DAMAGE : req.base * ZoneMultiplier[req.zone], req.falloff ?? 1);
   }
-  // Defense Up coupons of the target (Actor.defense, local player only) [INFERIDO: damage x (1 - N%), at least 1]
-  if (dmg > 0 && t.defense) dmg = Math.max(1, Math.round(dmg * (1 - t.defense)));
-  // the room rule replaces the damage, but a helmet that stopped the hit still stops it
-  if (!helmetBlocked) dmg = ruleDamage(req.room, dmg, req.zone === "head");
   if (dmg <= 0) return { dealt: 0, killed: false, headshot: req.zone === "head", blocked: false, helmetBlocked };
   t.hp = Math.max(0, t.hp - dmg);
   const killed = t.hp <= 0;
