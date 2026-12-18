@@ -2,7 +2,7 @@
 // HelmetProtection.wav plays when a headshot is blocked by the helmet.
 import * as THREE from "three";
 import { sfxGain } from "../gameplay/settings";
-import { soundInfo } from "../gameplay/soundMix";
+import { audioContext, soundInfo } from "../gameplay/soundMix";
 import { loadClip } from "../audioUrl";
 
 // Decoded once on three's shared AudioContext (same pattern as charSfx.ts): no `new Audio` + network request per hit.
@@ -28,7 +28,7 @@ function play(url: string, volume: number): void {
   void clip(url).then((buf) => {
     if (!buf) return;
     try {
-      const ctx = THREE.AudioContext.getContext();
+      const ctx = audioContext();
       if (ctx.state === "suspended") void ctx.resume();
       const src = ctx.createBufferSource();
       src.buffer = buf;

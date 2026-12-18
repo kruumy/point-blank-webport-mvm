@@ -206,7 +206,7 @@ export function loadDetailTexture(pngUrl: string): Promise<THREE.Texture | null>
     const dds = supported
       ? fetch(pngUrl.replace(/\.png$/i, ".dds")).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b && parseDds(b)) || null).catch(() => null)
       : Promise.resolve(null);
-    p = dds.then(
+    p = dds.then<THREE.Texture | null>(
       (t) =>
         t ??
         new THREE.TextureLoader().loadAsync(pngUrl).then((x) => {

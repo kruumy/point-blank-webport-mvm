@@ -10,7 +10,7 @@ Based on [jgenoss/point-blank-webport](https://github.com/jgenoss/point-blank-we
 
 ## Setup
 
-You need [Node.js](https://nodejs.org) 22.18 or newer, your own copy of the Point Blank Cross client, and ffmpeg on `PATH` to render movies.
+You need [Node.js](https://nodejs.org) 22.18 or newer, your own copy of the Point Blank Cross client, and ffmpeg 6 or newer with libvorbis on `PATH` or in `FFMPEG` (the extract converts the sounds with it, and the theater renders movies with it).
 
 ```sh
 git clone https://github.com/kruumy/point-blank-webport-mvm point-blank-webport

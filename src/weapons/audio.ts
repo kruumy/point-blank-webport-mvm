@@ -439,7 +439,7 @@ export class WeaponAudio extends SfxCatalog {
       if (!voice) return;
       a.setBuffer(buf);
       if (p) this.scene.add(a);
-      a.onEnded = () => { a.isPlaying = false; end(); };
+      a.onEnded = () => { THREE.Audio.prototype.onEnded.call(a); end(); };
       a.play();
       if (o.key) this.keyed.set(o.key, entry);
     });

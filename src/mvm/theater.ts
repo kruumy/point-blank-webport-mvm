@@ -27,6 +27,7 @@ import { animSkelFor, charaChoices, charaNameFor, preloadCharacters, type CharVi
 import { DEATH_ASPECT, deathParts, deathPreview, disposeDeathPreview, type DeathPreview } from "./deathPicker";
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
+import { audioContext } from "../gameplay/soundMix";
 import { pbBotSpeed } from "../game/botMove";
 import { actorEquip, hatChoices, type HatChoice, type HatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
@@ -1758,7 +1759,7 @@ export class Theater {
     const { jobs, camera: camJob } = await start.json() as { jobs: { id: string; file: string }[]; camera: string | null };
     const camKeys: AeCameraKey[] = [];
     const { renderer, camera } = this.host;
-    const ratio = renderer.getPixelRatio(), audio = THREE.AudioContext.getContext();
+    const ratio = renderer.getPixelRatio(), audio = audioContext();
     this.rendering = true;
     this.pathViz.visible = false;
     this.setOutline(null); // the selection is the editor's: the frames are drawn without it (frame() puts it back afterwards)

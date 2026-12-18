@@ -70,7 +70,7 @@ export class CharSfx {
       if (!voice) return;
       a.setBuffer(buf);
       if (!own) this.scene.add(a);
-      a.onEnded = () => { a.isPlaying = false; end(); };
+      a.onEnded = () => { THREE.Audio.prototype.onEnded.call(a); end(); };
       a.play();
     };
     const buf = decoded.get(rel);

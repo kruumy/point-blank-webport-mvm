@@ -221,7 +221,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const passOk = (p: Pass) => /^[a-z]+(-[a-z]+){0,3}$/.test(p.name) && p.name.length <= 40 && Object.hasOwn(BYTES_PER_PIXEL, p.input) && typeof p.alpha === "boolean" && typeof p.delta === "boolean";
       if (!codec || !ok(o.w, 16, 7680) || !ok(o.h, 16, 4320) || o.w % 2 || o.h % 2 || !ok(o.fps, 1, 1000) || !safe(o.name)
         || typeof o.camera !== "boolean" || !Array.isArray(o.passes) || !ok(o.passes.length, o.camera ? 0 : 1, 8) || !o.passes.every(passOk) || new Set(o.passes.map((p) => p.name)).size !== o.passes.length) return send(res, 400, { error: "bad render settings" });
-      if (o.passes.length && spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
+      if (o.passes.length && spawnSync(FFMPEG, ["-version"], { stdio: "ignore" }).error) return send(res, 503, { error: "ffmpeg not found" });
       mkdirSync(DIRS.movies, { recursive: true });
       const fileOf = (n: number, p: Pass) => join(DIRS.movies, `${o.name}${n}${p.name === "default" ? "" : `_${p.name}`}.${codec.ext}`);
       // a number any file of an earlier or running render holds is taken, whatever its passes were: one number, one render, never overwritten
@@ -241,7 +241,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         // a matte survives only in the 4444 profiles' alpha plane
         const args = p.alpha && codec.args.includes("yuv444p10le") ? codec.args.map((a) => (a === "yuv444p10le" ? "yuva444p10le" : a)) : codec.args;
         // the page sends the rows top first (flipped on the GPU)
-        const proc = spawn("ffmpeg", ["-y", "-f", "rawvideo", "-pix_fmt", p.input, "-s", `${o.w}x${o.h}`, "-r", String(o.fps), "-i", "-",
+        const proc = spawn(FFMPEG, ["-y", "-f", "rawvideo", "-pix_fmt", p.input, "-s", `${o.w}x${o.h}`, "-r", String(o.fps), "-i", "-",
           ...args, "-r", String(o.fps), file]);
         const job: Job = { proc, file, log: "", done: new Promise((ok) => { proc.on("close", (c) => ok(c ?? -1)); proc.on("error", () => ok(-1)); }), next: 0, pending: new Map(), writing: false, drained: Promise.resolve(),
           size, prev: p.delta ? new Uint8Array(size) : null, camera };
@@ -318,8 +318,10 @@ function drainFrames(job: Job): void {
   })();
 }
 
+const FFMPEG = process.env.FFMPEG || "ffmpeg";
+
 /** [RECRIADO] Dev-server half of the movie maker (src/mvm): demos on disk under mvm/, and the offline render piped into the
- * user's own ffmpeg (on PATH). Local only (Vite dev server); nothing here runs in a production build. */
+ * user's own ffmpeg (FFMPEG, else PATH). Local only (Vite dev server); nothing here runs in a production build. */
 export function mvmServer(): Plugin {
   return {
     name: "pb-mvm",

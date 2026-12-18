@@ -11,6 +11,9 @@ import * as THREE from "three";
 import { SOUND_RSC } from "../gameData.ts";
 import { onSettings, sfxGain } from "./settings.ts";
 
+/** three's shared AudioContext, the one every AudioListener plays on (@types/three types getContext() as its own wrapper class) */
+export const audioContext = (): AudioContext => THREE.AudioContext.getContext() as unknown as AudioContext;
+
 export interface SoundInfo {
   /** FMOD min distance (m): full volume inside it */
   min: number;
@@ -67,7 +70,7 @@ export function gain3D(info: SoundInfo, d: number): number {
 // 0x1040000), so the effects gauge drives weapons, steps, voices, radio, announcer and UI alike; only the BGM stream is
 // type 0x10000 (0x69a648). Web: one GainNode between every game sound and the speakers, live on every settings change.
 let bus: GainNode | null = null, busCtx: BaseAudioContext | null = null;
-export function effectsBus(ctx: BaseAudioContext = THREE.AudioContext.getContext()): GainNode {
+export function effectsBus(ctx: BaseAudioContext = audioContext()): GainNode {
   if (bus && busCtx === ctx) return bus;
   busCtx = ctx;
   const b = (bus = ctx.createGain());

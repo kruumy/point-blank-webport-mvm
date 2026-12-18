@@ -142,7 +142,7 @@ type Bytes = Uint8Array<ArrayBuffer>;
 
 /** [RECRIADO] effects' alpha as coverage: alpha-blended (smoke) covers, additive (flashes) adds light at 0; returns the undo (shared materials) */
 function fxCoverage(roots: readonly THREE.Object3D[]): () => void {
-  const saved = new Map<THREE.Material, [THREE.Blending, THREE.BlendingSrcFactor, THREE.BlendingDstFactor, number | null, number | null]>();
+  const saved = new Map<THREE.Material, [THREE.Blending, THREE.BlendingSrcFactor, THREE.BlendingDstFactor, THREE.BlendingSrcFactor | null, THREE.BlendingDstFactor | null]>();
   for (const root of roots) root.traverse((o) => {
     const m = (o as THREE.Mesh).material;
     if (!(o.layers.mask & (1 << FX_LAYER)) || !(m instanceof THREE.Material) || !m.transparent || saved.has(m)) return;
