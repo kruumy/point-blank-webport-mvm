@@ -273,6 +273,8 @@ const CAMERA_SWATCH = svg(`<rect width="30" height="20" fill="#20242b"/><path d=
 /** layers only first person draws: his gun and his HUD */
 const povOnly = (p: PassName) => p === "viewmodel" || p === "hud";
 const LINK = `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 9.5l3-3M7 4.5l1.3-1.3a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.3 1.3a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8"/></svg>`;
+/** a padlock: shut while the in / out points follow the campath */
+const lockIcon = (shut: boolean) => `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="${shut ? "M5 7.5V5.2a3 3 0 0 1 6 0v2.3" : "M5 7.5V5.2a3 3 0 0 1 5.9-.8"}"/><rect x="3" y="7.5" width="10" height="6.5" rx="1.5" fill="currentColor" stroke="none"/></svg>`;
 const EYE = `<svg viewBox="0 0 16 16" width="15" height="15"><path d="M1 8s2.6-4.6 7-4.6S15 8 15 8s-2.6 4.6-7 4.6S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2.1" fill="currentColor"/></svg>`;
 const CODECS: [string, string][] = [["prores4444xq", "ProRes 4444 XQ"], ["prores4444", "ProRes 4444"], ["prores422hq", "ProRes 422 HQ"],
   ["prores422", "ProRes 422"], ["prores422lt", "ProRes 422 LT"]];
@@ -328,7 +330,11 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .spop[hidden]{display:none}#mvm .spop b{font-size:18px;font-weight:600}#mvm .spop input{width:100%;margin:2px 0}
 #mvm .sticks{position:relative;height:16px;margin:0 8px;font-size:11px}#mvm .sticks button{position:absolute;transform:translateX(-50%);padding:0 3px;border:0;background:none;color:var(--mu)}
 #mvm .sticks button:hover{color:var(--tx)}
-#mvm .range{display:flex;gap:14px;color:var(--mu)}#mvm .range b{color:var(--tx);font-weight:400}
+#mvm .range{display:flex;align-items:center;gap:14px;color:var(--mu)}#mvm .range b{color:var(--tx);font-weight:400}#mvm .range.locked b{color:var(--mu)}
+#mvm .lk{display:grid;place-items:center;padding:0 6px;color:var(--mu)}#mvm .range .lk{width:22px;height:20px;padding:0;border-color:transparent;background:none}#mvm .range .lk:hover{color:var(--tx)}
+#mvm .lk.on,#mvm .range .lk.on{color:var(--am);background:var(--amd);border-color:#c47f12}
+#mvm .rng button[disabled]{opacity:.4;cursor:default}#mvm .rng button[disabled]:hover{background:var(--bg2)}#mvm .lk.pend{opacity:.55}#mvm .fitlk{display:flex}#mvm .fitlk>button:first-child{border-radius:4px 0 0 4px}#mvm .fitlk>.lk{margin-left:-1px;border-radius:0 4px 4px 0}
+#mvm .sect .lkd{display:inline-flex;align-items:center;gap:4px;color:var(--am)}
 #mvm .tracks{display:grid;grid-template-columns:96px minmax(0,1fr)}
 #mvm .lanes{display:grid;grid-template-rows:18px 1fr;color:var(--mu);font-size:11.5px}
 #mvm .lanes span{display:flex;align-items:center;gap:6px;border-top:1px solid var(--ln)}#mvm .lanes span:first-child{border:0}
@@ -480,6 +486,8 @@ export class Theater {
   private walkTo: { pace: "walk" | "run" | "crouch" } | null = null;
   // an undo mid in / out drag would be overwritten by the drag's next move
   private rangeDrag = false;
+  /** the in / out points follow the campath's first and last node after every edit; setting them by hand waits for an unlock */
+  private lockRange = false;
   // a timeline node drag indexes into the keys an undo would swap out
   private keyDrag = false;
   // cached: drawBar runs at 20 Hz and the graph samples the spline once per pixel
@@ -906,7 +914,7 @@ export class Theater {
   /** the camera work a save writes beside the scene */
   private stage() { return { track: this.camTrack, markers: this.markers }; }
   /** what undo restores: the camera work, the campath and the in / out points (these are never saved) */
-  private undoState(): string { return JSON.stringify({ ...this.stage(), keys: this.path.keys, in: this.inPt, out: this.outPt }); }
+  private undoState(): string { return JSON.stringify({ ...this.stage(), keys: this.path.keys, in: this.inPt, out: this.outPt, lock: this.lockRange }); }
   /** the selection now, for an undo step */
   private picksNow(): Picks {
     return { actor: this.actorSel, multi: [...this.actorMulti], keys: [...this.dsKeys], blocks: [...this.dsBlocks], sel: this.sel,
@@ -933,12 +941,20 @@ export class Theater {
   }
   /** after it: an edit that changed nothing (a node clicked, a handle grabbed and let go) leaves no step */
   private snapEnd(): void {
+    if (this.locked()) { this.inPt = this.path.start; this.outPt = this.path.end; }
     const top = this.undoStack.at(-1);
     if (top && "cam" in top && top.cam === this.undoState()) { this.undoStack.pop(); this.redoStack = this.redoKept; }
     this.redoKept = [];
     this.showSave();
   }
   private edit(fn: () => void): void { this.snap(); fn(); this.snapEnd(); }
+  /** the lock in effect: on, with a path of two nodes or more to fit to (before that, in / out stay free) */
+  private locked(): boolean { return this.lockRange && this.path.keys.length > 1; }
+  /** the padlock that ties the in / out points to the campath (in the transport bar and the Render tab) */
+  private lockButton(): string {
+    const title = !this.lockRange ? "Lock in / out to the campath: they follow its first and last node" : this.locked() ? "In / out follow the campath's first and last node · click to unlock" : "Locked: in / out follow the campath once it has two nodes · click to unlock";
+    return `<button class="lk${this.lockRange ? " on" : ""}${this.lockRange && !this.locked() ? " pend" : ""}" data-a="lockRange" aria-pressed="${this.lockRange}" aria-label="Lock in / out to the campath" title="${title}">${lockIcon(this.lockRange)}</button>`;
+  }
 
   private history(redo: boolean): void {
     if (this.gizmo.dragging || this.keyDrag || this.rangeDrag) return;
@@ -953,8 +969,8 @@ export class Theater {
       return;
     }
     (redo ? this.undoStack : this.redoStack).push({ cam: this.undoState(), pick: this.picksNow() });
-    const st = JSON.parse(s.cam) as { keys: CamKey[]; in: number; out: number; track: string | null; markers: Marker[] };
-    this.path.keys = st.keys; this.inPt = st.in; this.outPt = st.out; this.camTrack = st.track; this.markers = st.markers;
+    const st = JSON.parse(s.cam) as { keys: CamKey[]; in: number; out: number; lock: boolean; track: string | null; markers: Marker[] };
+    this.path.keys = st.keys; this.inPt = st.in; this.outPt = st.out; this.lockRange = st.lock; this.camTrack = st.track; this.markers = st.markers;
     this.showSave();
     this.setPicks(s.pick);
     if (this.mode === "dolly" && this.path.keys.length < 2) this.leaveDolly();
@@ -2207,6 +2223,7 @@ export class Theater {
   }
 
   private action(a: string): void {
+    if (this.locked() && (a === "setIn" || a === "setOut" || a === "pathRange")) { this.toast("In / out follow the campath · unlock them to set them", 1400); return; }
     switch (a) {
       case "play": if (this.time >= this.net.demo.dur) this.seek(0); this.playing = !this.playing; break;
       case "back": this.skip(-1); break;
@@ -2224,6 +2241,7 @@ export class Theater {
         break;
       case "add": this.addKey(); break;
       case "clear": this.edit(() => this.path.clear()); this.sel = -1; this.leaveDolly(); this.drawSide(); break;
+      case "lockRange": this.edit(() => { this.lockRange = !this.lockRange; }); this.toast(this.lockRange ? "In / out locked to the campath" : "In / out unlocked", 1000); this.drawSide(); this.drawBar(); break;
       case "pathRange": if (this.path.keys.length > 1) this.edit(() => { this.inPt = this.path.start; this.outPt = this.path.end; }); this.drawSide(); break;
       case "setIn": this.edit(() => { if (this.time > this.outPt) this.outPt = Math.min(this.net.demo.dur, this.time + this.outPt - this.inPt); this.inPt = this.time; }); this.toast(`In ${fmt(this.inPt)}`); if (this.tab === "render") this.drawSide(); break;
       case "setOut": this.edit(() => { if (this.time < this.inPt) this.inPt = Math.max(0, this.time - (this.outPt - this.inPt)); this.outPt = this.time; }); this.toast(`Out ${fmt(this.outPt)}`); if (this.tab === "render") this.drawSide(); break;
@@ -2354,7 +2372,8 @@ export class Theater {
     const key = lane === 0 ? this.path.keys.findIndex((k) => near(k.t)) : -1;
     // the ruler only moves the playhead
     // both handles at one x: the cursor's side picks, or the range could never open to the right
-    const edge = y < TL_RULER ? null : near(this.outPt) && (!near(this.inPt) || x > this.tlX(this.inPt, w)) ? "out" as const : near(this.inPt) ? "in" as const : null;
+    // locked to the campath, the handles only show the range
+    const edge = y < TL_RULER || this.locked() ? null : near(this.outPt) && (!near(this.inPt) || x > this.tlX(this.inPt, w)) ? "out" as const : near(this.inPt) ? "in" as const : null;
     const kills = lane < 0 ? this.killRecs.filter((k) => near(k.t)) : [];
     return { key, edge, kills };
   }
@@ -2390,7 +2409,7 @@ export class Theater {
         return;
       }
       if (item) { this.drawSide(); this.drawBar(); return; }
-      if (e.shiftKey && p.y >= TL_RULER) { const t = this.magnetT(tAt(p.x), cv.clientWidth, e, false); this.snap(); this.rangeDrag = true; drag = { kind: "range", from: t, view: this.view }; this.inPt = this.outPt = t; this.drawBar(); return; }
+      if (e.shiftKey && !this.locked() && p.y >= TL_RULER) { const t = this.magnetT(tAt(p.x), cv.clientWidth, e, false); this.snap(); this.rangeDrag = true; drag = { kind: "range", from: t, view: this.view }; this.inPt = this.outPt = t; this.drawBar(); return; }
       if (hit.edge) { this.snap(); this.rangeDrag = true; drag = { kind: hit.edge, from: p.x, view: this.view }; return; }
       if (hit.kills.length) { this.seek(hit.kills[0].t); this.drawBar(); return; } // a kill marker: jump to it
       // the Camera lane's empty space: a box picks what is in it; the ruler scrubs
@@ -2441,6 +2460,7 @@ export class Theater {
         const dt = Math.max(-first, this.magnetT(lead0 + t - d.from, cv.clientWidth, e, false, new Set(d.t0.keys())) - lead0);
         for (const [x, t0] of d.t0) x.t = r3(t0 + dt);
         this.path.keys.sort((a, b) => a.t - b.t);
+        if (this.locked()) { this.inPt = this.path.start; this.outPt = this.path.end; }
         const lk = this.path.keys[this.sel]; if (lk) this.sel = this.path.keys.indexOf(lk);
         this.drawBar(); this.drawTip(p);
         return;
@@ -3625,8 +3645,8 @@ export class Theater {
     txt(".speed", speed); txt(".sval", speed);
     q(".speed").classList.toggle("on", !pop.hidden);
     if (+slider.value !== this.speedIdx) slider.value = String(this.speedIdx);
-    const range = `<span>In <b>${fmt(this.inPt)}</b></span><span>Out <b>${fmt(this.outPt)}</b></span>`, rEl = q(".range");
-    if (rEl.dataset.v !== range) { rEl.dataset.v = range; rEl.innerHTML = range; }
+    const range = `${this.lockButton()}<span>In <b>${fmt(this.inPt)}</b></span><span>Out <b>${fmt(this.outPt)}</b></span>`, rEl = q(".range");
+    if (rEl.dataset.v !== range) { rEl.dataset.v = range; rEl.innerHTML = range; rEl.classList.toggle("locked", this.locked()); }
     txt(".nk", String(this.path.keys.length));
     this.drawSlate();
     const cv = this.tl, size = this.tlSize ??= { w: cv.clientWidth, h: cv.clientHeight }, w = size.w, h = size.h, dpr = window.devicePixelRatio || 1, dur = this.net.demo.dur;
@@ -3637,7 +3657,7 @@ export class Theater {
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     // repainted only when what it shows changes (a resize changes w / h / dpr, so the cleared canvas is always redrawn)
     const team = this.teamOf(), me = this.host.game.observedId;
-    const bar = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${this.inPt}|${this.outPt}|${this.sel}|${me}|${[...team.values()].join()}|${JSON.stringify(this.path.keys)}|${this.sceneVer}|${JSON.stringify(this.markers)}|${this.actorSel}|${this.camBox ? `${this.camBox.t0},${this.camBox.t1}` : ""}|${[...this.camPicks].map((k) => this.path.keys.indexOf(k)).join()}`;
+    const bar = `${w}|${h}|${dpr}|${this.view.a}|${this.view.b}|${this.time}|${this.inPt}|${this.outPt}|${this.lockRange}|${this.sel}|${me}|${[...team.values()].join()}|${JSON.stringify(this.path.keys)}|${this.sceneVer}|${JSON.stringify(this.markers)}|${this.actorSel}|${this.camBox ? `${this.camBox.t0},${this.camBox.t1}` : ""}|${[...this.camPicks].map((k) => this.path.keys.indexOf(k)).join()}`;
     this.drawDope();
     this.drawGraph();
     if (bar === this.barSig) return;
@@ -3658,17 +3678,19 @@ export class Theater {
     const ix = Math.round(X(this.inPt)), ox = Math.round(X(this.outPt));
     g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, R, ix, h - R); g.fillRect(ox, R, w - ox, h - R);
     g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(ix, R, ox - ix, h - R);
-    g.fillStyle = "rgba(240,168,48,.45)"; g.fillRect(ix, R, ox - ix, 1); g.fillRect(ix, h - 1, ox - ix, 1);
+    // locked to the campath: the handles greyed, with no grips, as they cannot be dragged
+    const lockd = this.locked(), hc = lockd ? "#5c616b" : "#f0a830";
+    g.fillStyle = lockd ? "rgba(140,146,156,.4)" : "rgba(240,168,48,.45)"; g.fillRect(ix, R, ox - ix, 1); g.fillRect(ix, h - 1, ox - ix, 1);
     const cy = (R + h) / 2;
     for (const [x, d] of [[ix, -1], [ox, 1]] as const) { // a trim handle just outside each edge, so the box holds the whole range, with a grip in its middle
       const hx = d < 0 ? x - 5 : x;
-      g.fillStyle = "#f0a830"; g.beginPath(); g.roundRect(hx, R + 1, 5, h - R - 2, d < 0 ? [3, 0, 0, 3] : [0, 3, 3, 0]); g.fill();
-      g.fillStyle = "rgba(0,0,0,.45)"; for (const o of [-4, 0, 4]) g.fillRect(hx + 1, cy + o - 0.5, 3, 1);
+      g.fillStyle = hc; g.beginPath(); g.roundRect(hx, R + 1, 5, h - R - 2, d < 0 ? [3, 0, 0, 3] : [0, 3, 3, 0]); g.fill();
+      g.fillStyle = "rgba(0,0,0,.45)"; if (!lockd) for (const o of [-4, 0, 4]) g.fillRect(hx + 1, cy + o - 0.5, 3, 1);
       if (x >= 0 && x <= w) continue;
       // the point and its handle are past the canvas: an arrow at that edge points to it
       const left = x < 0, ex = left ? 0 : w, s = left ? 1 : -1;
       g.fillStyle = "rgba(0,0,0,.55)"; g.beginPath(); g.roundRect(left ? 0 : w - 12, cy - 9, 12, 18, left ? [0, 4, 4, 0] : [4, 0, 0, 4]); g.fill();
-      g.fillStyle = "#f0a830"; g.beginPath(); g.moveTo(ex + s * 3, cy); g.lineTo(ex + s * 9, cy - 5); g.lineTo(ex + s * 9, cy + 5); g.fill();
+      g.fillStyle = hc; g.beginPath(); g.moveTo(ex + s * 3, cy); g.lineTo(ex + s * 9, cy - 5); g.lineTo(ex + s * 9, cy + 5); g.fill();
     }
     // no player picked: everyone's keys as notches along the Camera lane's foot (a line where they crowd: zoom in, or pick a player for its rows)
     if (!this.actorSel) {
@@ -3856,8 +3878,10 @@ export class Theater {
             <span class="recdot"></span><span class="sw">${CAMERA_SWATCH}</span><span class="nm"><b>Camera</b></span><span class="hint" style="padding-right:8px">After Effects</span></div>
           ${o.camera ? `<div class="pass-opt rec" title="Map: the camera where it is in the map, the map's origin at the comp's centre. Shot start: the camera starts at the comp's centre and moves from there">Position <select name="camorigin">${([["map", "Map"], ["start", "Shot start"]] as const).map(([v, l]) => `<option value="${v}" ${v === o.camOrigin ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}</div>
         <div class="hint">Click a pass to record it. The eye or 1 – ${PASSES.length} shows it.</div>`;
-      foot.innerHTML = `<div class="sect" style="margin-top:0">Range<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)} · ${frames} frames</span></div>
-        <div class="row">${btn("setIn", "Set in (B)")}${btn("setOut", "Set out (N)")}${btn("pathRange", "Campath")}</div>
+      const lk = this.locked() ? ` disabled title="Locked to the campath · unlock to set"` : "";
+      foot.innerHTML = `<div class="sect" style="margin-top:0">Range${this.locked() ? `<span class="lkd">${lockIcon(true)}Campath</span>` : ""}<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)} · ${frames} frames</span></div>
+        <div class="row rng"><button data-a="setIn"${lk}>Set in (B)</button><button data-a="setOut"${lk}>Set out (N)</button>
+          <span class="fitlk"><button data-a="pathRange"${lk || ` title="Set in / out to the campath's first and last node"`}>Fit to campath</button>${this.lockButton()}</span></div>
         ${files ? `<div class="files" title="Saved to point-blank-webport/mvm/movies; # is the first free number"><div>${esc(name)}#</div><span>${on.map((p) => `<i>${p === "default" ? "" : `_${this.layersOf(p).join("-")}`}.mov</i>`).join("")}${o.camera ? "<i>_camera.jsx</i>" : ""}</span></div>` : ""}
         <button data-a="render" class="go" title="Game time, not real time: 1 s of demo is 1 s of video at any speed" ${files && frames ? "" : "disabled"}>${files ? `${icon("render", 14)}Render ${files} file${files > 1 ? "s" : ""}` : "Pick a pass to render"}</button>`;
     } else {
