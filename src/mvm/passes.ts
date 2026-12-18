@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { QUAD_VS, canvasTarget } from "./post";
+import { VIEW_GLSL } from "./lookFx";
 import { withHidden } from "../render/onTop";
 import { FX_LAYER } from "../render/layers";
 import type { PixelFormat } from "./pixelFormat";
@@ -91,19 +92,10 @@ void main() {
 const NORMAL_FS = DEPTH_GLSL + /* glsl */ `
 uniform mat4 projInv;
 uniform vec2 texel;
-vec3 viewPos(vec2 uv) {
-  vec4 p = projInv * vec4(vec3(uv, rawDepth(uv)) * 2.0 - 1.0, 1.0);
-  return p.xyz / p.w;
-}
-// of the two neighbours, the one on the same surface: across a depth edge the other would bend the normal
-vec3 side(vec3 c, vec2 uv, vec2 d) {
-  vec3 a = viewPos(uv + d) - c, b = c - viewPos(uv - d);
-  return abs(a.z) < abs(b.z) ? a : b;
-}
+${VIEW_GLSL}
 void main() {
   if (rawDepth(vUv) >= 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-  vec3 c = viewPos(vUv), n = normalize(cross(side(c, vUv, vec2(texel.x, 0.0)), side(c, vUv, vec2(0.0, texel.y))));
-  gl_FragColor = vec4(n * 0.5 + 0.5, 1.0);
+  gl_FragColor = vec4(viewNormal(vUv, texel) * 0.5 + 0.5, 1.0);
 }`;
 
 // [RECRIADO] rgb24 as it comes off the GPU: the frame's bytes in a row, four to a texel of a (3w/2) x (h/2) target (w, h even)

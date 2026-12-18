@@ -35,7 +35,7 @@ import { iconOf, loadCrossIcons, paintRect } from "../ui/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
 import { openModsPanel } from "./modsPanel";
 import { showSettings } from "./settingsPanel";
-import { aoOn } from "./lookFx";
+import { AO_SMOOTH_MAX, aoOn } from "./lookFx";
 import { LookStage, deleteLook, listLooks, listSkies, readLook, writeLook, type Look } from "./looks";
 import { MAT_MODES } from "../render/pbLighting";
 
@@ -3842,6 +3842,7 @@ export class Theater {
         ${l.matMode ? `<div class="hint">${["", "Clay: one colour for every surface, under the map's own lighting and shadows.", "Matcap: one colour lit by a studio light that turns with the camera.", "Unlit: the textures alone, without lighting."][l.matMode]}</div>` : ""}
         ${head("Effects")}${row("Occlusion", slider("aoStrength", 0, 1, 0.05))}
         ${row("AO radius", slider("aoRadius", 0.1, 3, 0.05))}
+        ${row("AO smooth", slider("aoSmooth", 0, AO_SMOOTH_MAX, 1))}
         ${head("Depth of field")}${row("Focus", `<select data-dof="mode" style="flex:1;min-width:0">${([[0, "Off"], [1, "Manual"], [2, "Mouse"], [3, "Player"], [4, "Nearest player"]] as const).map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
         ${d.mode === 1 ? row("Distance", dslider("focus", 0.1)) : ""}
         ${d.mode === 2 ? row("Speed", dslider("speed", 0.5)) + `<div class="hint">Focuses on what is under the cursor. Speed: how fast it follows.</div>` : ""}
