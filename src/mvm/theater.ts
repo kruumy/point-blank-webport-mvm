@@ -3534,7 +3534,10 @@ export class Theater {
     if (what === "pickChara") {
       const ch = this.net.charaOf(id), rec = ch.edited ? undefined : this.charas.find((c) => c.itemId === ch.chara)?.label;
       const set = (v: number | null) => {
-        this.sceneEdit("Model", [], () => this.net.setChara(id, v));
+        this.sceneEdit("Model", [], () => {
+          this.net.setChara(id, v);
+          if (this.wearsHats(this.modelOf(a)) === false) this.net.setHat(id, null); // no hat fits: a hat edit would only hide there
+        });
         this.preloadArms(this.net.weaponsOf(id).map((h) => h.key)); // a female model takes the other skeleton's clips
       };
       this.picker(at, "models", [{ key: "", title: "", rows: [{ label: a.made ? "Team default" : `Recorded${rec ? `: ${rec}` : ""}`, on: !ch.edited, run: () => set(null) }] },
@@ -3963,8 +3966,8 @@ export class Theater {
     const modelName = this.charas.find((c) => c.itemId === ch.chara)?.label ?? (a.made ? "Team default" : "Recorded"), wears = this.wearsHats(this.modelOf(a));
     const model = `<button class="pick" data-a="pickChara"${wears === undefined ? "" : ` title="${wears ? "Can wear a hat" : "No hat fits this model"}"`}><span class="wn">${esc(modelName)}</span>${wears ? "<em>Hats</em>" : ""}</button>`;
     const onHat = hat && (hat.head || hat.beret), hatName = hat ? (onHat ? this.hats.find((h) => h.itemId === onHat)?.label ?? "Hat" : "No hat") : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label ?? (a.made ? "Default helmet" : "Recorded");
-    // a hat edit left from another model is kept (not drawn) for when a model with hats comes back; Reset look clears it
-    const hats = wears === false ?`<button class="pick" disabled title="No hat in the game is made for this model's head"><span class="wn">No hat fits this model</span></button>` : `<button class="pick" data-a="pickHat"><span class="wn">${esc(hatName)}</span></button>`;
+    // picking a model no hat fits drops the hat edit (lookPicker), so there is nothing to clear here
+    const hats = wears === false ? `<button class="pick" disabled title="No hat in the game is made for this model's head"><span class="wn">No hat fits this model</span></button>` : `<button class="pick" data-a="pickHat"><span class="wn">${esc(hatName)}</span></button>`;
     const looks = [d.names, d.charas, d.hats].some((m) => m?.[id] !== undefined);
     const name = a.made ? a.name : nm.name === nm.recorded ? "" : nm.name;
     const focus = this.dofActor === id && this.dof.mode === 3;
