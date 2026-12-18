@@ -164,7 +164,7 @@ async function run(play: Play): Promise<void> {
     const g = game = await ld.track("game", Game.create(play.kind === "demo"
       // the theater's clock is the demo's: no kill / time limit ends it, and no countdown
       ? { ...shared, net: play.net, match: { killLimit: 0, timeLimit: 1e9, countdown: 0 } }
-      : { ...shared, firstLoadout: play.match.loadout, localChara: play.match.chara, botCount: play.match.botCount, botSkill: play.match.botSkill, recorder, onLeave: leave }));
+      : { ...shared, firstLoadout: play.match.loadout, localChara: play.match.chara, botAllies: play.match.allies, botEnemies: play.match.enemies, botSkill: play.match.botSkill, recorder, onLeave: leave }));
     runGameHooks(g); // [RECRIADO] theater mods (src/mods.ts)
     // what Game.create added (viewmodel, bots, shadow, drops) mounts from the preloaded caches within a task: compile it now too
     // and upload its new textures before the first frame instead of in it

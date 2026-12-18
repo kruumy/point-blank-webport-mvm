@@ -3,7 +3,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import type { Game } from "../game/game";
 import type { KillEvent, PlayerState, Vec3 } from "../game/netAdapter";
 import type { HitZone, Team } from "../game/types";
-import { WORLD_ONLY_QUERY } from "../game/types";
+import { MAX_BOT_ALLIES, MAX_BOT_ENEMIES, WORLD_ONLY_QUERY } from "../game/types";
 import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type Scene, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
 import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, graphRow, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
 import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
@@ -434,7 +434,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .bms small{grid-column:1/-1;color:var(--mu);font-size:10.5px}
 #mvm .bms .wn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)}#mvm .bms.set .wn{color:var(--tx)}
 #mvm .bms:not(.set) .wbox{display:none}#mvm .bms:not(.set) .wn{grid-column:1/-1}
-#mvm .bmbar{display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--ln)}
+#mvm .bmbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--ln)}
 #mvm .setg{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px;margin-top:6px}#mvm .sets .setg .row>label{flex:0 0 150px}#mvm .sets input[type=range]{flex:1;min-width:0}#mvm .sets output{width:28px;text-align:right}
 #mvm .bmbar label{color:var(--mu);margin-left:10px}
 #mvm .bmsel{font-size:14px;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -4451,8 +4451,8 @@ const LOADOUT_SLOTS = [["primary", "Primary"], ["secondary", "Secondary"], ["mel
 export type LoadoutSlot = (typeof LOADOUT_SLOTS)[number][0];
 
 /** [RECRIADO] an offline match with bots started from the demo browser: played, recorded as a demo like any match, then back to the
- * browser. `loadout`: the slots picked; the others keep the match default. `chara`: the model played (itemId), else the match default */
-export interface BotMatch { map: string; botCount: number; botSkill: number; loadout: Partial<Record<LoadoutSlot, number>>; chara?: number }
+ * browser. `allies` / `enemies`: bots on the player's team / the other. `loadout`: the slots picked; the others keep the match default. `chara`: the model played (itemId), else the match default */
+export interface BotMatch { map: string; allies: number; enemies: number; botSkill: number; loadout: Partial<Record<LoadoutSlot, number>>; chara?: number }
 /** this page's last bot match: the menu opens on it again */
 let lastBotMatch: BotMatch | null = null;
 
@@ -4567,11 +4567,17 @@ export function pickDemo(): Promise<string | BotMatch> {
     for (const el of [search, sort]) el.addEventListener("keydown", (e) => e.stopPropagation()); // the page's own keys stay out of the search
     const playBots = () => {
       if (!bot) return;
-      const n = list.querySelector<HTMLInputElement>('[name="bcount"]')!, k = list.querySelector<HTMLInputElement>('[name="bskill"]')!;
-      bot.botCount = Math.max(1, Math.min(15, Math.round(+n.value) || 1));
-      bot.botSkill = +k.value;
+      bot.allies = botStep("ballies", 0);
+      bot.enemies = botStep("benemies", 0);
+      bot.botSkill = +list.querySelector<HTMLInputElement>('[name="bskill"]')!.value;
       lastBotMatch = structuredClone(bot);
       finish(bot);
+    };
+    /** a bot count input's value moved by `d`, kept in its min / max, and written back */
+    const botStep = (name: string, d: number) => {
+      const n = list.querySelector<HTMLInputElement>(`[name="${name}"]`)!, v = Math.max(+n.min, Math.min(+n.max, (Math.round(+n.value) || 0) + d));
+      n.value = String(v);
+      return v;
     };
     const paintBot = () => {
       if (!bot || !wc) return;
@@ -4603,7 +4609,7 @@ export function pickDemo(): Promise<string | BotMatch> {
       if (v !== view || !root.isConnected) return; // another view was opened, or the browser closed, while the lists loaded
       [wc, charas, { familyOf }] = lists;
       const maps = [...AVAILABLE_MAPS].sort((x, y) => mapLabel(x).localeCompare(mapLabel(y)));
-      bot = lastBotMatch ? structuredClone(lastBotMatch) : { map: maps[0], botCount: 3, botSkill: 0.1, loadout: {} };
+      bot = lastBotMatch ? structuredClone(lastBotMatch) : { map: maps[0], allies: 1, enemies: 2, botSkill: 0.1, loadout: {} };
       if (!maps.includes(bot.map)) bot.map = maps[0];
       // a pick of an earlier menu that this page's lists no longer have (a mod removed since) goes back to the match default
       if (bot.chara !== undefined && !charas.some((c) => c.itemId === bot!.chara)) delete bot.chara;
@@ -4613,7 +4619,8 @@ export function pickDemo(): Promise<string | BotMatch> {
         <div class="bmgrid">${maps.map((id) => `<button class="bmt" data-map="${esc(id)}" title="${esc(mapLabel(id))}"><i style="${mapPicture(id, mm)}"></i><span>${esc(mapLabel(id))}</span></button>`).join("")}</div>
         <div class="bmload"><button class="bms" data-chara title="Character: the model you play as"><small>Character</small><span class="wbox" style="width:${CHARA_ICON[0]}px;height:${CHARA_ICON[1]}px"><i></i></span><span class="wn"></span></button>${LOADOUT_SLOTS.map(([k, t]) => `<button class="bms" data-slot="${k}" title="${t}: pick the weapon you spawn with"><small>${t}</small><span class="wbox"><i></i></span><span class="wn"></span></button>`).join("")}</div>
         <div class="bmbar"><b class="bmsel"></b><span class="grow"></span>
-          <label for="bm-n">Bots</label><span class="bmstep"><button data-a="botsDec" aria-label="Fewer bots">−</button><input id="bm-n" name="bcount" type="number" min="1" max="15" value="${bot.botCount}"><button data-a="botsInc" aria-label="More bots">+</button></span>
+          ${([["ballies", "Allies", "allied bots", 0, MAX_BOT_ALLIES, bot.allies], ["benemies", "Enemies", "enemy bots", 1, MAX_BOT_ENEMIES, bot.enemies]] as const).map(([n, t, what, lo, hi, v]) =>
+            `<label for="bm-${n}" title="Bots on ${n === "ballies" ? "your" : "the other"} team">${t}</label><span class="bmstep"><button data-a="botsDec" data-n="${n}" aria-label="Fewer ${what}">−</button><input id="bm-${n}" name="${n}" type="number" min="${lo}" max="${hi}" value="${v}"><button data-a="botsInc" data-n="${n}" aria-label="More ${what}">+</button></span>`).join("")}
           <label for="bm-k">Skill</label><input id="bm-k" name="bskill" type="range" min="0.1" max="1" step="0.05" value="${bot.botSkill}"><output class="bmsk"></output>
           <button data-a="cancelNew">Cancel</button><button data-a="playBots" class="on">Play</button></div>
         <div class="hint">The match is saved as a demo; leave it to come back here.</div></div>`;
@@ -4681,10 +4688,7 @@ export function pickDemo(): Promise<string | BotMatch> {
         paintBot();
       } else if (b?.dataset.slot) pickSlot(b);
       else if (b?.dataset.chara !== undefined) pickChara(b);
-      else if (b?.dataset.a === "botsDec" || b?.dataset.a === "botsInc") {
-        const n = list.querySelector<HTMLInputElement>('[name="bcount"]')!;
-        n.value = String(Math.max(1, Math.min(15, (Math.round(+n.value) || 1) + (b.dataset.a === "botsInc" ? 1 : -1))));
-      }
+      else if (b?.dataset.a === "botsDec" || b?.dataset.a === "botsInc") botStep(b.dataset.n!, b.dataset.a === "botsInc" ? 1 : -1);
       else if (b?.dataset.a === "settings") {
         view++;
         root.classList.add("form");

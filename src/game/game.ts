@@ -33,7 +33,7 @@ import { AmbientAudio } from "./audio3d";
 import { soundTerrainOf } from "../weapons/terrainSound";
 import { currentMapProps, propBreakInfo, propBreakSound, propSoundInfo, type MapProp } from "./mapProps";
 import { loadMapMeta, type SpawnPoint } from "./spawns";
-import { WEAPON_QUERY, WORLD_ONLY_QUERY, type Actor, type HitZone, type KillInfo, type Team } from "./types";
+import { MAX_BOT_ALLIES, MAX_BOT_ENEMIES, WEAPON_QUERY, WORLD_ONLY_QUERY, type Actor, type HitZone, type KillInfo, type Team } from "./types";
 import { BOT_WEAPON, PbWeaponsBridge, type ShotResult, type BotWeapon, type WeaponInput } from "./weaponAdapter";
 import { pbHelmetProtection } from "./pbSound";
 import type { WeaponSystem as PbWeaponSystem } from "../weapons/WeaponSystem";
@@ -95,10 +95,10 @@ export interface GameDeps {
   firstLoadout?: Partial<LoadoutIds>;
   /** character itemId of the local player: body shadow + 1PV arms (loadout.ts resolveChara). Omitted: the team default. */
   localChara?: number;
-  botCount?: number;
-  botSkill?: number;
-  /** How many of the bots join the local player's team (default: half). */
+  /** bots on the local player's team (default 3) and on the other (default 4) */
   botAllies?: number;
+  botEnemies?: number;
+  botSkill?: number;
   /** [RECRIADO] movie demo of this match (mvm/demo.ts): every actor's state and the reliable events */
   recorder?: DemoRecorder;
 }
@@ -366,9 +366,9 @@ export class Game implements BotHost {
     if (mapProps) mapProps.onBreak = (p, remote) => { g.rec?.add(g.time, { k: "prop", i: p.index }); g.propBroken(p); if (!remote && g.propBreaker) g.propExplosionHurt(g.propBreaker, p); };
     g.match.addActor(g.me);
 
-    const total = g.theater ? 0 : Math.max(0, Math.min(15, d.botCount ?? 7));
+    const allies = g.theater ? 0 : Math.max(0, Math.min(MAX_BOT_ALLIES, d.botAllies ?? 3));
+    const total = g.theater ? 0 : allies + Math.max(0, Math.min(MAX_BOT_ENEMIES, d.botEnemies ?? 4));
     const skill = Math.max(0.1, Math.min(1, d.botSkill ?? 0.6));
-    const allies = Math.max(0, Math.min(total, d.botAllies ?? Math.floor(total / 2)));
     // only bots read g.nav (bots.ts) and they are only created here: no bots = no graph (outpost 23 s, s_twotowers 136 s)
     if (total > 0 && meta.bounds) {
       // Let the physics query pipeline see the freshly created trimesh before probing.

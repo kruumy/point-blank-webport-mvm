@@ -5,6 +5,8 @@ import type { DeathHit } from "./ragdoll";
 
 // 0 = RED, 1 = BLUE (PB team order).
 export type Team = 0 | 1;
+/** bots a match takes per side: a PB room holds 16 players, 8 a team, and the local player is one of its own team's */
+export const MAX_BOT_ALLIES = 7, MAX_BOT_ENEMIES = 8;
 
 export type HitZone = "head" | "torso" | "limb";
 
