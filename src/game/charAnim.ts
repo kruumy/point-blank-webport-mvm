@@ -501,9 +501,9 @@ export class CharAnimator {
    * Death: <Stand|Sit>_Death<dir><kind>, as _FindDeathAnim (0x9feac0) / 0xa00400: dir = side the shot came from, relative to
    * the actor; kind = A (bullet), B (blast), H (headshot, fall). Front A has takes A1-A3 and Front H takes H1-H2, one at
    * random (rand % 3, rand % 2). `pick` in [0, 1) chooses the take (a demo replays the same pick; live play is random); a
-   * clip name forces that clip.
+   * clip name forces that clip. `elapsed`: seconds the death has already run (a model swapped in on a dead body).
    */
-  die(dir: Dir = "Front", crouch = false, pick: number | string = Math.random(), kind: DeathKind = "A"): string | null {
+  die(dir: Dir = "Front", crouch = false, pick: number | string = Math.random(), kind: DeathKind = "A", elapsed = 0): string | null {
     const re = new RegExp(`^${crouch ? "Sit" : "Stand"}_Death${dir}${kind}\\d?$`);
     const cands = [...this.clips.keys()].filter((k) => re.test(k)).sort();
     // no such clip (a model without the full set): any standing one with a side, never a menu-only "<group>:death:<name>"
@@ -525,6 +525,7 @@ export class CharAnimator {
     this.death = a;
     this.oneShot = null;
     this.pitch = 0;
+    if (elapsed > 0) this.mixer.update(elapsed);
     return name;
   }
 

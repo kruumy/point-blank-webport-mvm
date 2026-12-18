@@ -180,10 +180,9 @@ export class RemoteActor implements Actor {
           if (!was && anim === this.visual.anim) this.restride();
         });
       }
-      if (!this.alive) {
-        this.setDeath(this.deathOf.pick, this.deathOf.kind); // the new body falls the same way
-        this.visual.die(undefined, this.crouch);
-      }
+      // a death not played yet (the kill came, the dead state not) falls the same way and side; one played goes on where it is
+      this.setDeath(this.deathOf.pick, this.deathOf.kind);
+      this.visual.carryOn(old);
       this.onVisualChanged?.();
     });
   }
