@@ -3,9 +3,9 @@
 // order is saved at once (mvm/mods/load-order.json); a changed one reloads the page on Close, which loads it.
 import { listMods, saveModOrder, type ModReport } from "../mods.ts";
 import { allowLeave } from "./fullscreen.ts";
+import { esc } from "../ui/html.ts";
 
 const STYLE_ID = "pb-mods-panel-style";
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.ceil(b / 1e3)} KB`);
 /** conflict items listed per mod pair; the rest is counted */
 const SHOWN = 40;

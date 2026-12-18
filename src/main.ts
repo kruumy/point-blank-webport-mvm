@@ -23,8 +23,19 @@ import { disposePbShadows, renderPbShadows, withMatricesDone } from "./render/pb
 import { acquireRenderer, releaseMatch } from "./render/sharedRenderer";
 import { warmScene } from "./render/warmup";
 import { loadStrings } from "./ui/i18n";
+import { showLoading, type Loading } from "./ui/loading";
 
 type Play = { kind: "demo"; map: string; net: DemoNet } | { kind: "bots"; map: string; match: BotMatch };
+
+const MATCH_STEPS = {
+  physics: "Physics engine",
+  level: "Map geometry, collision and sky",
+  assets: "Weapons, characters and sounds",
+  shaders: "Compiling shaders, uploading textures",
+  game: "Players, bots and weapons",
+  warm: "Final warm-up",
+};
+type MatchStep = keyof typeof MATCH_STEPS;
 
 const app = document.getElementById("app")!;
 const blocker = document.getElementById("blocker")!;
@@ -40,9 +51,9 @@ const DYN_STEPS = [0.7, 0.8, 0.9, 1];
 const DYN_REFRESH = [30, 48, 60, 75, 90, 120, 144, 165, 240];
 
 /** renderer, physics world, level, the match's assets and the shader warm-up */
-async function prepare(play: Play) {
+async function prepare(play: Play, ld: Loading<MatchStep>) {
   setCurrentMap(play.map);
-  await RAPIER.init();
+  await ld.track("physics", RAPIER.init());
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x111318); // [INFERIDO] DX clear colour; behind the sky (realLevel loadSky), and all there is on indoor maps
@@ -60,7 +71,7 @@ async function prepare(play: Play) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-  const level = await buildRealLevel(world, RAPIER).catch((e: unknown) => { world.free(); throw e; }); // run() frees it from here on
+  const level = await ld.track("level", buildRealLevel(world, RAPIER)).catch((e: unknown) => { world.free(); throw e; }); // run() frees it from here on
   level.visualGroup.matrixAutoUpdate = false; // static: nothing moves/rotates/scales the group (children keep their own updates)
   level.visualGroup.updateMatrix();
   scene.add(level.visualGroup);
@@ -72,8 +83,8 @@ async function prepare(play: Play) {
   }
 
   // the match's sounds / models / textures, then every program the map and the match need, before the first frame
-  const warm = await preloadMatch(play.kind === "bots" ? play.match : { loadout: null }).catch((e) => { console.warn("[preload]", e); return null; });
-  await warmScene(renderer, scene, camera, warm?.objects).catch((e) => console.warn("[warmup]", e));
+  const warm = await ld.optional("assets", preloadMatch(play.kind === "bots" ? play.match : { loadout: null }), null);
+  await ld.optional("shaders", warmScene(renderer, scene, camera, warm?.objects), undefined);
   warm?.dispose();
   return { renderer, scene, camera, world, level };
 }
@@ -124,10 +135,10 @@ function pausePanel(map: string): string {
 
 /** Plays a demo or a bot match; resolves once it was left and its demo is stored. */
 async function run(play: Play): Promise<void> {
-  blocker.innerHTML = `<div class="ov-panel"><div class="ov-meta">Loading ${MAP_LABELS[play.map] ?? play.map}…</div></div>`;
   blocker.classList.remove("hidden");
+  const ld = showLoading(blocker, `Loading ${MAP_LABELS[play.map] ?? play.map}…`, MATCH_STEPS);
   if (play.kind === "demo") setSettingsOverride(THEATER_GRAPHICS); // before prepare's renderer: its antialias is read at creation
-  const { renderer, scene, camera, world, level } = await prepare(play);
+  const { renderer, scene, camera, world, level } = await prepare(play, ld).catch((e: unknown) => { ld.close(); throw e; });
   const ac = new AbortController(), { signal } = ac, offs: (() => void)[] = [];
   let leave!: () => void;
   const left = new Promise<void>((ok) => { leave = ok; });
@@ -150,15 +161,15 @@ async function run(play: Play): Promise<void> {
 
     const shared = { scene, camera, world, R: RAPIER, input: new Input(document.body), levelName: MAP_LABELS[CurrentMap] ?? CurrentMap, levelSpawn: level.spawn, collisionJsonUrl: AssetPaths.collisionJson };
     if (play.kind === "bots") recorder = new DemoRecorder({ map: play.map, mode: "DM", pov: "local" });
-    const g = game = await Game.create(play.kind === "demo"
+    const g = game = await ld.track("game", Game.create(play.kind === "demo"
       // the theater's clock is the demo's: no kill / time limit ends it, and no countdown
       ? { ...shared, net: play.net, match: { killLimit: 0, timeLimit: 1e9, countdown: 0 } }
-      : { ...shared, firstLoadout: play.match.loadout, localChara: play.match.chara, botCount: play.match.botCount, botSkill: play.match.botSkill, recorder, onLeave: leave });
+      : { ...shared, firstLoadout: play.match.loadout, localChara: play.match.chara, botCount: play.match.botCount, botSkill: play.match.botSkill, recorder, onLeave: leave }));
     runGameHooks(g); // [RECRIADO] theater mods (src/mods.ts)
     // what Game.create added (viewmodel, bots, shadow, drops) mounts from the preloaded caches within a task: compile it now too
     // and upload its new textures before the first frame instead of in it
-    await new Promise((r) => setTimeout(r, 0));
-    await warmScene(renderer, scene, camera).catch((e) => console.warn("[warmup]", e));
+    await ld.optional("warm", new Promise((r) => setTimeout(r, 0)).then(() => warmScene(renderer, scene, camera)), undefined);
+    ld.close();
 
     if (play.kind === "demo") {
       blocker.classList.add("hidden");
@@ -202,6 +213,7 @@ async function run(play: Play): Promise<void> {
     animate();
     await left;
   } finally {
+    ld.close(); // a failed load: its last state stays under the alert
     cancelAnimationFrame(raf);
     theater?.dispose();
     for (const off of offs) off();
@@ -230,12 +242,21 @@ async function loadCursor(): Promise<void> {
 }
 
 installFullscreen();
+const boot = showLoading(blocker, "Starting the theater…", {
+  mods: "Theater mods",
+  data: "Game tables",
+  maps: "Map list",
+  strings: "Text strings",
+  cursor: "Cursor",
+});
 try {
-  await enableMods(); // first: everything below is fetched through the mod overlay
-  await Promise.all([loadCursor(), loadGameData(), loadMapIndex(), loadStrings()]);
+  await boot.track("mods", enableMods()); // first: everything below is fetched through the mod overlay
+  await Promise.all([boot.track("cursor", loadCursor()), boot.track("data", loadGameData()), boot.track("maps", loadMapIndex()), boot.track("strings", loadStrings())]);
 } catch (e) {
-  blocker.textContent = `The game assets did not load (${String(e)}). Run npm run extract, then reload.`;
+  boot.fail(`The game assets did not load (${String(e)}). Run npm run extract, then reload.`);
   throw e;
+} finally {
+  boot.close();
 }
 for (;;) {
   blocker.classList.add("hidden");

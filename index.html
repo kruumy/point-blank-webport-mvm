@@ -28,12 +28,41 @@
       #blocker .ov-leave { margin-top: 14px; padding: 6px 16px; font: inherit; font-size: 12px; background: #222; color: #eee; border: 1px solid #777; border-radius: 3px; }
       #blocker .ov-leave:hover { border-color: #f0c040; }
       #blocker.hidden { display: none; }
+      /* loading panel (src/ui/loading.ts, and the script below before it) */
+      #blocker .ld { width: min(92vw, 420px); text-align: left; font: 13px/1.5 Arial, sans-serif; cursor: default; }
+      #blocker .ld .ov-meta { text-align: center; }
+      #blocker .ld-bar { height: 6px; background: #2a2a2a; border: 1px solid #555; border-radius: 3px; overflow: hidden; margin-bottom: 12px; }
+      #blocker .ld-bar > div { height: 100%; background: linear-gradient(90deg, #a87e10, #f0c040); transition: width .2s; }
+      #blocker .ld-step { display: flex; gap: 8px; }
+      #blocker .ld-mark { flex: 0 0 14px; text-align: center; }
+      #blocker .ld-time { margin-left: auto; color: #999; font-variant-numeric: tabular-nums; }
+      #blocker .ld-wait { color: #777; }
+      #blocker .ld-run { color: #f0c040; }
+      #blocker .ld-done .ld-mark { color: #7c7; }
+      #blocker .ld-skip { color: #e9a04a; }
+      #blocker .ld-fail { color: #f66; }
+      #blocker .ld-net { white-space: pre-line; margin-top: 12px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.15); color: #999; font-size: 11px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+      #blocker .ld-error { margin-top: 10px; color: #f66; }
+      #blocker .ld-error:empty { display: none; }
     </style>
   </head>
   <body>
     <div id="app">
-      <div id="blocker"></div>
+      <div id="blocker"><div class="ov-panel ld"><div class="ov-meta">Loading the page…</div><div class="ld-net" id="boot-net">Waiting for the dev server…</div></div></div>
     </div>
+    <script>
+      // before src/main.ts runs: the browser fetches its whole module graph first (hundreds of files under Vite dev)
+      (() => {
+        const el = document.getElementById("boot-net");
+        let files = 0, bytes = 0;
+        const pathOf = (url) => { const p = new URL(url).pathname; try { return decodeURIComponent(p); } catch { return p; } };
+        const obs = new PerformanceObserver((list) => {
+          if (!el.isConnected) return obs.disconnect(); // src/ui/loading.ts took over
+          for (const e of list.getEntries()) { files++; bytes += e.transferSize || e.encodedBodySize; el.textContent = `Scripts: ${files} files, ${(bytes / 1048576).toFixed(1)} MB\n${pathOf(e.name)}`; }
+        });
+        obs.observe({ type: "resource", buffered: true });
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

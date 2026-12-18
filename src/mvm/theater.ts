@@ -31,6 +31,7 @@ import { pbBotSpeed } from "../game/botMove";
 import { actorEquip, hatChoices, type HatChoice, type HatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
+import { esc } from "../ui/html";
 import { iconOf, loadCrossIcons, paintRect } from "../ui/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
 import { openModsPanel } from "./modsPanel";
@@ -4779,10 +4780,6 @@ function silently(fn: () => void): void {
     else start.apply(this, a as [number?]);
   };
   try { fn(); } finally { p.start = start; }
-}
-
-function esc(s: string): string {
-  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
 /** a ruler label: m:ss, with the fraction a step under a second needs */
