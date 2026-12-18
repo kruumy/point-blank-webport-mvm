@@ -641,7 +641,6 @@ export class CharVisual {
     this.deadT = 0;
     this.wasAlive = false;
     this.changeAt = this.boltAt = this.magAt = -1;
-    if (!this.anim) return;
     // the noted hit is the killing one when it is recent [INFERIDO window: the death state follows the hit by a few frames]
     const hit = this.lastHit && this.clock - this.lastHit.at < 1.5 ? this.lastHit : null;
     this.lastHit = null;
@@ -655,11 +654,30 @@ export class CharVisual {
       // same as comparing the two components
       dir = Math.abs(f) >= Math.abs(r) ? (f > 0 ? "Back" : "Front") : r > 0 ? "Left" : "Right";
     }
-    this.anim.die(dir, crouch, this.deathPick ?? undefined, kind ?? this.deathKind ?? (hit?.head ? "H" : hit?.explosion ? "B" : "A"));
+    this.fall({ dir, crouch, pick: this.deathPick ?? Math.random(), kind: kind ?? this.deathKind ?? (hit?.head ? "H" : hit?.explosion ? "B" : "A"), hit });
+  }
+
+  /** [RECRIADO] a model swapped in (RemoteActor.loadChara) as if it had always been on: `old`'s noted hit, and its death as far
+   * in as it is (a theater seek replays the death on whichever model is mounted then) */
+  carryOn(old: CharVisual): void {
+    this.lastHit = old.lastHit && { ...old.lastHit, at: this.clock - (old.clock - old.lastHit.at) };
+    if (!old.fell) return;
+    this.deadT = old.deadT;
+    this.wasAlive = false;
+    this.changeAt = this.boltAt = this.magAt = -1;
+    this.fall(old.fell, old.deadT);
+  }
+
+  /** how this body died (carryOn gives it to a model swapped in) */
+  private fell: { dir: "Front" | "Back" | "Left" | "Right"; crouch: boolean; pick: number | string; kind: DeathKind; hit: DeathHit | null } | null = null;
+  private fall(f: NonNullable<typeof this.fell>, elapsed = 0): void {
+    this.fell = f;
     this.deathPick = this.deathKind = null;
+    if (!this.anim) return;
+    this.anim.die(f.dir, f.crouch, f.pick, f.kind, elapsed);
     if (ragdolls && this.ragdollData && this.model && getSettings().ragdoll) {
       ragdolls.release(this.ragdoll);
-      this.ragdoll = ragdolls.spawn(this.model, this.ragdollData, hit);
+      this.ragdoll = ragdolls.spawn(this.model, this.ragdollData, f.hit);
     }
   }
 
@@ -667,6 +685,7 @@ export class CharVisual {
     ragdolls?.release(this.ragdoll);
     this.ragdoll = null;
     this.deadT = -1;
+    this.fell = null;
     this.wasAlive = true;
     this.hasLast = false;
     this.body.rotation.x = 0;
@@ -727,6 +746,7 @@ export class CharVisual {
     this.pbMtl.update(s.pos, dt);
     if (!s.alive && this.wasAlive) this.die();
     else if (s.alive && !this.wasAlive) this.respawn();
+    if (!s.alive) this.deadT += dt;
     if (this.anim) {
       r.scale.set(1, 1, 1);
       if (s.alive) {
@@ -751,7 +771,6 @@ export class CharVisual {
       r.scale.y += ((s.crouch ? 0.66 : 1) - r.scale.y) * Math.min(1, dt * 12);
       this.body.rotation.x = 0;
     } else {
-      this.deadT += dt;
       this.body.rotation.x = -Math.min(1, this.deadT / 0.45) * (Math.PI / 2) * 0.95;
     }
   }
