@@ -23,7 +23,7 @@ import { CROSSHAIR, CROSSHAIR_COLORS } from "../game/pbHud/layout";
 import { HudCapture } from "./hudCapture";
 import { renderOnTop } from "../render/onTop";
 import { renderPbShadows, withMatricesDone } from "../render/pbShadow";
-import { animSkelFor, charaChoices, preloadCharacters, type CharVisual } from "../game/charModel";
+import { animSkelFor, charaChoices, charaNameFor, preloadCharacters, type CharVisual } from "../game/charModel";
 import { DEATH_ASPECT, deathParts, deathPreview, disposeDeathPreview, type DeathPreview } from "./deathPicker";
 import { preloadWeaponAnim3pv } from "../game/charAnimLib";
 import { upperClassOf } from "../game/charAnim";
@@ -3544,7 +3544,7 @@ export class Theater {
         })], CHARA_ICON);
       return;
     }
-    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), heads = this.hatHeads[this.modelOf(id) ?? ""];
+    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), heads = this.hatHeads[this.modelOf(a) ?? ""];
     const rec = hat ? undefined : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label;
     const set = (v: { head: number; beret: number } | null) => this.sceneEdit("Hat", [], () => this.net.setHat(id, v));
     const rows = (slot: HatChoice["slot"]): PickRow[] => this.hats.filter((h) => h.slot === slot && (!heads || h.heads.some((x) => heads.includes(x))))
@@ -3554,10 +3554,10 @@ export class Theater {
       { key: "head", title: "Hats and helmets", rows: rows("head"), chip: true }, { key: "beret", title: "Berets", rows: rows("beret"), chip: true }], [36, 21]);
   }
 
-  /** the chars/index.json name of the model `id` shows: its picked or recorded one, else the one drawn (a team default) */
-  private modelOf(id: string): string | undefined {
-    const ch = this.net.charaOf(id);
-    return this.charas.find((c) => c.itemId === ch.chara)?.name ?? this.host.game.remotes.get(id)?.charVisual?.charaName ?? undefined;
+  /** the chars/index.json name of the model `a` is drawn with: its picked or recorded one, else its team default (resolveChara);
+   *  from the edits, not the drawn body, which swaps in only once its model loads. undefined until the models load */
+  private modelOf(a: SceneActor): string | undefined {
+    return this.charas.length ? charaNameFor(this.net.charaOf(a.id).chara, a.team) ?? undefined : undefined;
   }
 
   /** some hat in the list has a fit for that model's head; undefined until the hat list loads */
@@ -3960,11 +3960,11 @@ export class Theater {
     if (!this.hats.length) void hatChoices().then((h) => { this.hats = h.hats; this.hatFam = h.familyOf; this.hatHeads = h.headOf; if (h.hats.length && this.tab === "scene") this.drawSide(); });
     // the look: the whole demo's (the game sets it once a match), so no keys
     const nm = this.net.nameOf(id), ch = this.net.charaOf(id), hat = this.net.hatOf(id), worn = actorEquip(id);
-    const modelName = this.charas.find((c) => c.itemId === ch.chara)?.label ?? (a.made ? "Team default" : "Recorded"), shown = this.modelOf(id), wears = this.wearsHats(shown);
+    const modelName = this.charas.find((c) => c.itemId === ch.chara)?.label ?? (a.made ? "Team default" : "Recorded"), wears = this.wearsHats(this.modelOf(a));
     const model = `<button class="pick" data-a="pickChara"${wears === undefined ? "" : ` title="${wears ? "Can wear a hat" : "No hat fits this model"}"`}><span class="wn">${esc(modelName)}</span>${wears ? "<em>Hats</em>" : ""}</button>`;
     const onHat = hat && (hat.head || hat.beret), hatName = hat ? (onHat ? this.hats.find((h) => h.itemId === onHat)?.label ?? "Hat" : "No hat") : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label ?? (a.made ? "Default helmet" : "Recorded");
-    // a hat edit left from another model stays clearable
-    const hats = shown && wears === false && !hat ? `<button class="pick" disabled title="No hat in the game is made for this model's head"><span class="wn">No hat fits this model</span></button>` : `<button class="pick" data-a="pickHat"><span class="wn">${esc(hatName)}</span></button>`;
+    // a hat edit left from another model is kept (not drawn) for when a model with hats comes back; Reset look clears it
+    const hats = wears === false ?`<button class="pick" disabled title="No hat in the game is made for this model's head"><span class="wn">No hat fits this model</span></button>` : `<button class="pick" data-a="pickHat"><span class="wn">${esc(hatName)}</span></button>`;
     const looks = [d.names, d.charas, d.hats].some((m) => m?.[id] !== undefined);
     const name = a.made ? a.name : nm.name === nm.recorded ? "" : nm.name;
     const focus = this.dofActor === id && this.dof.mode === 3;
