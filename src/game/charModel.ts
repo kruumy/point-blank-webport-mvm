@@ -249,6 +249,11 @@ export function animSkelFor(itemId: number | null | undefined, team: Team): stri
   return resolveChara(entries, itemId, team).entry?.family === "female" ? "swat_female" : "swat_male";
 }
 
+/** chars/index.json name of the model an equipped itemId is drawn with (the CharVisual's charaName once loaded); needs preloadCharacters, else null. */
+export function charaNameFor(itemId: number | null | undefined, team: Team): string | null {
+  return resolveChara(entries, itemId, team).entry?.name ?? null;
+}
+
 /** [RECRIADO] theater model swap: every character with a model and its own itemId (chars/index.json) */
 export async function charaChoices(): Promise<{ itemId: number; name: string; label: string }[]> {
   await preloadCharacters();
