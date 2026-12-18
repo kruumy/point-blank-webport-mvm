@@ -4609,7 +4609,7 @@ export function pickDemo(): Promise<string | BotMatch> {
       if (v !== view || !root.isConnected) return; // another view was opened, or the browser closed, while the lists loaded
       [wc, charas, { familyOf }] = lists;
       const maps = [...AVAILABLE_MAPS].sort((x, y) => mapLabel(x).localeCompare(mapLabel(y)));
-      bot = lastBotMatch ? structuredClone(lastBotMatch) : { map: maps[0], allies: 1, enemies: 2, botSkill: 0.1, loadout: {} };
+      bot = lastBotMatch ? structuredClone(lastBotMatch) : { map: maps[0], allies: 1, enemies: 4, botSkill: 0.1, loadout: {} };
       if (!maps.includes(bot.map)) bot.map = maps[0];
       // a pick of an earlier menu that this page's lists no longer have (a mod removed since) goes back to the match default
       if (bot.chara !== undefined && !charas.some((c) => c.itemId === bot!.chara)) delete bot.chara;
@@ -4619,7 +4619,7 @@ export function pickDemo(): Promise<string | BotMatch> {
         <div class="bmgrid">${maps.map((id) => `<button class="bmt" data-map="${esc(id)}" title="${esc(mapLabel(id))}"><i style="${mapPicture(id, mm)}"></i><span>${esc(mapLabel(id))}</span></button>`).join("")}</div>
         <div class="bmload"><button class="bms" data-chara title="Character: the model you play as"><small>Character</small><span class="wbox" style="width:${CHARA_ICON[0]}px;height:${CHARA_ICON[1]}px"><i></i></span><span class="wn"></span></button>${LOADOUT_SLOTS.map(([k, t]) => `<button class="bms" data-slot="${k}" title="${t}: pick the weapon you spawn with"><small>${t}</small><span class="wbox"><i></i></span><span class="wn"></span></button>`).join("")}</div>
         <div class="bmbar"><b class="bmsel"></b><span class="grow"></span>
-          ${([["ballies", "Allies", "allied bots", 0, MAX_BOT_ALLIES, bot.allies], ["benemies", "Enemies", "enemy bots", 1, MAX_BOT_ENEMIES, bot.enemies]] as const).map(([n, t, what, lo, hi, v]) =>
+          ${([["ballies", "Allies", "allied bots", 0, MAX_BOT_ALLIES, bot.allies], ["benemies", "Enemies", "enemy bots", 0, MAX_BOT_ENEMIES, bot.enemies]] as const).map(([n, t, what, lo, hi, v]) =>
             `<label for="bm-${n}" title="Bots on ${n === "ballies" ? "your" : "the other"} team">${t}</label><span class="bmstep"><button data-a="botsDec" data-n="${n}" aria-label="Fewer ${what}">−</button><input id="bm-${n}" name="${n}" type="number" min="${lo}" max="${hi}" value="${v}"><button data-a="botsInc" data-n="${n}" aria-label="More ${what}">+</button></span>`).join("")}
           <label for="bm-k">Skill</label><input id="bm-k" name="bskill" type="range" min="0.1" max="1" step="0.05" value="${bot.botSkill}"><output class="bmsk"></output>
           <button data-a="cancelNew">Cancel</button><button data-a="playBots" class="on">Play</button></div>
