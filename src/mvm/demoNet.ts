@@ -324,7 +324,7 @@ export class DemoNet implements NetAdapter {
   private rosterOf(id: string) { return this.recordedRoster().find((a) => a.id === id); }
   /** every actor of the scene in the file's order (recorded ones as they first showed, then the made ones): an edit never reorders it */
   private recordedRoster(): { id: string; name: string; team: number }[] {
-    return (this.rosterList ??= [...this.scene.actors.values()].map((a) => ({ id: a.id, name: a.name, team: a.team })));
+    return (this.rosterList ??= [...this.scene.actors.values()].filter((a) => !a.kind).map((a) => ({ id: a.id, name: a.name, team: a.team })));
   }
 
   /** [RECRIADO] the scene as the file will hold it: its records, made and edited actors and format (the caller puts them into the demo once the save went through) */

@@ -467,3 +467,37 @@ test("a made player that left does not come back at the scene's end", () => {
   sc.setKey("m", 0, { pos: [0, 0, 0] });
   assert.ok(sc.compile().every((r) => r.k !== "state" || r.t < 2));
 });
+
+test("an object keys as a player does, but plays no state and is no player", () => {
+  const sc = new Scene([], [{ id: "p", name: "Crate", team: 0, kind: "prop", obj: { model: "box" } }, { id: "l", name: "Lamp", team: 0, kind: "light", obj: { light: "spot", shadow: true } }], 4);
+  sc.setKey("p", 0, { pos: [0, 0, 0], scale: 1, roll: 0 }, "linear");
+  sc.setKey("p", 2, { pos: [4, 0, 0], scale: 3, roll: Math.PI });
+  sc.setKey("l", 0, { pos: [0, 3, 0], color: [1, 0, 0], power: 2 }, "linear");
+  sc.setKey("l", 1, { color: [0, 0, 1], power: 6 });
+  assert.equal(sc.compile().length, 0, "no records: the theater draws objects itself");
+  const p = sc.objAt(sc.actors.get("p")!, 1), l = sc.objAt(sc.actors.get("l")!, 0.5);
+  assert.deepEqual(p.pos, [2, 0, 0]);
+  assert.equal(p.scale, 2);
+  assert.ok(Math.abs(p.roll - Math.PI / 2) < 1e-9, "roll blends");
+  assert.deepEqual(l.color, [0.5, 0, 0.5]);
+  assert.equal(l.power, 4);
+  assert.equal(l.range, 8, "unkeyed: the object default");
+  // saved and loaded back: kind and settings in the header, keys as key records
+  const again = new Scene(sc.toRecs(), sc.defs(), 4);
+  assert.deepEqual(again.actors.get("l")?.obj, { light: "spot", shadow: true });
+  assert.equal(again.actors.get("p")?.kind, "prop");
+  assert.deepEqual(again.objAt(again.actors.get("p")!, 1).pos, [2, 0, 0]);
+  const net = new DemoNet({ v: 2, map: "m", mode: "Scene", date: "", pov: "", name: "s", dur: 0, recs: sc.toRecs(), actors: sc.defs(), len: 4 });
+  assert.deepEqual(net.roster(), []);
+});
+
+test("an FX spawner fires at each Emit block's start, and on its repeat while the block lasts", () => {
+  const sc = new Scene([], [{ id: "f", name: "Boom", team: 0, kind: "fx", obj: { fx: "Exp_Gr_01", every: 0.5 } }], 10);
+  sc.setKey("f", 0, { pos: [0, 0, 0] });
+  sc.fill("f", 1, 2.2, { emit: true });
+  sc.fill("f", 5, 5.1, { emit: true });
+  const a = sc.actors.get("f")!;
+  assert.deepEqual(sc.emitTimes(a, -1, 10), [1, 1.5, 2, 5]);
+  assert.deepEqual(sc.emitTimes(a, 1, 1.6), [1.5], "(from, to]: a step fires what it crossed");
+  assert.equal(sc.objAt(a, 3).emit, false, "a block ends: emit back to its rest");
+});

@@ -56,6 +56,8 @@ export type MatMode = 0 | 1 | 2 | 3;
 
 // ---- shared engine constants (one set per loaded map) --------------------------------------------------------------
 
+/** [RECRIADO] theater scene lights a draw sums, and shadow tiles in their atlas (pbShadow.ts: a spot takes one, a point six) */
+export const LIT_MAX = 8, LIT_TILES = 12;
 const U = {
   pbAmbient: { value: new THREE.Vector3(1, 1, 1) }, // [RECRIADO] neutral until lighting.json is loaded
   pbLightDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -90,6 +92,15 @@ const U = {
   pbPointPos: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) },
   pbPointColor: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) },
   pbPointFactor: { value: [0, 0, 0, 0] },
+  // [RECRIADO] theater scene lights (setPbSceneLights): point and spot lights the i3 shaders never had, with shadows (pbShadow.ts)
+  pbLitCount: { value: 0 },
+  pbLitPos: { value: Array.from({ length: LIT_MAX }, () => new THREE.Vector3()) },
+  pbLitDir: { value: Array.from({ length: LIT_MAX }, () => new THREE.Vector3(0, -1, 0)) },
+  pbLitColor: { value: Array.from({ length: LIT_MAX }, () => new THREE.Vector3()) },
+  pbLitCone: { value: Array.from({ length: LIT_MAX }, () => new THREE.Vector4(0, -2, 1, -1)) }, // 1 / range, cos outer (-2: a point), 1 / (cos inner - cos outer), first shadow tile (-1 none)
+  pbLitShadowMap: { value: null as THREE.Texture | null },
+  pbLitShadowMat: { value: Array.from({ length: LIT_TILES }, () => new THREE.Matrix4()) },
+  pbLitShadowInfo: { value: new THREE.Vector2(1, 1) }, // 1 / atlas size, tiles a row
   pbMatMode: { value: 0 as MatMode }, // [RECRIADO] theater looks: the surfaces' look (MAT_PARS)
   pbMatColor: { value: new THREE.Vector3(0.7, 0.7, 0.7) }, // [RECRIADO] theater looks: the clay / matcap colour
   pbBaked: { value: 1 }, // [RECRIADO] theater looks: 1 = the world lit by its lightmaps, 0 = by the sun and pbAmbient alone (WORLD_DYN)
@@ -254,6 +265,27 @@ export function createPbFallbackLights(): THREE.Object3D {
   return g;
 }
 
+// ---- theater scene lights ---------------------------------------------------------------------------------------
+
+/** [RECRIADO] a light the theater put in the scene: `cone` the spot's half angle (rad; 0 = a point), `blur` its soft edge (0-1),
+ * `color` rgb x power; `shadow` asks pbShadow.ts for a shadow map (6 for a point, 1 for a spot) */
+export interface PbSceneLight { pos: THREE.Vector3; dir: THREE.Vector3; color: THREE.Vector3; range: number; cone: number; blur: number; shadow: boolean }
+let sceneLights: readonly PbSceneLight[] = [];
+
+/** the theater's lights this frame (the first LIT_MAX); their shadow tiles come from the next renderPbShadows */
+export function setPbSceneLights(list: readonly PbSceneLight[]): void {
+  sceneLights = list.slice(0, LIT_MAX);
+  U.pbLitCount.value = sceneLights.length;
+  sceneLights.forEach((l, i) => {
+    U.pbLitPos.value[i].copy(l.pos);
+    U.pbLitDir.value[i].copy(l.dir).normalize();
+    U.pbLitColor.value[i].copy(l.color);
+    const outer = Math.cos(l.cone), inner = Math.cos(l.cone * (1 - Math.max(0.02, l.blur)));
+    U.pbLitCone.value[i].set(1 / Math.max(0.05, l.range), l.cone > 0 ? outer : -2, 1 / Math.max(1e-4, inner - outer), -1);
+  });
+}
+export function pbSceneLights(): readonly PbSceneLight[] { return sceneLights; }
+
 // ---- muzzle point lights ------------------------------------------------------------------------------------------
 
 // the chara's muzzle i3Light: created 0x63af86, fired 0x609c00 (diffuse, range), removed after 0.05 s 0x60b72f
@@ -349,6 +381,53 @@ vec3 pbPoints(vec3 P, vec3 N, vec3 B, vec3 tint) {
 
 /** [RECRIADO] lightmap level in a chara's shadow, tuned by eye against the baked shadows (0.25 read too dark) */
 const PB_SHADE = "0.32";
+
+// [RECRIADO] theater scene lights: Point Blank's own blend (Phong_D_Dir_: D * E * ((D + E) * 0.3 + 1)) of the light E each sums, which
+// falls off with distance (1 / (1 + d^2)) to nothing at its range; a spot's edge between its outer and inner cones; shadows from the
+// atlas of distances pbShadow.ts draws (distance / range, packed), 4 taps blended
+const LIT_PARS = /* glsl */ `
+uniform int pbLitCount;
+uniform vec3 pbLitPos[${LIT_MAX}];
+uniform vec3 pbLitDir[${LIT_MAX}];
+uniform vec3 pbLitColor[${LIT_MAX}];
+uniform vec4 pbLitCone[${LIT_MAX}];
+uniform sampler2D pbLitShadowMap;
+uniform mat4 pbLitShadowMat[${LIT_TILES}];
+uniform vec2 pbLitShadowInfo;
+float pbLitTap(vec2 uv, float d) { return step(d, unpackRGBAToDepth(texture2D(pbLitShadowMap, uv))); }
+float pbLitShadow(int tile, vec3 P, float d) {
+  vec4 q = pbLitShadowMat[tile] * vec4(P, 1.0);
+  if (q.w <= 0.0) return 1.0;
+  float s = pbLitShadowInfo.x, n = pbLitShadowInfo.y;
+  vec2 lo = vec2(mod(float(tile), n), floor(float(tile) / n)) / n;
+  vec2 uv = clamp(q.xy / q.w, lo + s, lo + 1.0 / n - 2.0 * s); // never a tap in the next tile
+  vec2 g = uv / s - 0.5, f = fract(g), b = (floor(g) + 0.5) * s;
+  return mix(mix(pbLitTap(b, d), pbLitTap(b + vec2(s, 0.0), d), f.x), mix(pbLitTap(b + vec2(0.0, s), d), pbLitTap(b + vec2(s), d), f.x), f.y);
+}
+vec3 pbLits(vec3 P, vec3 N) {
+  vec3 E = vec3(0.0);
+  for (int i = 0; i < ${LIT_MAX}; i++) {
+    if (i >= pbLitCount) break;
+    vec3 v = pbLitPos[i] - P;
+    float d2 = dot(v, v), ir = pbLitCone[i].x, x = d2 * ir * ir;
+    if (x >= 1.0) continue;
+    vec3 L = v * inversesqrt(max(d2, 1e-8));
+    float ndl = dot(L, N);
+    if (ndl <= 0.0) continue;
+    float win = 1.0 - x * x, att = win * win / (1.0 + d2);
+    if (pbLitCone[i].y > -1.5) att *= smoothstep(0.0, 1.0, (dot(-L, pbLitDir[i]) - pbLitCone[i].y) * pbLitCone[i].z);
+    if (att <= 0.0) continue;
+    int tile = int(pbLitCone[i].w);
+    if (tile >= 0) {
+      vec3 Ps = P + N * (0.02 + 0.01 * sqrt(d2)), w = Ps - pbLitPos[i], a = abs(w); // pushed off the surface along its normal: no acne
+      if (pbLitCone[i].y < -1.5) tile += a.x >= a.y && a.x >= a.z ? (w.x > 0.0 ? 0 : 1) : a.y >= a.z ? (w.y > 0.0 ? 2 : 3) : (w.z > 0.0 ? 4 : 5);
+      att *= pbLitShadow(tile, Ps, length(w) * ir - 0.004);
+    }
+    E += pbLitColor[i] * att * ndl;
+  }
+  return E;
+}
+vec3 pbLitBlend(vec3 D, vec3 E) { return D * E * ((D + E) * 0.3 + 1.0); }`;
 
 // [RECRIADO] theater looks (MAT_MODES): clay swaps the texture colour for pbMatColor under the game's lighting; matcap shades
 // pbMatColor by a fixed studio light in view space (a light that turns with the camera, like a sculpting app); unlit is the texture alone
@@ -450,6 +529,7 @@ varying vec2 vPbUv1;
 varying vec3 vPbWorldPos;
 ${SHADOW_PARS}
 ${POINT_PARS}
+${LIT_PARS}
 ${FACE_NORMAL}
 uniform vec3 pbAmbient;
 uniform float pbBaked;
@@ -460,7 +540,7 @@ void main() {
   vec3 pbTex = D.rgb;
   if (pbMatMode == 1) D.rgb = pbMatColor;
   vec3 L = texture2D(luxMap, vPbUv1).rgb;
-  bool dyn = pbShadowOn + float(pbPointCount) > 0.5 || pbBaked < 1.0;
+  bool dyn = pbShadowOn + float(pbPointCount + pbLitCount) > 0.5 || pbBaked < 1.0;
   vec3 N = dyn ? pbFaceNormal(vPbWorldPos) : vec3(0.0, 1.0, 0.0);
   // [RECRIADO] down to PB_SHADE, as dark as the baked shadows (the exe's rgb * (1 - g_vAmbient.x) is far lighter); shaded texels stay
   if (pbShadowOn > 0.5 && dot(pbLightDir, N) > 0.01) {
@@ -475,6 +555,7 @@ void main() {
   if (a <= alphaTest) discard;
   vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0)); // Phong_DLX_Dir_
   if (dyn) c += pbPoints(vPbWorldPos, N, c, vec3(1.0));
+  if (pbLitCount > 0) c += pbLitBlend(D.rgb, pbLits(vPbWorldPos, N));
   gl_FragColor = vec4(pbFog(clamp(pbMatOut(c, pbTex, pbMatMode == 2 ? pbFaceNormal(vPbWorldPos) : N), 0.0, 1.0)), a);
 }`;
 
@@ -540,6 +621,7 @@ ${FOG_PARS}
 ${MAT_PARS}
 ${SHADOW_PARS}
 ${POINT_PARS}
+${LIT_PARS}
 float d3dPow(float x, float y) { return y <= 0.0 ? 1.0 : pow(x, y); }
 void main() {
   vec4 D = hasMap > 0.5 ? texture2D(map, vPbUv) : vec4(1.0);
@@ -582,6 +664,7 @@ void main() {
   vec3 k = (D.rgb + ndl) * 0.3 + 1.0;
   vec3 c = LD.rgb * (ndl * (D.rgb * k + spec)) + D.rgb * pbAmbient;   // Phong_D_Dir_
   if (pbPointCount > 0) c += pbPoints(vPbWorldPos, N, D.rgb, mtlDiffuse.rgb); // g_vLightDiffuse1 = light x material diffuse
+  if (pbLitCount > 0) c += pbLitBlend(D.rgb, pbLits(vPbWorldPos, normalize(N)));
   if (pbMatMode == 0 && hasEmissive * pbReflectOn > 0.5) c += texture2D(emissiveMap, vPbUv).rgb * emissiveColor * 4.0; // Phong_*E*: E * g_vMtlEmissive * 4
   if (pbMatMode == 0 && hasRef * pbHasEnv * pbReflectOn > 0.5) {
     // Phong_*RM*: rgb += texCUBE(g_texReflect, g_mInvView * reflect(nrm(viewPos), N)) * reflectMask.rgb (additive, unlit). Done in world space:
@@ -622,6 +705,8 @@ void main() {
 const dynamicUniforms = () => ({
   pbShadowOn: U.pbShadowOn, pbShadowMap: U.pbShadowMap, pbShadowMatrix: U.pbShadowMatrix, pbShadowFactor: U.pbShadowFactor,
   pbPointCount: U.pbPointCount, pbPointPos: U.pbPointPos, pbPointColor: U.pbPointColor, pbPointFactor: U.pbPointFactor,
+  pbLitCount: U.pbLitCount, pbLitPos: U.pbLitPos, pbLitDir: U.pbLitDir, pbLitColor: U.pbLitColor, pbLitCone: U.pbLitCone,
+  pbLitShadowMap: U.pbLitShadowMap, pbLitShadowMat: U.pbLitShadowMat, pbLitShadowInfo: U.pbLitShadowInfo,
   pbMatMode: U.pbMatMode, pbMatColor: U.pbMatColor, pbShadowSoft: U.pbShadowSoft,
 });
 
@@ -714,6 +799,7 @@ varying vec2 vPbUv1;
 varying vec3 vPbWorldPos;
 ${SHADOW_PARS}
 ${POINT_PARS}
+${LIT_PARS}
 ${FACE_NORMAL}
 uniform vec3 pbAmbient;
 uniform float pbBaked;
@@ -725,7 +811,7 @@ void main() {
   vec3 pbTex = D.rgb;
   if (pbMatMode == 1) D.rgb = pbMatColor;
   vec3 L = texture(luxArr, vec3(vPbUv1, vPbLayer.y)).rgb;
-  bool dyn = pbShadowOn + float(pbPointCount) > 0.5 || pbBaked < 1.0;
+  bool dyn = pbShadowOn + float(pbPointCount + pbLitCount) > 0.5 || pbBaked < 1.0;
   vec3 N = dyn ? pbFaceNormal(vPbWorldPos) : vec3(0.0, 1.0, 0.0);
   // [RECRIADO] down to PB_SHADE, as dark as the baked shadows (the exe's rgb * (1 - g_vAmbient.x) is far lighter); shaded texels stay
   if (pbShadowOn > 0.5 && dot(pbLightDir, N) > 0.01) {
@@ -740,6 +826,7 @@ void main() {
   if (a <= alphaTest) discard;
   vec3 c = 2.0 * D.rgb * (L * ((L + D.rgb) * 0.3 + 1.0)); // Phong_DLX_Dir_
   if (dyn) c += pbPoints(vPbWorldPos, N, c, vec3(1.0));
+  if (pbLitCount > 0) c += pbLitBlend(D.rgb, pbLits(vPbWorldPos, N));
   gl_FragColor = vec4(pbFog(clamp(pbMatOut(c, pbTex, pbMatMode == 2 ? pbFaceNormal(vPbWorldPos) : N), 0.0, 1.0)), a);
 }`;
 

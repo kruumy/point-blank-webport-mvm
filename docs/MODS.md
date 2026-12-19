@@ -111,6 +111,18 @@ PB_ASSETS=mvm/mods/my-mod/assets PB_BASE_ASSETS=public/assets npm run navgraph -
 
 It bakes only the maps the base has no graph for, and writes them into the mod.
 
+### Add a prop or an effect
+
+A prop for the theater's **+ Prop** is a map object entry. Put the GLB in `assets/objects/` and add the entry to `assets/objects/index.json`:
+
+```json
+{ "objects": { "my-mod.crate": { "id": "my-mod.crate", "glb": "/assets/objects/my-mod.crate.glb", "name": "Crate", "group": "My mod" } } }
+```
+
+`name` is the label in the picker, and `group` is its heading; without them, the picker shows the id under the object's map pack. Use your mod's id as a prefix so two mods never claim the same key. The model is stood on its lowest point and lit like a map object. Its own animations show up as **Clip** blocks.
+
+An effect for **+ FX** is an entry in `assets/weapons/fx/weaponfx.json`, under `effects`, copied from a base effect.
+
 ### Add a character or a weapon
 
 Copy a similar base entry and change it:

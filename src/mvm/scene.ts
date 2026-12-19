@@ -7,9 +7,17 @@ import { zoomOf } from "../game/replicatedZoom.ts";
 
 /** ease: the curve flat at the key, so it slows out of it and into it, whatever the keys around do */
 export type Interp = "constant" | "linear" | "bezier" | "ease";
+/** [RECRIADO] what a prop, light or FX spawner keys beyond its place and facing (a player has none of them). roll, cone: radians;
+ * color: a light's rgb (0-1), times power; clip: the model's animation playing ("" none); emit: an FX spawner firing */
+export interface ObjVals { roll: number; scale: number; color: Vec3; power: number; range: number; cone: number; blur: number; clip: string; emit: boolean }
+/** a scene actor that is no player: compiled into no state stream, drawn by the theater (objects.ts) */
+export type ActorKind = "prop" | "light" | "fx";
+/** an object's own settings over the whole demo: `model` an objects/index.json id, `fx` a weaponfx.json effect, `every` an
+ * FX spawner's repeat (s; 0 = once a block), `shadow` a light's shadows */
+export interface ObjDef { model?: string; light?: "point" | "spot"; shadow?: boolean; fx?: string; every?: number }
 /** a state's fields but who the actor is and the clocks; its pos as x, y and z, each keyed alone (After Effects' separate dimensions) */
-export type Chan = Exclude<keyof PlayerState, "id" | "name" | "team" | "bot" | "t" | "deathPick" | "deathKind" | "pos"> | "x" | "y" | "z";
-export type KeyVals = { [C in Chan]?: C extends keyof PlayerState ? PlayerState[C] : number };
+export type Chan = Exclude<keyof PlayerState, "id" | "name" | "team" | "bot" | "t" | "deathPick" | "deathKind" | "pos"> | "x" | "y" | "z" | keyof ObjVals;
+export type KeyVals = { [C in Chan]?: C extends keyof PlayerState ? PlayerState[C] : C extends keyof ObjVals ? ObjVals[C] : number };
 /** a key's values as an edit may give them: a whole place as pos, split into x, y and z when set */
 export type KeyIn = KeyVals & { pos?: Vec3 };
 export const AXES = ["x", "y", "z"] as const;
@@ -30,7 +38,9 @@ export function chanOf(s: PlayerState, c: Chan): unknown {
   return i >= 0 ? s.pos[i] : s[c as keyof PlayerState];
 }
 /** the numbers picked keys change by (or, typed, to) */
-export type KeyDelta = Partial<Record<"x" | "y" | "z" | "yaw" | "pitch" | "hp", number>>;
+export type KeyDelta = Partial<Record<(typeof DELTA)[number], number>>;
+/** the channels picked keys change together (offsetKeys) */
+export const DELTA = ["x", "y", "z", "yaw", "pitch", "hp", "roll", "scale"] as const;
 /** the place a key sets whole, else undefined */
 export function posOf(v: KeyVals): Vec3 | undefined {
   return v.x !== undefined && v.y !== undefined && v.z !== undefined ? [v.x, v.y, v.z] : undefined;
@@ -53,18 +63,21 @@ export function ipOf(k: Key, c: Chan): Interp {
 export function ipsOf(k: Key, chans: readonly Chan[]): Key["ips"] {
   return Object.fromEntries(chans.flatMap((c) => (k.v[c] !== undefined && BLEND.includes(c) ? [[c, ipOf(k, c)]] : [])));
 }
-/** `rec` (in the file only): a recorded actor the theater edited */
-export interface ActorDef { id: string; name: string; team: Team; bot?: boolean; rec?: true }
+/** `rec` (in the file only): a recorded actor the theater edited; `kind`: an object, not a player */
+export interface ActorDef { id: string; name: string; team: Team; bot?: boolean; rec?: true; kind?: ActorKind; obj?: ObjDef }
 /** `made`: added in the theater, not recorded */
 export interface SceneActor extends ActorDef { keys: Key[]; made?: boolean }
 type Ev = { r: DemoRecord; o: number };
 
+/** an object's numbers that blend, past its place and facing */
+const OBJ_NUM: readonly Chan[] = ["scale", "color", "power", "range", "cone", "blur"];
 /** numbers that blend (yaw by the short way round); the rest hold, health included: it drops in hits, not slides */
-const NUM: readonly Chan[] = ["x", "y", "z", "vel", "yaw", "pitch"];
+const NUM: readonly Chan[] = ["x", "y", "z", "vel", "yaw", "pitch", "roll", ...OBJ_NUM];
 /** the channels a blend applies to: the numbers, health too */
 export const BLEND: readonly Chan[] = [...NUM, "hp"];
 export const CHANNELS: readonly Chan[] = ["x", "y", "z", "yaw", "pitch", "alive", "hp", "crouch", "firing", "torsoAction", "weaponId", "weaponSlot", "weapon",
-  "moving", "running", "moveDir", "airborne", "ladder", "ext", "zoomType", "heavy", "helmetOff", "chara", "vel", "hidden", "scoped"];
+  "moving", "running", "moveDir", "airborne", "ladder", "ext", "zoomType", "heavy", "helmetOff", "chara", "vel", "hidden", "scoped",
+  "roll", "scale", "color", "power", "range", "cone", "blur", "clip", "emit"];
 /** worked out from the motion where no key of the actor's own sets them */
 const AUTO: readonly Chan[] = ["vel", "moving", "running", "moveDir"];
 /** a made actor stands from its first key, sampled at this rate (the 20 Hz a match sends, a little finer for curves) */
@@ -73,13 +86,19 @@ export const SAMPLE = 1 / 30;
 const WALK = 4.4, STILL = 0.4;
 /** a recorded actor's two ticks this far apart (or across a death) are a gap, not a move (as DemoNet.poses) */
 const GAP = 0.5;
-const EPS = 1e-4;
+export const EPS = 1e-4;
 /** the aim's limit, as an edit sets it (offsetKeys, the graph) */
 const PITCH = (89 * Math.PI) / 180;
 
 const DEFAULTS: Required<Pick<KeyVals, "x" | "y" | "z" | "vel" | "yaw" | "pitch" | "crouch" | "alive" | "hp" | "weapon" | "firing" | "hidden" | "heavy" | "scoped">> = {
   x: 0, y: 0, z: 0, vel: [0, 0, 0], yaw: 0, pitch: 0, crouch: false, alive: true, hp: 100, weapon: "", firing: false, hidden: false, heavy: false, scoped: false,
 };
+/** [RECRIADO] an object's values no key sets: a white 5 m light of 4, a 35 degree spot (cone is the half angle) */
+export const OBJ_DEFAULTS: ObjVals = { roll: 0, scale: 1, color: [1, 0.85, 0.65], power: 4, range: 8, cone: (35 * Math.PI) / 180, blur: 0.3, clip: "", emit: false };
+/** what a channel no key sets is, a player's or an object's: a block put back (fill, setRange) */
+const HELD_AT_REST: Record<string, unknown> = { ...OBJ_DEFAULTS, ...DEFAULTS };
+/** an object at t: what objects.ts draws */
+export type ObjState = ObjVals & { pos: Vec3; yaw: number; pitch: number; hidden: boolean; clipT: number };
 
 export class Scene {
   readonly actors = new Map<string, SceneActor>();
@@ -175,6 +194,7 @@ export class Scene {
     for (const a of this.actors.values()) if (a.keys.length) end = Math.max(end, a.keys[a.keys.length - 1].t);
     if (end !== this.end) { this.end = end; for (const a of this.actors.values()) if (a.made) this.compiled.delete(a.id); }
     for (const a of this.actors.values()) {
+      if (a.kind) continue; // an object is no player: the theater draws it from its keys (objects.ts)
       if (this.pristine.has(a.id)) { for (const k of a.keys) all.push({ r: { t: k.t, k: "state", s: stateOfKey(k.v) }, o: k.o! }); continue; }
       let out = this.compiled.get(a.id);
       if (!out) this.compiled.set(a.id, out = this.sampleActor(a, end));
@@ -244,13 +264,14 @@ export class Scene {
       const v = this.channelAt(a, c, t);
       if (v !== undefined) w[c] = v;
       else if (c in DEFAULTS) w[c] = (DEFAULTS as Record<string, unknown>)[c];
+      else if (a.kind && c in OBJ_DEFAULTS) w[c] = (OBJ_DEFAULTS as unknown as Record<string, unknown>)[c];
     }
     const xyz = w as unknown as Record<"x" | "y" | "z", number>;
     // [INFERIDO] a body lies where it fell, as every recording has it (a dead player's position stays put): a moved death too
     s.pos = (!s.alive && this.posAt(a, this.bodyFrom(a, t))) || [xyz.x, xyz.y, xyz.z];
     delete (w as Partial<typeof w>).x; delete (w as Partial<typeof w>).y; delete (w as Partial<typeof w>).z;
     // the moving body's legs: from its path, unless a key of the user's says otherwise
-    const auto = AUTO.filter((c) => !this.userSet(a, c, t));
+    const auto = a.kind ? [] : AUTO.filter((c) => !this.userSet(a, c, t));
     if (auto.length && this.shapedBy(a, t)) {
       const d = SAMPLE / 2, p0 = this.posAt(a, t - d), p1 = this.posAt(a, t + d);
       const vel: Vec3 = p0 && p1 ? [(p1[0] - p0[0]) / (2 * d), (p1[1] - p0[1]) / (2 * d), (p1[2] - p0[2]) / (2 * d)] : [0, 0, 0];
@@ -262,6 +283,38 @@ export class Scene {
     }
     if (!s.alive) s.vel = [0, 0, 0]; // the held body: its path's speed is no motion of its own
     return s;
+  }
+
+  /** [RECRIADO] an object at t: its channels, and how long its clip has played (since the key that set it) */
+  objAt(a: SceneActor, t: number): ObjState {
+    const s = this.stateAt(a, t) as unknown as ObjState & PlayerState;
+    return { ...(Object.fromEntries((Object.keys(OBJ_DEFAULTS) as (keyof ObjVals)[]).map((c) => [c, s[c]])) as unknown as ObjVals),
+      pos: s.pos, yaw: s.yaw, pitch: s.pitch, hidden: !!s.hidden, clipT: s.clip ? t - this.heldSince(a, "clip", t) : 0 };
+  }
+
+  /** when the value channel c holds at t began: the first of the run of keys before t that set it the same */
+  heldSince(a: SceneActor, c: Chan, t: number): number {
+    const L = this.index(a).get(c) ?? [], K = a.keys;
+    let i = lastAtOrBefore(K, L, t);
+    if (i < 0) return L.length ? K[L[0]].t : 0;
+    const v = JSON.stringify(K[L[i]].v[c]);
+    while (i > 0 && JSON.stringify(K[L[i - 1]].v[c]) === v) i--;
+    return K[L[i]].t;
+  }
+
+  /** [RECRIADO] the times an FX spawner fires in (from, to]: each Emit block's start, then every `every` s while it lasts */
+  emitTimes(a: SceneActor, from: number, to: number): number[] {
+    const every = Math.max(0, a.obj?.every ?? 0), out: number[] = [];
+    for (const r of this.runs(a, "emit", Infinity)) {
+      if (r.v !== true || r.a > to + EPS) continue;
+      for (let n = 0; ; n++) {
+        const t = r.a + n * every;
+        if (t > to + EPS || (n > 0 && t >= r.b - EPS)) break;
+        if (t > from + EPS) out.push(t);
+        if (every <= 0) break;
+      }
+    }
+    return out;
   }
 
   /** [INFERIDO] where the body `a` is dead in at t lies from: its death's first key, or a later position key of the user's in it (the body moved) */
@@ -337,7 +390,10 @@ export class Scene {
     }
     // a curve may overshoot its keys: health and aim stay in their range
     if (c === "hp") return Math.max(0, Math.min(100, Math.round(out[0])));
-    if (c === "pitch") return Math.max(-PITCH, Math.min(PITCH, out[0]));
+    if (c === "pitch" && !a.kind) return Math.max(-PITCH, Math.min(PITCH, out[0]));
+    if (c === "color") return out.map((v) => Math.max(0, v)) as Vec3;
+    if (c === "scale" || c === "power" || c === "range" || c === "blur") return Math.max(c === "scale" ? 0.01 : 0, c === "blur" ? Math.min(1, out[0]) : out[0]);
+    if (c === "cone") return Math.max(0.01, Math.min(Math.PI / 2 - 0.01, out[0]));
     return out.length === 1 ? out[0] : (out as Vec3);
   }
 
@@ -420,13 +476,15 @@ export class Scene {
       for (const c of AXES) if (d[c] !== undefined && v[c] !== undefined) v[c] = to(v[c]!, d[c]!);
       if (opt.floor && AXES.some((c) => d[c] !== undefined && v[c] !== undefined)) { const here = this.posAt(a, k.t) ?? [0, 0, 0]; v.y = opt.floor([v.x ?? here[0], v.y ?? here[1], v.z ?? here[2]]); }
       if (d.yaw !== undefined && v.yaw !== undefined) v.yaw = to(v.yaw, d.yaw);
-      if (d.pitch !== undefined && v.pitch !== undefined) v.pitch = Math.max(-89, Math.min(89, to(v.pitch, d.pitch) * (180 / Math.PI))) * (Math.PI / 180);
+      if (d.pitch !== undefined && v.pitch !== undefined) v.pitch = a.kind ? to(v.pitch, d.pitch) : Math.max(-89, Math.min(89, to(v.pitch, d.pitch) * (180 / Math.PI))) * (Math.PI / 180);
       if (d.hp !== undefined && v.hp !== undefined) v.hp = Math.max(0, Math.min(100, Math.round(to(v.hp, d.hp))));
+      if (d.roll !== undefined && v.roll !== undefined) v.roll = to(v.roll, d.roll);
+      if (d.scale !== undefined && v.scale !== undefined) v.scale = Math.max(0.01, to(v.scale, d.scale));
       if (JSON.stringify(v) === JSON.stringify(k.v)) return k;
       n++;
       const base = k.rec ? strip(k) : k;
       const out = { ...base.v };
-      for (const c of ["x", "y", "z", "yaw", "pitch", "hp"] as const) if (v[c] !== undefined) Object.assign(out, { [c]: v[c] });
+      for (const c of DELTA) if (v[c] !== undefined) Object.assign(out, { [c]: v[c] });
       return { ...base, v: out };
     });
     this.touch(id);
@@ -529,9 +587,9 @@ export class Scene {
       return keep;
     };
     const keepPos = thin("x", (v) => !!posOf(v), (A, B, M, s) => { const a = posOf(A)!, b = posOf(B)!, m = posOf(M)!; return Math.hypot(...[0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * s - m[c])) / posTol; });
-    const keepRot = thin("yaw", (v) => v.yaw !== undefined || v.pitch !== undefined, (A, B, M, s) => {
-      const ya = A.yaw ?? 0, yb = unwrapNear(B.yaw ?? ya, ya), ym = unwrapNear(M.yaw ?? ya, ya), pa = A.pitch ?? 0;
-      return Math.max(Math.abs(ya + (yb - ya) * s - ym), Math.abs(pa + ((B.pitch ?? pa) - pa) * s - (M.pitch ?? pa))) / angTol;
+    const keepRot = thin("yaw", (v) => v.yaw !== undefined || v.pitch !== undefined || v.roll !== undefined, (A, B, M, s) => {
+      const ya = A.yaw ?? 0, yb = unwrapNear(B.yaw ?? ya, ya), ym = unwrapNear(M.yaw ?? ya, ya), pa = A.pitch ?? 0, ra = A.roll ?? 0;
+      return Math.max(Math.abs(ya + (yb - ya) * s - ym), Math.abs(pa + ((B.pitch ?? pa) - pa) * s - (M.pitch ?? pa)), Math.abs(ra + ((B.roll ?? ra) - ra) * s - (M.roll ?? ra))) / angTol;
     });
     // a held channel holds until it is set again: its key only where its value changes from what held before
     const held = CHANNELS.filter((c) => !NUM.includes(c)), last = new Map<Chan, string>();
@@ -545,7 +603,8 @@ export class Scene {
       // an axis keyed on its own is the user's shape, not a tick's: it stays
       if (pos || !posOf(k.v)) for (const c of AXES) if (k.v[c] !== undefined) v[c] = k.v[c];
       if (pos && k.v.vel) v.vel = k.v.vel;
-      if (rot) { if (k.v.yaw !== undefined) v.yaw = k.v.yaw; if (k.v.pitch !== undefined) v.pitch = k.v.pitch; }
+      if (rot) { if (k.v.yaw !== undefined) v.yaw = k.v.yaw; if (k.v.pitch !== undefined) v.pitch = k.v.pitch; if (k.v.roll !== undefined) v.roll = k.v.roll; }
+      for (const c of OBJ_NUM) if (k.v[c] !== undefined) (v as Record<string, unknown>)[c] = k.v[c]; // an object's look is never thinned
       for (const c of held) {
         if (k.v[c] === undefined) continue;
         const j = JSON.stringify(k.v[c]);
@@ -554,7 +613,7 @@ export class Scene {
       if (!Object.keys(v).length) return [];
       // each row blends as its tolerance measured it: the path and aim straight, health held (kept only where it changes)
       const { rec: _r, ip: _i, ...rest } = k, ips: Key["ips"] = {};
-      for (const c of BLEND) if (v[c] !== undefined) ips[c] = !may(c) ? ipOf(k, c) : jump.has(i) || c === "hp" ? "constant" : "linear";
+      for (const c of BLEND) if (v[c] !== undefined) ips[c] = !may(c) || OBJ_NUM.includes(c) ? ipOf(k, c) : jump.has(i) || c === "hp" ? "constant" : "linear";
       if (!k.rec && !k.ip && JSON.stringify([v, ips]) === JSON.stringify([k.v, k.ips])) return [k]; // thinned already
       return [{ ...rest, v: v as KeyVals, ips }];
     });
@@ -584,10 +643,10 @@ export class Scene {
     const a = this.actors.get(id), vals = splitPos(given);
     if (!a) return 0;
     const chans = Object.keys(vals) as Chan[], after = to + 0.001, back: KeyVals = {};
-    for (const c of chans) { const v = this.channelAt(a, c, after) ?? (DEFAULTS as Record<string, unknown>)[c]; if (v !== undefined) (back as Record<string, unknown>)[c] = v; }
+    for (const c of chans) { const v = this.channelAt(a, c, after) ?? HELD_AT_REST[c]; if (v !== undefined) (back as Record<string, unknown>)[c] = v; }
     // a channel no key set before the range would hold its value backwards from the range too: its default goes on the first key
     const first = a.keys[0], lead: KeyVals = {};
-    for (const c of chans) { const L = this.index(a).get(c), d = (DEFAULTS as Record<string, unknown>)[c]; if (first && first.t < from - EPS && d !== undefined && (!L?.length || a.keys[L[0]].t > from - EPS)) (lead as Record<string, unknown>)[c] = d; }
+    for (const c of chans) { const L = this.index(a).get(c), d = HELD_AT_REST[c]; if (first && first.t < from - EPS && d !== undefined && (!L?.length || a.keys[L[0]].t > from - EPS)) (lead as Record<string, unknown>)[c] = d; }
     let n = 0;
     a.keys = a.keys.map((k) => (k.t >= from - EPS && k.t <= to + EPS ? (n++, { ...k, v: { ...k.v, ...vals } }) : k));
     this.touch(id);
@@ -653,7 +712,7 @@ export class Scene {
   fill(id: string, from: number, to: number, vals: KeyVals): void {
     const a = this.actors.get(id);
     if (!a || to <= from) return;
-    const chans = Object.keys(vals) as Chan[], D = DEFAULTS as Record<string, unknown>;
+    const chans = Object.keys(vals) as Chan[], D = HELD_AT_REST;
     const pick = (t: number) => Object.fromEntries(chans.map((c) => [c, this.channelAt(a, c, t) ?? D[c]])) as KeyVals;
     const same = (x: KeyVals, y: KeyVals) => chans.every((c) => JSON.stringify(x[c]) === JSON.stringify(y[c]));
     const tail = Number.isFinite(to) ? pick(to) : null;
@@ -760,7 +819,7 @@ export class Scene {
     const same = <T>(p: readonly T[], q: readonly T[]) => p.length === q.length && p.every((x, i) => x === q[i]);
     return s.len === this.len && same(s.events, this.events) && s.actors.every(([id, a]) => {
       const b = this.actors.get(id);
-      return a && b ? a.name === b.name && a.team === b.team && same(a.keys, b.keys) : !a && !b;
+      return a && b ? a.name === b.name && a.team === b.team && a.obj === b.obj && same(a.keys, b.keys) : !a && !b;
     });
   }
 
@@ -779,7 +838,7 @@ export class Scene {
 
   /** for the header: an edited actor may have no recorded tick left to load it from */
   defs(): ActorDef[] {
-    return [...this.actors.values()].filter((a) => !this.pristine.has(a.id)).map(({ id, name, team, bot, made }) => ({ id, name, team, ...(bot ? { bot } : {}), ...(made ? {} : { rec: true as const }) }));
+    return [...this.actors.values()].filter((a) => !this.pristine.has(a.id)).map(({ id, name, team, bot, made, kind, obj }) => ({ id, name, team, ...(bot ? { bot } : {}), ...(made ? {} : { rec: true as const }), ...(kind ? { kind, ...(obj ? { obj } : {}) } : {}) }));
   }
 
   /** anything a recording alone would not have: the file needs the scene format */

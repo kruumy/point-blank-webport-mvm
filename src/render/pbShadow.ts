@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { getSettings } from "../gameplay/settings";
-import { pbLighting, pbUniforms as U } from "./pbLighting";
+import { LIT_TILES, pbLighting, pbSceneLights, pbUniforms as U } from "./pbLighting";
+import { FX_LAYER } from "./layers";
 
 // Shadow_Quality_Type -> map size: CGameFramework::setShadowQuality 0x51f510 / stage load 0x75b510
 export const SHADOW_SIZES = [0, 512, 1024, 2048] as const;
@@ -64,6 +65,11 @@ function collect(o: THREE.Object3D): void {
 /** Renders the shadow map for this frame from `view` (before the frame's own render); off = the shaders skip it. */
 // true when it drew: its render already updated the world matrices the frame's own render needs (withMatricesDone)
 export function renderPbShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view: THREE.Camera): boolean {
+  const lit = renderSceneLightShadows(r, scene);
+  return renderSunShadows(r, scene, view) || lit;
+}
+
+function renderSunShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view: THREE.Camera): boolean {
   const half = pbShadowLook.box / 2, depth = Math.max(DEPTH, half * 3); // a wider box: a taller reach toward the sun too
   // a wider box gets twice the texels, as far as the GPU goes
   const size = Math.min((SHADOW_SIZES[getSettings().shadowQuality] ?? 0) * (half > HALF ? 2 : 1), r.capabilities.maxTextureSize);
@@ -152,4 +158,157 @@ export function disposePbShadows(): void {
   U.pbShadowMap.value = null;
   rt?.dispose();
   rt = null;
+  U.pbLitShadowMap.value = null;
+  litRt?.dispose();
+  litRt = null;
+}
+
+// ---- theater scene lights (pbLighting.ts setPbSceneLights) ----------------------------------------------------------
+// [RECRIADO] an atlas of LIT_TILES tiles, each the distance from its light (/ its range, packed) of what it sees: a spot one tile through
+// its cone, a point six, a cube face each. Every PB-shaded mesh casts (world, players, props), as the sun's look does with World casts on.
+
+const LIT_TILE = 512, LIT_ROW = 4;
+let litRt: THREE.WebGLRenderTarget | null = null;
+const litCam = new THREE.PerspectiveCamera(90, 1, 0.05, 10);
+litCam.layers.set(LAYER);
+/** the light's place and 1 / range, shared by every distance material */
+const litRef = { value: new THREE.Vector4() };
+const litMats = new WeakMap<THREE.Material, THREE.Material>();
+const LIT_FACES: [THREE.Vector3, THREE.Vector3][] = [[new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)], [new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0)],
+  [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)], [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, -1)],
+  [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)], [new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0)]];
+
+const DIST_VS = /* glsl */ `
+#include <common>
+#include <skinning_pars_vertex>
+#ifdef PB_ARRAY
+attribute vec2 pbLayer;
+varying float vLayer;
+#endif
+varying vec3 vW;
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  #ifdef PB_ARRAY
+  vLayer = pbLayer.x;
+  #endif
+  #include <skinbase_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  vec4 w = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  w = instanceMatrix * w;
+  #endif
+  w = modelMatrix * w;
+  vW = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const DIST_FS = /* glsl */ `
+#include <packing>
+uniform vec4 litRef;
+uniform float alphaTest;
+#ifdef PB_ARRAY
+uniform sampler2DArray mapArr;
+varying float vLayer;
+#elif defined(PB_MAP)
+uniform sampler2D map;
+#endif
+varying vec3 vW;
+varying vec2 vUv;
+void main() {
+  #ifdef PB_ARRAY
+  if (texture(mapArr, vec3(vUv, vLayer)).a <= alphaTest) discard;
+  #elif defined(PB_MAP)
+  if (texture2D(map, vUv).a <= alphaTest) discard;
+  #endif
+  gl_FragColor = packDepthToRGBA(clamp(length(vW - litRef.xyz) * litRef.w, 0.0, 0.999));
+}`;
+
+/** a caster's distance material, keeping its alpha cut; null: it lets the light through (fading, blended glass) */
+function distFor(m: THREE.Material): THREE.Material | null {
+  if (m.transparent && m.opacity < 0.5) return null;
+  if (m.userData.pbWorld && !m.depthWrite) return null;
+  let d = litMats.get(m);
+  if (d) return d;
+  const u = (m as THREE.ShaderMaterial).uniforms ?? {}, cut = (u.alphaTest?.value ?? -1) as number, arr = cut > 0 ? (u.mapArr?.value as THREE.Texture | undefined) : undefined;
+  const map = cut > 0 && !arr ? (u.map?.value as THREE.Texture | null | undefined) : undefined;
+  d = new THREE.ShaderMaterial({ vertexShader: DIST_VS, fragmentShader: DIST_FS, side: THREE.DoubleSide, defines: arr ? { PB_ARRAY: "" } : map ? { PB_MAP: "" } : {},
+    uniforms: { litRef, alphaTest: { value: cut }, ...(arr ? { mapArr: { value: arr } } : map ? { map: { value: map } } : {}) } });
+  litMats.set(m, d);
+  return d;
+}
+
+/** the visible PB-shaded meshes, and the shadow-only bodies (charModel makeShadowOnly) */
+function collectLit(o: THREE.Object3D, out: THREE.Mesh[]): void {
+  if ((!o.visible && !o.userData.shadowOnly) || o.layers.isEnabled(FX_LAYER)) return;
+  const m = o as THREE.Mesh;
+  if (m.isMesh && [m.material].flat().every((x) => x.userData.pb)) out.push(m);
+  for (const c of o.children) collectLit(c, out);
+}
+
+/** each lit shadow's tiles, drawn this frame; false when there was none to draw */
+function renderSceneLightShadows(r: THREE.WebGLRenderer, scene: THREE.Scene): boolean {
+  const lights = pbSceneLights();
+  let tile = 0;
+  const want = lights.map((l) => { const n = l.cone > 0 ? 1 : 6; if (!l.shadow || tile + n > LIT_TILES) return -1; tile += n; return tile - n; });
+  if (!tile) return false;
+  const size = LIT_TILE * LIT_ROW;
+  if (!litRt) litRt = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+  const meshes: THREE.Mesh[] = [];
+  collectLit(scene, meshes);
+  const mats = meshes.map((o) => o.material), dist = mats.map((m) => [m].flat().map(distFor));
+  const unhid: THREE.Object3D[] = [];
+  meshes.forEach((o, i) => {
+    if (dist[i].includes(null)) return;
+    o.material = Array.isArray(o.material) ? (dist[i] as THREE.Material[]) : dist[i][0]!;
+    o.layers.enable(LAYER);
+    if (!o.visible) { o.visible = true; unhid.push(o); }
+  });
+  const prevTarget = r.getRenderTarget(), prevBg = scene.background, prevFog = scene.fog, prevAuto = r.autoClear;
+  const prevClear = r.getClearColor(_clear), prevAlpha = r.getClearAlpha();
+  try {
+    scene.background = null;
+    scene.fog = null;
+    r.autoClear = false;
+    r.setClearColor(0xffffff, 1); // packed 1: nothing within the range
+    lights.forEach((l, i) => {
+      const t0 = want[i];
+      if (t0 < 0) return;
+      litRef.value.set(l.pos.x, l.pos.y, l.pos.z, 1 / Math.max(0.05, l.range));
+      U.pbLitCone.value[i].w = t0;
+      const faces: readonly (readonly [THREE.Vector3, THREE.Vector3])[] = l.cone > 0 ? [[l.dir, Math.abs(l.dir.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0)] as const] : LIT_FACES;
+      litCam.fov = l.cone > 0 ? Math.min(170, THREE.MathUtils.radToDeg(l.cone) * 2 + 4) : 90;
+      litCam.far = Math.max(0.1, l.range);
+      litCam.updateProjectionMatrix();
+      faces.forEach(([dir, up], f) => {
+        const k = t0 + f, x = (k % LIT_ROW) * LIT_TILE, y = Math.floor(k / LIT_ROW) * LIT_TILE;
+        litCam.position.copy(l.pos);
+        litCam.up.copy(up);
+        litCam.lookAt(_p.copy(l.pos).add(dir));
+        litCam.updateMatrixWorld();
+        litRt!.viewport.set(x, y, LIT_TILE, LIT_TILE);
+        litRt!.scissor.set(x, y, LIT_TILE, LIT_TILE);
+        litRt!.scissorTest = true;
+        r.setRenderTarget(litRt);
+        r.clear();
+        r.render(scene, litCam);
+        // world -> the tile's uv: clip space onto its square of the atlas
+        const h = 0.5 / LIT_ROW;
+        U.pbLitShadowMat.value[k].set(h, 0, 0, (k % LIT_ROW) / LIT_ROW + h, 0, h, 0, Math.floor(k / LIT_ROW) / LIT_ROW + h, 0, 0, 1, 0, 0, 0, 0, 1)
+          .multiply(litCam.projectionMatrix).multiply(litCam.matrixWorldInverse);
+      });
+    });
+  } finally {
+    meshes.forEach((o, i) => { o.layers.disable(LAYER); o.material = mats[i]; });
+    for (const o of unhid) o.visible = false;
+    litRt.scissorTest = false;
+    scene.background = prevBg;
+    scene.fog = prevFog;
+    r.setClearColor(prevClear, prevAlpha);
+    r.autoClear = prevAuto;
+    r.setRenderTarget(prevTarget);
+  }
+  U.pbLitShadowMap.value = litRt.texture;
+  U.pbLitShadowInfo.value.set(1 / size, LIT_ROW);
+  return true;
 }

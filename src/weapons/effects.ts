@@ -1040,9 +1040,9 @@ export class WeaponEffects {
     clearPbPointLights();
   }
 
-  /** Play an i3 effect: `parent` (default scene) at `pos`, local +Y along `axis`. Returns null when not exported. */
-  play(name: string, pos: THREE.Vector3, axis?: THREE.Vector3, parent: THREE.Object3D = this.scene, spin = 0, tint?: Tint): THREE.Group | null {
-    return this.spawnFx(name, pos, axis, parent, spin, tint)?.group ?? null;
+  /** Play an i3 effect: `parent` (default scene) at `pos`, local +Y along `axis`, `scale` times its size. Returns null when not exported. */
+  play(name: string, pos: THREE.Vector3, axis?: THREE.Vector3, parent: THREE.Object3D = this.scene, spin = 0, tint?: Tint, scale = 1): THREE.Group | null {
+    return this.spawnFx(name, pos, axis, parent, spin, tint, scale)?.group ?? null;
   }
 
   /**
@@ -1064,10 +1064,10 @@ export class WeaponEffects {
 
   }
 
-  private spawnFx(name: string, pos: THREE.Vector3, axis?: THREE.Vector3, parent: THREE.Object3D = this.scene, spin = 0, tint?: Tint): FxInstance | null {
+  private spawnFx(name: string, pos: THREE.Vector3, axis?: THREE.Vector3, parent: THREE.Object3D = this.scene, spin = 0, tint?: Tint, scale = 1): FxInstance | null {
     const def = this.data?.effects[name];
     if (!def) return null;
-    const inst = new FxInstance(name, def, 1, tint);
+    const inst = new FxInstance(name, def, scale, tint);
     inst.group.position.copy(pos);
     if (axis && axis.lengthSq() > 1e-8) inst.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), _v.copy(axis).normalize());
     if (spin) inst.group.rotateY(spin);

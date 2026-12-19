@@ -4,8 +4,9 @@ import type { Game } from "../game/game";
 import type { KillEvent, PlayerState, Vec3 } from "../game/netAdapter";
 import type { HitZone, Team } from "../game/types";
 import { MAX_BOT_ALLIES, MAX_BOT_ENEMIES, WORLD_ONLY_QUERY } from "../game/types";
-import { AXES, BLEND, CHANNELS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type Scene, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap } from "./scene";
-import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, graphRow, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
+import { AXES, BLEND, CHANNELS, DELTA, EPS, SAMPLE, chanOf, ipOf, ipsOf, jumps, splitPos, type Scene, type KeyDelta, type KeyIn, type Chan, type Interp, type Key, type KeyVals, type SceneActor, type SceneSnap, type ActorKind, type ObjDef } from "./scene";
+import { DOPE, DS_ROW, GP, GRAPH, KEYROWS, KR, fits, graphRow, keyFrom, runFrom, type DopeRow, type GraphCh, type GraphDef, type RightClick } from "./sceneRows";
+import { SceneObjects, bakeDrop, fxChoices, propChoices } from "./objects";
 import { Campath, unwrap, type CamKey, type CamPose } from "./campath";
 import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, type Demo, type DemoInfo, type DemoListing, type DemoRecord, type Marker } from "./demo";
 import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../ui/mapShapes";
@@ -32,7 +33,7 @@ import { pbBotSpeed } from "../game/botMove";
 import { actorEquip, hatChoices, type HatChoice, type HatChoices } from "../game/charEquip";
 import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
-import { esc } from "../ui/html";
+import { esc, hexRgb, rgbHex } from "../ui/html";
 import { iconOf, loadCrossIcons, paintRect } from "../ui/icons";
 import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
 import { openModsPanel } from "./modsPanel";
@@ -146,6 +147,8 @@ const MODES: [Mode, string, string][] = [["pov", "POV", "First person (F2)"], ["
 const icon = (k: keyof typeof ICON, size = 14) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 const TEAM = [{ name: "Red", color: "#d33a2c" }, { name: "Blue", color: "#2c6fd3" }];
+/** the scene's objects (scene.ts ActorKind) as the Scene tab lists them */
+const KIND: Record<ActorKind, { label: string; color: string }> = { prop: { label: "Prop", color: "#9aa3ad" }, light: { label: "Light", color: "#f0d860" }, fx: { label: "FX", color: "#f07a30" } };
 /** [RECRIADO] best graphics while the theater is open (never saved); Rim Light and antialias off by user choice */
 export const THEATER_GRAPHICS: Partial<GameSettings> = {
   shadowQuality: 3, dynamicLight: true, normalMap: true, specularMap: true, reflection: true, rimLight: false, ibl: true, anisotropic: true,
@@ -369,7 +372,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .cmenu .dt:hover{background:var(--bg3);color:var(--tx)}#mvm .cmenu .dt.on{border-color:var(--am);color:var(--am)}#mvm .cmenu .dt.on::before{content:none}#mvm .cmenu .ddel{align-self:flex-start}
 #mvm .side button.pick{flex:1;min-width:0;display:flex;align-items:center;gap:6px;text-align:left}#mvm .pick .wn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mvm .pick em{font-style:normal;font-size:10.5px;color:var(--am)}#mvm .pick::after{content:"▾";color:var(--mu)}#mvm .pick[disabled]{color:var(--mu);cursor:default}#mvm .pick[disabled]:hover{background:var(--bg2)}
 #mvm .graph{margin-top:-6px}#mvm .graph[hidden]{display:none}#mvm canvas.ge{width:100%;height:150px;display:block;border-radius:3px;background:#121417;cursor:crosshair}
-#mvm .glanes{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--mu);padding-top:3px}#mvm .glanes label{display:flex;gap:4px;align-items:center}#mvm .glanes i{width:8px;height:8px;border-radius:2px;display:inline-block}
+#mvm .glanes{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--mu);padding-top:3px}#mvm .glanes label{display:flex;gap:4px;align-items:center}#mvm .glanes label[hidden]{display:none}#mvm .glanes i{width:8px;height:8px;border-radius:2px;display:inline-block}
 #mvm .tlhov{position:absolute;left:0;top:${TL_RULER}px;bottom:0;width:1px;display:none;will-change:transform;background:rgba(255,255,255,.35);pointer-events:none}
 #mvm .dstip{position:absolute;left:0;top:0;z-index:4;display:none;padding:4px 8px;background:var(--bg1);border:1px solid var(--ln);border-radius:4px;white-space:nowrap;pointer-events:none;font-size:11.5px;line-height:1.4}#mvm .dstip b{color:var(--tx)}#mvm .dstip i{font-style:normal;color:var(--mu)}
 #mvm .tltip{position:absolute;left:0;bottom:calc(100% + 4px);display:none;will-change:transform;padding:4px 8px;background:var(--bg1);border:1px solid var(--ln);border-radius:4px;white-space:nowrap;pointer-events:none;font-size:11.5px}
@@ -599,7 +602,11 @@ export class Theater {
   /** seconds either side of the playhead a move on a recorded run fades out over (0 = that tick alone) */
   private falloff = 1;
   /** where the selected player stood when its handles were grabbed */
-  private dragFrom: { pos: Vec3; yaw: number; pitch: number } | null = null;
+  private dragFrom: { pos: Vec3; yaw: number; pitch: number; roll: number; scale: number } | null = null;
+  /** [RECRIADO] the scene's props, lights and FX spawners, drawn from their keys */
+  private readonly objs: SceneObjects;
+  /** the time up to which the FX spawners have fired */
+  private objT = 0;
   /** what Ctrl + C took: keys (their rows' channels) and blocks, timed from the first */
   private clip: { keys: { t: number; v: KeyVals; ips?: Key["ips"] }[]; blocks: { row: number; a: number; b: number; v: KeyVals }[] } = { keys: [], blocks: [] };
   /** the scene length as last saved (the file's records and made actors are the demo's own until a save): Discard goes back to it */
@@ -711,7 +718,7 @@ export class Theater {
     this.gizmo.addEventListener("dragging-changed", (e) => {
       if (this.gizmo.object === this.actorObj) {
         const o = this.actorObj;
-        if (e.value) { this.dragFrom = { pos: [o.position.x, o.position.y, o.position.z], yaw: o.rotation.y, pitch: o.rotation.x }; this.floorSnap = Math.abs(o.position.y - this.floorAt(o.position.x, o.position.y, o.position.z)) < 0.05; } // [RECRIADO] 5 cm
+        if (e.value) { this.dragFrom = { pos: [o.position.x, o.position.y, o.position.z], yaw: o.rotation.y, pitch: o.rotation.x, roll: o.rotation.z, scale: o.scale.x }; this.floorSnap = Math.abs(o.position.y - this.floorAt(o.position.x, o.position.y, o.position.z)) < 0.05; } // [RECRIADO] 5 cm
         else { this.gizmoDragEnd = performance.now(); this.commitActorDrag(); }
         return;
       }
@@ -721,6 +728,9 @@ export class Theater {
     this.actorObj.rotation.order = "YXZ";
     this.pathViz.add(this.gizmoObj, this.actorObj, this.motion, this.gizmo.getHelper());
     this.looks = new LookStage(host.game.scene, host.renderer);
+    this.objs = new SceneObjects(host.game.scene, host.game.effects);
+    this.objs.onLoad = (id) => { if (id === this.actorSel || this.actorMulti.includes(id)) this.setOutline(this.actorSel); if (id === this.actorSel && this.tab === "scene") this.drawSide(); };
+    this.pathViz.add(this.objs.viz);
     this.openState = JSON.stringify(this.stage());
     host.game.scene.add(this.pathViz);
     host.game.demoSource = { time: () => this.time, seeking: () => this.net.seeking, track: (id, t) => this.net.trackOf(id, t) };
@@ -763,6 +773,7 @@ export class Theater {
     // the body under the handles follows them; the key goes in on release
     const held = this.actorHeld();
     if (held) this.host.game.poseRemotes([held, ...this.groupHeld(held)]);
+    this.objStep(dt, held ?? undefined);
     this.host.simulate(sim);
     this.updateCamera(dt);
     this.drawPath3d();
@@ -772,7 +783,7 @@ export class Theater {
       this.lastUi = performance.now(); this.drawBar();
       // a seek or a scene edit can make the outlined body anew
       const ol = this.actorSel;
-      const roots = [ol, ...this.actorMulti].map((x) => (x ? this.host.game.remotes.get(x)?.charVisual.root : undefined));
+      const roots = [ol, ...this.actorMulti].map((x) => this.bodyOf(x));
       if (roots.length !== this.outlineRoots.length || roots.some((r, i) => r !== this.outlineRoots[i])) this.setOutline(ol);
       // the Scene tab shows the playhead's values, never under a field being typed in: playing, its fields in place (a redraw rebuilds its long lists)
       if (this.tab === "scene" && !this.root.querySelector(".side :is(input, select, textarea):focus")) {
@@ -848,7 +859,7 @@ export class Theater {
     this.pendingSeek = null;
     const target = Math.max(0, Math.min(this.net.demo.dur, t)), game = this.host.game;
     if (!exact) {
-      this.time = target;
+      this.time = this.objT = target; // a drag fires no spawner it skips over
       game.snapRemotes(this.net.seek(target));
       game.seekProps(this.net.brokenBy(target));
       game.hudRewind(this.killRecs, this.time);
@@ -857,6 +868,7 @@ export class Theater {
     }
     // on the global WARM_STEP grid: seeks a hair apart replay the same steps, so they show the same clip frames
     this.time = Math.max(0, Math.floor((target - WARM) / WARM_STEP) * WARM_STEP);
+    this.objT = this.time > 0 ? this.time - 2 * EPS : -1; // the replay fires what the warm-up covers (a spawner at its very start too: emitTimes keeps past from + EPS)
     game.snapRemotes(this.net.seek(this.time), this.time);
     game.seekProps(this.net.brokenBy(this.time));
     silently(() => game.prerollThrows(this.net.throwsLive(this.time, LINGER), this.time, WARM_STEP, LINGER));
@@ -877,6 +889,8 @@ export class Theater {
         this.time = next;
         this.net.advance(this.time);
         game.poseRemotes(this.net.poses(this.time));
+        this.objs.emit(this.net.scene, this.objT, this.time);
+        this.objT = this.time;
         this.host.simulate(h);
       }
       this.net.advance(target); // the steps' float sum can stop short of a record at the target itself
@@ -1217,7 +1231,7 @@ export class Theater {
     const a = this.selActor();
     if (!a) { this.toast("Select a player first (click it, or pick it on the Scene tab)"); return; }
     const sc = this.net.scene, ids = [a.id, ...this.actorMulti.filter((x) => sc.actors.has(x))];
-    this.sceneEdit("Key pose", ids, () => { for (const id of ids) { const s = sc.stateAt(sc.actors.get(id)!, this.time); sc.setKey(id, this.kt(), { pos: [...s.pos] as Vec3, yaw: s.yaw, pitch: s.pitch }); } });
+    this.sceneEdit("Key pose", ids, () => { for (const id of ids) { const A = sc.actors.get(id)!, s = sc.stateAt(A, this.time); sc.setKey(id, this.kt(), { pos: [...s.pos] as Vec3, yaw: s.yaw, pitch: s.pitch, ...(A.kind ? { roll: sc.objAt(A, this.time).roll } : {}) }); } });
     this.toast(`Keyed ${ids.length > 1 ? `${ids.length} players` : this.nameOf(a.id)} at ${fmt(this.kt())}`, 900);
   }
 
@@ -1241,8 +1255,9 @@ export class Theater {
     if (!a) return;
     const sc = this.net.scene, s = sc.stateAt(a, this.time);
     let vals: KeyVals;
+    if (c === "color") { this.keyHere(a, one(c, hexRgb(el.value)), s); return; }
     const n = inRange(el, +el.value || 0); // a typed number can be past its field's min and max
-    if (c === "yaw" || c === "pitch") vals = one(c, n * Math.PI / 180);
+    if (c === "yaw" || c === "pitch" || c === "roll" || c === "cone") vals = one(c, n * Math.PI / 180);
     else vals = one(c, n);
     const v = vals[c] as number, was = chanOf(s, c) as number, d: KeyDelta = { [c]: scrubbed ? v - was : v };
     if (!this.pickedEdit(a, d, { abs: !scrubbed })) this.keyHere(a, vals, s);
@@ -1251,7 +1266,7 @@ export class Theater {
   /** false (nothing done) when the key at the playhead is not picked on each changed row: the edit keys the playhead instead */
   private pickedEdit(a: SceneActor, d: KeyDelta, opt: { abs?: boolean; floor?: boolean } = {}): boolean {
     const sc = this.net.scene, k = a.keys[sc.keyAt(a, this.kt())], chans = (Object.keys(d) as Chan[]).filter((c) => d[c as keyof typeof d] !== undefined);
-    if (!k || k.o === undefined || !chans.length || chans.some((c) => k.v[c] === undefined)) return false;
+    if (!k || k.o === undefined || !chans.length || chans.some((c) => k.v[c] === undefined || !(DELTA as readonly Chan[]).includes(c))) return false;
     const rows = [...new Set(chans.map((c) => KR + KEYROWS.findIndex((R) => R.chans.includes(c))))];
     if (!rows.every((r) => this.dsKeys.some((p) => p.r === r && p.o === k.o))) return false;
     const os = this.dsKeys.filter((p) => rows.includes(p.r)).map((p) => p.o);
@@ -1323,7 +1338,7 @@ export class Theater {
     if (!a) return;
     const id = a.id, sc = this.net.scene, t = this.kt(), i = sc.keyAt(a, t), R = KEYROWS.find((r) => r.chans.includes(c)), group: Chan[] = c === "weaponId" ? ["weaponId", "weaponSlot", "weapon"] : R ? [...R.key] : [c];
     if (i >= 0 && (R?.chans ?? group).some((x) => a.keys[i].v[x] !== undefined)) { this.sceneEdit("Unkey channel", [id], () => sc.unsetKey(id, t, R ? [...R.chans] : group)); return; }
-    const st = sc.stateAt(a, this.time), vals = Object.assign({}, ...group.map((g) => { const v = chanOf(st, g); return one(g, Array.isArray(v) ? [...v] : v); })) as KeyVals;
+    const st = sc.stateAt(a, this.time), vals = Object.assign({}, ...group.flatMap((g) => { const v = chanOf(st, g); return v === undefined ? [] : [one(g, Array.isArray(v) ? [...v] : v)]; })) as KeyVals;
     this.sceneEdit("Key channel", [id], () => sc.setKey(id, t, vals));
   }
 
@@ -1335,6 +1350,66 @@ export class Theater {
     if (gun) this.preloadArms([gun.itemId]);
     this.sceneEdit("Add player", [id], () => { this.actorSel = id; this.actorMulti = []; this.keySel = []; this.dsBlocks = []; sc.addActor({ id, name: `Player ${n}`, team }, [{ t: this.kt(), v }]); });
     this.toast(`Player ${n} added: drag its handles to place it, scrub and move it again to animate it`, 3500);
+  }
+
+  /** [RECRIADO] a prop, light or FX spawner where the camera looks: a prop on the floor facing the camera, a light 2 m over it aimed
+   * the camera's way, a spawner on the floor with one Emit block at the playhead */
+  private addObject(kind: ActorKind, obj: ObjDef): void {
+    const sc = this.net.scene, { id } = this.newActorId(), cam = this.currentPose(), at = this.placeAhead(), t = this.kt();
+    const name = `${obj.model ?? obj.fx ?? KIND[kind].label} ${[...sc.actors.values()].filter((x) => x.kind === kind).length + 1}`;
+    const v: KeyIn = kind === "light" ? { pos: [at[0], at[1] + 2, at[2]], yaw: cam.yaw, pitch: -0.6, roll: 0 } : { pos: at, yaw: kind === "prop" ? cam.yaw + Math.PI : 0, pitch: 0, roll: 0 };
+    this.sceneEdit(`Add ${KIND[kind].label.toLowerCase()}`, [id], () => {
+      this.actorSel = id; this.actorMulti = []; this.keySel = []; this.dsBlocks = [];
+      sc.addActor({ id, name, team: 0, kind, obj }, [{ t, v }]);
+      if (kind === "fx") sc.fill(id, t, r3(t + 0.1), { emit: true });
+    });
+    this.toast(`${name} added: drag its handles to place it${kind === "fx" ? ", right-click its Emit row for more bursts" : ""}`, 2500);
+  }
+
+  /** the model or effect picker of the Scene tab: for a new object (add*), or the selected one's (pick*) */
+  private async objPicker(act: string, b: HTMLElement): Promise<void> {
+    const r = b.getBoundingClientRect(), at = { clientX: r.left, clientY: r.bottom + 2 }, A = this.selActor(), sc = this.net.scene;
+    // the object selected when a row is picked, as it is then (the list loads first)
+    const set = (obj: ObjDef) => { const S = this.selActor(); if (S?.kind) this.sceneEdit(obj.model ? "Model" : "Effect", [S.id], () => sc.setDef(S.id, { obj: { ...S.obj, ...obj } })); };
+    const sections = <T>(list: readonly T[], group: (x: T) => string, row: (x: T) => PickRow): PickSection[] =>
+      [...new Set(list.map(group))].map((g) => ({ key: g, title: g, chip: true, rows: list.filter((x) => group(x) === g).map(row) }));
+    if (act === "addProp" || act === "pickProp") {
+      const list = await propChoices();
+      if (!list.length) { this.toast("No models: objects/index.json did not load"); return; }
+      this.picker(at, "models", sections(list, (c) => c.group, (c) => ({ label: c.label, ...(c.label !== c.id ? { tag: c.id } : {}), on: act === "pickProp" && c.id === A?.obj?.model,
+        run: () => (act === "addProp" ? this.addObject("prop", { model: c.id }) : set({ model: c.id })) })));
+      return;
+    }
+    const list = await fxChoices();
+    if (!list.length) { this.toast("No effects: weapons/fx/weaponfx.json did not load"); return; }
+    this.picker(at, "effects", sections(list, (c) => c.group, (c) => ({ label: c.name, on: act === "pickFx" && c.name === A?.obj?.fx,
+      run: () => (act === "addFx" ? this.addObject("fx", { fx: c.name, every: 0 }) : set({ fx: c.name })) })));
+  }
+
+  /** [RECRIADO] the selected prop dropped (or thrown along the view) from where it is at the playhead, its fall baked into keys */
+  private physDrop(): void {
+    const A = this.selActor(), sc = this.net.scene, g = this.host.game, box = A ? this.objs.boxOf(A.id) : undefined;
+    if (!A || A.kind !== "prop") return;
+    if (!box) { this.toast("Its model is still loading", 1200); return; }
+    const t0 = this.kt(), s = sc.objAt(A, t0), dur = Math.max(0.5, Math.min(20, +this.choice["sc-pdur"] || 4)), toss = Math.max(0, Math.min(60, +this.choice["sc-ptoss"] || 0));
+    const size = box.getSize(new THREE.Vector3()).multiplyScalar(s.scale), c = box.getCenter(new THREE.Vector3()).multiplyScalar(s.scale);
+    const vel = this.host.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(toss);
+    const frames = bakeDrop(g.R, g.world, { pos: s.pos, rot: new THREE.Quaternion().setFromEuler(new THREE.Euler(s.pitch, s.yaw, s.roll, "YXZ")),
+      half: [Math.max(0.02, size.x / 2), Math.max(0.02, size.y / 2), Math.max(0.02, size.z / 2)], centre: [c.x, c.y, c.z], vel: [vel.x, vel.y, vel.z], dur, step: 1 / 30 });
+    const end = r3(t0 + frames[frames.length - 1].t);
+    let prev = { yaw: s.yaw, pitch: s.pitch, roll: s.roll }, n = 0;
+    this.sceneEdit("Physics drop", [A.id], () => {
+      sc.unsetRange(A.id, t0 + 1e-3, end, ["x", "y", "z", "yaw", "pitch", "roll"]); // the fall replaces its stretch's place and turn
+      for (const f of frames) {
+        // angles that run on: unwrapped against the last, and past vertical YXZ's other answer (as the dolly handles do)
+        const e = new THREE.Euler().setFromQuaternion(f.quat, "YXZ");
+        if (Math.abs(unwrap(e.y, prev.yaw) - prev.yaw) > Math.PI / 2) e.set(Math.sign(e.x) * Math.PI - e.x, e.y + Math.PI, e.z + Math.PI);
+        prev = { yaw: unwrap(e.y, prev.yaw), pitch: e.x, roll: unwrap(e.z, prev.roll) };
+        sc.setKey(A.id, r3(t0 + f.t), { pos: f.pos, ...prev }, "linear");
+      }
+      n = frames.length - sc.simplify(A.id, t0, end, 0.01, Math.PI / 360);
+    });
+    this.toast(`Fell for ${fmt(end - t0)}: ${n} keys`, 1500);
   }
 
   /** the floor under the first wall the view meets (40 m at most), a little short of the wall */
@@ -1426,7 +1501,7 @@ export class Theater {
     }
     // onion skin: a ghost of the body every half second (its height, stance and the way it faces), fading with distance from now
     const gp: number[] = [], gc: number[] = [];
-    for (let t = Math.ceil(from * 2) / 2; t <= to + 1e-6; t += 0.5) {
+    for (let t = Math.ceil(from * 2) / 2; t <= to + 1e-6 && !a.kind; t += 0.5) {
       if (Math.abs(t - now) < 0.25) continue;
       const s = sc.stateAt(a, t);
       if (s.hidden) continue;
@@ -1519,6 +1594,8 @@ export class Theater {
       for (const a of src) {
         const { id } = this.newActorId();
         const keys = a.keys.map((k, i) => ({ t: k.t, v: { ...pick(k.v), ...(k.v.x !== undefined ? { x: k.v.x + side[0] } : {}), ...(k.v.z !== undefined ? { z: k.v.z + side[2] } : {}) }, ...(jumps(k, a.keys[i + 1]) ? { ip: "constant" as const } : { ip: k.ip ?? (k.rec ? "linear" as const : undefined), ...(k.ips ? { ips: k.ips } : {}) }) }));
+        // an object: its kind and settings come with it
+        if (a.kind) { sc.addActor({ id, name: `${a.name} 2`, team: a.team, kind: a.kind, ...(a.obj ? { obj: a.obj } : {}) }, keys); copies.push(id); continue; }
         // the model and headgear it shows now carry over as the copy's own keys (undo takes them with it)
         const chara = this.net.charaOf(a.id).chara, worn = actorEquip(a.id);
         if (keys[0] && chara) keys[0].v.chara = chara;
@@ -1602,12 +1679,14 @@ export class Theater {
     if (!obj || !this.pathViz.visible) { if (tc.object) tc.detach(); return; }
     if (!tc.dragging) { // mid-drag the handles own the pose
       if (k) { this.gizmoObj.position.set(...k.pos); this.gizmoObj.rotation.set(k.pitch, k.yaw, k.roll); }
-      // its aim tilted only while rotating: moved, its handles stay level
-      else if (actor) { this.actorObj.position.set(...actor.pos); this.actorObj.rotation.set(tc.mode === "rotate" ? actor.pitch : 0, actor.yaw, 0); }
+      // its aim tilted only while rotating: moved, its handles stay level; an object's handles turn with it, and size it
+      else if (actor && A?.kind) { const s = this.net.scene.objAt(A, this.time); this.actorObj.position.set(...s.pos); this.actorObj.rotation.set(s.pitch, s.yaw, s.roll); this.actorObj.scale.setScalar(A.kind === "prop" ? s.scale : 1); }
+      else if (actor) { this.actorObj.position.set(...actor.pos); this.actorObj.rotation.set(tc.mode === "rotate" ? actor.pitch : 0, actor.yaw, 0); this.actorObj.scale.setScalar(1); }
     }
+    if (tc.mode === "scale" && !(obj === this.actorObj && A?.kind === "prop")) tc.setMode("translate"); // only a prop sizes
     if (tc.object !== obj) tc.attach(obj);
-    // a body turns (Y) and aims up or down (X), never rolls
-    tc.showX = true; tc.showZ = !(obj === this.actorObj && tc.mode === "rotate");
+    // a body turns (Y) and aims up or down (X), never rolls; an object turns any way
+    tc.showX = true; tc.showZ = !(obj === this.actorObj && tc.mode === "rotate" && !A?.kind);
   }
 
   /** the rest of the group where the drag puts it: turned about the handles' player and moved as it is */
@@ -1632,7 +1711,7 @@ export class Theater {
   private actorHeld(): { id: string; pos: [number, number, number]; yaw: number; pitch: number } | null {
     const id = this.actorSel, o = this.actorObj;
     if (!id || !this.gizmo.dragging || this.gizmo.object !== o) return null;
-    return { id, pos: [o.position.x, o.position.y, o.position.z], yaw: o.rotation.y, pitch: this.gizmo.mode === "rotate" ? o.rotation.x : this.lastPoses.find((p) => p.id === id)?.pitch ?? 0 };
+    return { id, pos: [o.position.x, o.position.y, o.position.z], yaw: o.rotation.y, pitch: this.gizmo.mode === "rotate" || this.selActor()?.kind ? o.rotation.x : this.lastPoses.find((p) => p.id === id)?.pitch ?? 0 };
   }
 
   /** the player's handle drag went up or down (its Y handle): picked keys moved with it keep their heights */
@@ -1644,11 +1723,21 @@ export class Theater {
     if (!id) return;
     this.dragFrom = null;
     const turn = from ? o.rotation.y - from.yaw : 0, tilt = from && this.gizmo.mode === "rotate" ? o.rotation.x - from.pitch : 0;
+    const a = this.selActor(), sc = this.net.scene, mode = this.gizmo.mode;
+    // an object: its whole turn (it rolls too), or its size
+    if (a?.kind && (mode === "rotate" || mode === "scale")) {
+      const roll = from ? o.rotation.z - from.roll : 0, ds = from ? o.scale.x - from.scale : 0;
+      if (from && Math.abs(turn) + Math.abs(tilt) + Math.abs(roll) + Math.abs(ds) < 1e-5) return;
+      const d: KeyDelta = mode === "scale" ? { scale: ds } : { yaw: turn, pitch: tilt, roll };
+      if (from && !this.actorMulti.length && this.pickedEdit(a, d)) return;
+      this.sceneEdit(mode === "scale" ? "Scale" : "Turn", [a.id], () => sc.setKey(a.id, this.kt(), mode === "scale" ? { scale: o.scale.x } : { yaw: o.rotation.y, pitch: o.rotation.x, roll: o.rotation.z }));
+      this.toast(`Keyed ${this.nameOf(id)} at ${fmt(this.kt())}`, 900);
+      return;
+    }
     if (from && Math.hypot(o.position.x - from.pos[0], o.position.y - from.pos[1], o.position.z - from.pos[2]) < 1e-4 && Math.abs(turn) < 1e-5 && Math.abs(tilt) < 1e-5) return;
     // the handle used keys its own channel: a turn keys the facing, a tilt the aim, a move the place
     const vals: KeyIn = this.gizmo.mode !== "rotate" ? { pos: [o.position.x, o.position.y, o.position.z] } : !from ? { yaw: o.rotation.y, pitch: o.rotation.x } :
       { ...(Math.abs(turn) > 1e-5 ? { yaw: o.rotation.y } : {}), ...(Math.abs(tilt) > 1e-5 ? { pitch: o.rotation.x } : {}) };
-    const a = this.selActor(), sc = this.net.scene;
     // on a picked key, the handles move and turn every picked key by as much
     if (a && from && !this.actorMulti.length) {
       const d: Vec3 = [o.position.x - from.pos[0], o.position.y - from.pos[1], o.position.z - from.pos[2]];
@@ -1670,10 +1759,12 @@ export class Theater {
 
   private gizmoMoved(): void {
     // a player dragged across keeps its feet on the floor; dragged up or down (the Y handle) it goes where it is put
-    const ao = this.actorObj, tc = this.gizmo;
+    const ao = this.actorObj, tc = this.gizmo, obj = tc.object === ao && !!this.selActor()?.kind;
     if (tc.object === ao && tc.axis) this.dragUp = String(tc.axis).includes("Y");
+    // a prop sizes evenly: by the handle pulled furthest
+    if (obj && tc.mode === "scale" && this.dragFrom) { const f = this.dragFrom.scale, c = [ao.scale.x, ao.scale.y, ao.scale.z]; ao.scale.setScalar(Math.max(0.01, c.reduce((m, v) => (Math.abs(v - f) > Math.abs(m - f) ? v : m), f))); }
     // a turn about the world's up from its own ring, a tilt about its side from its own; the free rings decomposed, roll dropped
-    if (tc.object === ao && tc.mode === "rotate" && this.dragFrom) {
+    if (tc.object === ao && tc.mode === "rotate" && this.dragFrom && !obj) {
       const f = this.dragFrom, e = new THREE.Euler().setFromQuaternion(ao.quaternion, "YXZ"), r = (tc as unknown as { rotationAngle: number }).rotationAngle; // set at runtime, missing from the types
       const yaw = tc.axis === "Y" ? f.yaw + r : tc.axis === "X" ? f.yaw : unwrap(e.y, f.yaw), pitch = tc.axis === "X" ? f.pitch + r : tc.axis === "Y" ? f.pitch : e.x;
       ao.rotation.set(THREE.MathUtils.clamp(pitch, -1.55, 1.55), yaw, 0);
@@ -1705,7 +1796,7 @@ export class Theater {
     const ids = [...sc.actors.values()].flatMap((a) => {
       if (!a.keys.length || (this.mode === "pov" && a.id === g.observedId)) return [];
       const p = sc.stateAt(a, this.time).pos;
-      return inBox([p[0], p[1] + 0.9, p[2]]) ? [a.id] : [];
+      return inBox([p[0], p[1] + (a.kind ? 0 : 0.9), p[2]]) ? [a.id] : [];
     });
     const nodes = this.pathViz.visible ? this.path.keys.filter((k) => inBox(k.pos)) : [];
     const had = add && this.actorSel ? [this.actorSel, ...this.actorMulti] : [], all = [...new Set([...had, ...ids])];
@@ -1833,7 +1924,7 @@ export class Theater {
       this.seek(a); // the exact seek: the in point looks as it did in the preview
       for (let i = 0; i < frames && ok && !this.cancelRender; i++) {
         if (i) this.advance(step);
-        else { this.host.simulate(0); this.updateCamera(0); }
+        else { this.objStep(0); this.host.simulate(0); this.updateCamera(0); }
         // every pass from this one simulated frame: the files line up exactly
         // on screen: the previewed pass when it is recorded, else the first one (the digits switch it while it renders)
         const want = this.passOf(this.preview), shown = passes.includes(want) ? want : passes[0] ?? "default";
@@ -1940,10 +2031,25 @@ export class Theater {
   }
 
   /** one fixed render step: demo clock, world, camera (the passes draw it) */
+  /** the objects to the playhead (one the handles drag where they hold it), and the spawners fired up to it */
+  private objStep(dt: number, held?: { id: string; pos: Vec3; yaw: number; pitch: number }): void {
+    const sc = this.net.scene;
+    this.objs.emit(sc, this.objT, this.time);
+    this.objT = this.time;
+    const o = this.actorObj, mine = held && sc.actors.get(held.id)?.kind;
+    this.objs.sync(sc, this.time, dt, mine ? { ...held, roll: o.rotation.z, scale: o.scale.x } : undefined);
+  }
+
+  /** what a selection outlines: a player's body, a prop's model */
+  private bodyOf(id: string | null | undefined): THREE.Object3D | undefined {
+    return id ? this.host.game.remotes.get(id)?.charVisual.root ?? this.objs.rootOf(id) : undefined;
+  }
+
   private advance(dt: number): void {
     this.time += dt;
     this.net.advance(this.time);
     this.host.game.poseRemotes(this.net.poses(this.time));
+    this.objStep(dt);
     this.host.simulate(dt);
     this.updateCamera(dt);
   }
@@ -2095,6 +2201,7 @@ export class Theater {
       if (b.dataset.key) { const k = this.path.keys[+b.dataset.key]; this.sel = +b.dataset.key; this.camPicks.clear(); if (k) { this.seek(k.t); this.free = { ...k, pos: [...k.pos] as CamKey["pos"] }; } this.drawSide(); return; }
       if (b.dataset.del) { this.removeKey(+b.dataset.del); return; }
       if (b.dataset.a === "pickChara" || b.dataset.a === "pickHat") { this.lookPicker(b.dataset.a, b); return; }
+      if (b.dataset.a === "addProp" || b.dataset.a === "pickProp" || b.dataset.a === "addFx" || b.dataset.a === "pickFx") { void this.objPicker(b.dataset.a, b); return; }
       this.action(b.dataset.a!);
     }, sig);
     this.root.addEventListener("pointerdown", (e) => {
@@ -2127,6 +2234,12 @@ export class Theater {
       if (t.dataset.ch && this.actorSel) { this.setChannel(t.dataset.ch as Chan, t as HTMLInputElement, (e as CustomEvent).detail === "scrub"); return; }
       if (t.dataset.gch) { const k = t.dataset.gch; if ((t as HTMLInputElement).checked) this.gShow.add(k); else this.gShow.delete(k); this.gSig = ""; this.drawGraph(); return; }
       if (t.name.startsWith("sc-")) t.blur(); // focus kept would swallow the theater's keys
+      const oa = this.selActor();
+      if (oa?.kind && (t.name === "sc-ltype" || t.name === "sc-lshadow" || t.name === "sc-every")) {
+        const v: ObjDef = t.name === "sc-ltype" ? { light: t.value === "spot" ? "spot" : "point" } : t.name === "sc-lshadow" ? { shadow: (t as HTMLInputElement).checked } : { every: ((x) => (x > 0 ? Math.max(0.05, x) : 0))(+t.value || 0) };
+        this.sceneEdit(t.name === "sc-every" ? "Repeat" : "Light", [oa.id], () => this.net.scene.setDef(oa.id, { obj: { ...oa.obj, ...v } }));
+        return;
+      }
       if (t.name in this.choice) { this.choice[t.name] = t.type === "checkbox" ? String((t as HTMLInputElement).checked) : t.value; return; }
       if (t.name === "sc-pace") { this.walkPace = t.value as "walk" | "run" | "crouch"; if (this.walkTo) this.walkTo.pace = this.walkPace; return; }
       if (t.name === "sc-burst") { this.burstN = Math.max(1, Math.min(60, Math.round(+t.value) || 1)); t.value = String(this.burstN); return; }
@@ -2224,7 +2337,10 @@ export class Theater {
       case "KeyT": this.setBlend(null); break;
       case "F9": e.preventDefault(); this.setBlend("ease"); break; // After Effects' Easy Ease
       case "Period": case "NumpadDecimal": this.viewSelected(); break;
-      case "KeyR": if (this.gizmo.object) { const m = this.gizmo.mode === "rotate" ? "translate" : "rotate"; this.gizmo.setMode(m); this.toast(m === "rotate" ? "Rotate" : "Move", 800); } break;
+      case "KeyR": if (this.gizmo.object) {
+        const prop = this.gizmo.object === this.actorObj && this.selActor()?.kind === "prop", m = this.gizmo.mode === "translate" ? "rotate" : this.gizmo.mode === "rotate" && prop ? "scale" : "translate";
+        this.gizmo.setMode(m); this.toast(m === "rotate" ? "Rotate" : m === "scale" ? "Scale" : "Move", 800);
+      } break;
       case "KeyI": if (e.altKey) this.deleteKeyHere(); else this.insertKey(); break;
       case "KeyZ": if (e.ctrlKey || e.metaKey) this.history(e.shiftKey); break;
       case "KeyL": this.edit(() => this.path.clear()); this.sel = -1; this.leaveDolly(); this.toast("Campath cleared"); this.drawSide(); break;
@@ -2276,8 +2392,18 @@ export class Theater {
       case "addRed": void this.addActor(0); break;
       case "addBlue": void this.addActor(1); break;
       case "addKill": this.addKill(); break;
+      case "addLight": this.addObject("light", { light: "point", shadow: false }); break;
+      case "fireHere": case "clipHere": {
+        const oa = this.selActor(), t = this.kt();
+        if (!oa) break;
+        const clip = this.clipChoice(oa.id);
+        const len = a === "fireHere" ? 0.1 : this.objs.clipLength(oa.id, clip) ?? 2;
+        this.sceneEdit(a === "fireHere" ? "Emit" : "Clip", [oa.id], () => this.net.scene.fill(oa.id, t, r3(t + Math.max(0.05, len)), a === "fireHere" ? { emit: true } : { clip }));
+        break;
+      }
+      case "physDrop": this.physDrop(); break;
       case "aimAt": this.aimAt(); break;
-      case "graph": if (!this.selActor()?.keys.length) { this.toast("Select a player to see its curves", 1400); break; } this.graphOn = !this.graphOn; this.dsSig = this.gSig = ""; this.drawBar(); break;
+      case "graph": if (!this.selActor()?.keys.length) { this.toast("Select a player or object to see its curves", 1400); break; } this.graphOn = !this.graphOn; this.dsSig = this.gSig = ""; this.drawBar(); break;
       case "trackAim": this.trackAim(); break;
       case "burst": void this.burst(); break;
       case "walkTo": this.walkTo = this.walkTo ? null : { pace: this.walkPace }; this.toast(this.walkTo ? "Walk to: click the floor for each stop (Esc ends)" : "Walk to: off", 1600); this.drawSide(); break;
@@ -2526,7 +2652,7 @@ export class Theater {
   private burstN = 5;
   private burstKill = false;
   /** the Scene panel's target, aim, zone and headshot picks (by control name): a redraw keeps them */
-  private readonly choice: Record<string, string> = { "sc-victim": "", "sc-aim": "", "sc-zone": "torso", "sc-hs": "false" };
+  private readonly choice: Record<string, string> = { "sc-victim": "", "sc-aim": "", "sc-zone": "torso", "sc-hs": "false", "sc-clip": "", "sc-pdur": "4", "sc-ptoss": "0" };
 
   /** Walk to: the floor under the cursor becomes the player's next stop, after its last key at the pace's speed; it turns to face the way it goes */
   private walkClick(x: number, y: number): void {
@@ -2670,6 +2796,8 @@ export class Theater {
     const A = this.selActor(), wrap = this.ge.closest<HTMLElement>(".graph")!, on = this.graphShown();
     if (wrap.hidden !== !on) wrap.hidden = !on;
     if (!A || !on) return;
+    // only the curves the selection can have (a player's health, an object's roll, size and light)
+    for (const el of wrap.querySelectorAll<HTMLInputElement>("[data-gch]")) { const c = GRAPH.find((x) => x.k === el.dataset.gch), off = !!c?.kinds && !c.kinds.includes(A.kind ?? "player"); const l = el.closest("label")!; if (l.hidden !== off) l.hidden = off; }
     const cv = this.ge, w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
     if (!w) return;
     const ps = this.gPickSet;
@@ -2682,6 +2810,7 @@ export class Theater {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     g.fillStyle = "#1c2024"; for (const f of [0.25, 0.5, 0.75]) g.fillRect(0, Math.round(h * f), w, 1);
+    let drawn = 0;
     for (const c of GRAPH) {
       const r = ranges.get(c.k);
       if (!r) continue;
@@ -2710,7 +2839,7 @@ export class Theater {
       }
       // the curve's own scale at the left edge
       g.fillStyle = c.col; g.font = "10px system-ui, sans-serif"; g.textBaseline = "top";
-      const i = GRAPH.indexOf(c);
+      const i = drawn++;
       g.fillText(`${c.label} ${c.fmt(r[1])} – ${c.fmt(r[0])}`, 6 + (i % 3) * 140, 2 + Math.floor(i / 3) * 11);
     }
     const px = Math.round(this.tlX(this.time, w));
@@ -2785,11 +2914,13 @@ export class Theater {
       sc.touch(A.id);
       if (moveV) {
         // each curve by the same height on screen, in its own units
-        const f = -dy / (cv.clientHeight - 2 * GP), byO = new Map(A.keys.map((k) => [k.o, k]));
+        const f = -dy / (cv.clientHeight - 2 * GP), byO = new Map(A.keys.map((k) => [k.o, k])), vals = new Map<number, KeyVals>();
+        // a key's curves gathered first: two of one channel (a colour's red and green) each keep the other's edit
         for (const pk of d.picks) {
-          const k = byO.get(pk.o), r = d.ranges.get(pk.c.k);
-          if (k && r) sc.setKey(A.id, k.t, pk.c.to(pk.v0 + f * (r[1] - r[0]), k.v[pk.c.ch]));
+          const k = byO.get(pk.o), r = d.ranges.get(pk.c.k), v = vals.get(pk.o) ?? {};
+          if (k && r) vals.set(pk.o, { ...v, ...pk.c.to(pk.v0 + f * (r[1] - r[0]), v[pk.c.ch] ?? k.v[pk.c.ch], A.kind) });
         }
+        for (const [o, v] of vals) sc.setKey(A.id, byO.get(o)!.t, v);
       }
       d.now = d.picks.map((pk) => ({ o: pk.o, c: pk.c.k }));
       if (moveT) {
@@ -2925,7 +3056,8 @@ export class Theater {
     const rows = this.dopeRuns(A), keys = this.dopeKeys(A);
     // the key rows, then the rows the player has something on (Blender's dope sheet; right-click adds the others)
     // the Weapon row always: a player who never swaps can still be given another gun
-    const vis = [...KEYROWS.flatMap((_, i) => (keys[i].length ? [KR + i] : [])), ...[...new Set(DOPE.flatMap((r, i) => (rows[i].length || r.c === "weaponId" ? [headOf(i)] : [])))].sort((x, y) => x - y)];
+    // an object's own rows likewise: a spawner's Emit row always
+    const vis = [...KEYROWS.flatMap((R, i) => (keys[i].length && fits(R, A) ? [KR + i] : [])), ...[...new Set(DOPE.flatMap((r, i) => (fits(r, A) && (rows[i].length || r.c === "weaponId" || r.c === "emit") ? [headOf(i)] : [])))].sort((x, y) => x - y)];
     if (vis.join() !== this.dsVisSig) {
       this.dsVisSig = vis.join();
       this.dsVis = vis;
@@ -3009,7 +3141,7 @@ export class Theater {
       const from = runFrom(rows[i], a0);
       for (let j = from; j < rows[i].length && rows[i][j].a <= b0; j++) {
         const r = rows[i][j], held = d?.row === i && Math.abs(d.run.a - r.a) < 1e-9 && Math.abs(d.run.b - r.b) < 1e-9;
-        const label = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "") : R.c === "torsoAction" ? String(r.v) : R.label.toLowerCase();
+        const label = R.c === "weaponId" ? String(this.net.scene.channelAt(A, "weapon", r.a + 1e-3) ?? "") : R.c === "torsoAction" || R.c === "clip" ? String(r.v) : R.label.toLowerCase();
         const picked = this.dsBlocks.some((p) => p.r === i && Math.abs(p.a - r.a) < 1e-6), kd = this.dsKeyDrag, slid = picked && kd && !kd.stretch ? kd.shift : 0;
         const along = picked && !held ? side.find((x) => x.row === i && Math.abs(x.run.a - r.a) < 1e-6) : undefined;
         block(i, r.a, r.b, R.col, (held && !d.copy) || !!slid || !!along, label, picked && !held && !slid && !along);
@@ -3303,12 +3435,14 @@ export class Theater {
     if (!A) return;
     if (hit.ko !== undefined) { this.keyMenu(e, hit.row, hit.ko); return; }
     // the weapon list loads with the Scene tab: opened from the dope sheet first, the menu waits for it
-    if (!this.weaponDb || !this.weaponList.length) { void weaponChoices().then((w) => { this.weaponDb = w.db; this.weaponList = w.list; this.weaponNames = w.names; this.dopeMenu(e, hit, t); }).catch(() => this.toast("The weapon list did not load")); return; }
+    if (!A.kind && (!this.weaponDb || !this.weaponList.length)) { void weaponChoices().then((w) => { this.weaponDb = w.db; this.weaponList = w.list; this.weaponNames = w.names; this.dopeMenu(e, hit, t); }).catch(() => this.toast("The weapon list did not load")); return; }
     if (!R || !hit.run) {
       // a right-click block only of the kind the weapon in hand has
       const rk = this.rightKind(A, t);
-      this.menu(e, [`Add at ${fmt(t)}`, { label: "Pose key (position, rotation)", run: () => { this.seek(t); this.insertKey(); } }, ...KEYROWS.map((r, i) => ({ label: r.noun, run: () => this.keyRow(i, t) })), "-",
-        ...DOPE.flatMap((r, i) => (r.make && (!r.right || r.right === rk) ? [{ label: i === 0 ? "Shot" : r.noun.replace(/^an? /, "").replace(/^./, (c) => c.toUpperCase()), run: () => this.addBlock(i, t, e) }] : []))]);
+      // a prop's clips, each a block of its own length
+      const clips = A.kind === "prop" ? this.objs.clipsOf(A.id).map((c) => ({ label: `Clip: ${c}`, run: () => this.sceneEdit("Clip", [A.id], () => this.net.scene.fill(A.id, t, r3(t + Math.max(0.05, this.objs.clipLength(A.id, c) ?? 2)), { clip: c })) })) : [];
+      this.menu(e, [`Add at ${fmt(t)}`, { label: "Pose key (position, rotation)", run: () => { this.seek(t); this.insertKey(); } }, ...KEYROWS.flatMap((r, i) => (fits(r, A) ? [{ label: r.noun, run: () => this.keyRow(i, t) }] : [])), "-",
+        ...DOPE.flatMap((r, i) => (r.make && fits(r, A) && (!r.right || r.right === rk) ? [{ label: i === 0 ? "Shot" : r.noun.replace(/^an? /, "").replace(/^./, (c) => c.toUpperCase()), run: () => this.addBlock(i, t, e) }] : [])), ...clips]);
       return;
     }
     const run = hit.run, items: MenuItem[] = [], to = run.b >= this.net.demo.dur - 1e-6 ? Infinity : run.b;
@@ -3337,6 +3471,7 @@ export class Theater {
       return;
     }
     if (R.c === "torsoAction") items.push("Action", ...ACTIONS.map(([v, label]) => ({ label, on: run.v === v, run: () => set("Action", { torsoAction: v }) })), "-");
+    if (R.c === "clip") items.push("Clip", ...this.objs.clipsOf(A.id).map((c) => ({ label: c, on: run.v === c, run: () => set("Clip", { clip: c }) })), "-");
     // an Action block is whichever action it holds (zoom, plant, ...), not the row's noun
     const del = { label: `Delete ${R.c === "torsoAction" && typeof run.v === "string" ? ACTIONS.find(([v]) => v === run.v)?.[1].toLowerCase() ?? run.v : R.noun.replace(/^an? /, "")}`, run: () => this.deleteBlock(hit.row, run) };
     const death = R.c === "alive" ? this.net.deathAt(A.id, run.a + 1e-3) : null;
@@ -3461,7 +3596,7 @@ export class Theater {
     const A = this.selActor(), R = KEYROWS[i];
     if (!A || !R) return;
     const st = this.net.scene.stateAt(A, t);
-    this.sceneEdit("Key", [A.id], () => this.net.scene.setKey(A.id, t, Object.fromEntries(R.key.map((c) => [c, structuredClone(chanOf(st, c))])) as KeyVals));
+    this.sceneEdit("Key", [A.id], () => this.net.scene.setKey(A.id, t, Object.fromEntries(R.key.flatMap((c) => { const v = chanOf(st, c); return v === undefined ? [] : [[c, structuredClone(v)]]; })) as KeyVals));
   }
 
   /** a menu of `items` at the pointer; `body`, given, is its markup instead (its [data-cm] buttons run items by index) */
@@ -3651,7 +3786,7 @@ export class Theater {
 
   /** each actor's team (0 red, 1 blue) */
   private teamOf(): Map<string, number> { return new Map(this.net.roster().map((a) => [a.id, a.team])); }
-  private nameOf(id: string): string { return this.net.roster().find((a) => a.id === id)?.name ?? id; }
+  private nameOf(id: string): string { return this.net.roster().find((a) => a.id === id)?.name ?? this.net.scene.actors.get(id)?.name ?? id; }
 
   // ---- UI ----
   private drawBar(): void {
@@ -3808,6 +3943,10 @@ export class Theater {
       this.sceneSig = this.sceneSigNow();
       const sc = this.net.scene, roster = this.net.roster(), a = this.selActor();
       if (!this.weaponList.length) void weaponChoices().then((w) => { this.weaponList = w.list; this.weaponNames = w.names; if (w.list.length && this.tab === "scene") this.drawSide(); }).catch(() => {});
+      const objs = [...sc.actors.values()].filter((x) => x.kind).map((x) => {
+        const n = x.keys.length, K = KIND[x.kind!];
+        return `<div class="item ${x.id === this.actorSel || this.actorMulti.includes(x.id) ? "on" : ""}" data-sa="${esc(x.id)}"><span class="dot" style="background:${K.color}"></span><span class="who">${esc(x.name)}</span><span class="kc">${this.actorStatus(x)}${x.kind === "light" ? (x.obj?.light === "spot" ? "spot" : "point") : K.label.toLowerCase()} · ${n} key${n === 1 ? "" : "s"}</span><button class="eye" data-dupa="${esc(x.id)}" title="Duplicate (the whole selection, when it is in it)">${icon("copy")}</button><button class="eye" data-dela="${esc(x.id)}" title="Delete (the whole selection, when it is in it)">✕</button></div>`;
+      }).join("");
       const outl = roster.map((r) => {
         const x = sc.actors.get(r.id), n = x?.keys.length ?? 0;
         return `<div class="item ${r.id === this.actorSel || this.actorMulti.includes(r.id) ? "on" : ""}" data-sa="${esc(r.id)}"><span class="dot" style="background:${TEAM[r.team ? 1 : 0].color}"></span><span class="who">${esc(r.name)}</span><span class="kc">${x ? this.actorStatus(x) : ""}${x?.made ? "added" : "recorded"} · ${n} key${n === 1 ? "" : "s"}</span>${x ? `<button class="eye" data-dupa="${esc(r.id)}" title="Duplicate (the whole selection, when it is in it)">${icon("copy")}</button><button class="eye" data-dela="${esc(r.id)}" title="Delete (the whole selection, when it is in it)">✕</button>` : ""}</div>`;
@@ -3815,7 +3954,9 @@ export class Theater {
       body.innerHTML = `<div class="row"><label>Length</label><input name="sc-len" type="number" min="1" step="1" value="${Math.round(sc.len || this.net.demo.dur)}" style="width:70px"><span class="hint">s</span></div>
         <div class="row">${btn("addRed", "+ Red player")}${btn("addBlue", "+ Blue player")}</div>
         <div class="list">${outl || `<div class="hint">An empty scene. Fly the free camera (WASD, right mouse) to a spot and add a player there.</div>`}</div>
-        ${a ? this.actorPanel(a) : `<div class="hint">Click a player here or in the viewport to animate it.</div>`}`;
+        <div class="row" title="Props, lights and effects, keyed as players are. A prop is any map object, or a model a mod adds to objects/index.json">${btn("addProp", "+ Prop")}${btn("addLight", "+ Light")}${btn("addFx", "+ FX")}</div>
+        ${objs ? `<div class="list">${objs}</div>` : ""}
+        ${a ? (a.kind ? this.objectPanel(a) : this.actorPanel(a)) : `<div class="hint">Click a player or object here or in the viewport to animate it.</div>`}`;
     } else if (this.tab === "camera") {
       const k = this.path.keys[this.sel];
       body.innerHTML = `<div class="row" title="The first-person view's field of view; empty: the game's own"><label>POV FOV</label><input name="povfov" type="number" min="5" max="140" step="1" placeholder="game" value="${this.povFov ?? ""}" style="width:60px"></div>
@@ -3955,8 +4096,11 @@ export class Theater {
     const a = this.selActor();
     if (!a) return;
     const sc = this.net.scene, t = this.kt(), s = sc.stateAt(a, this.time), k = a.keys[sc.keyAt(a, t)], side = this.root.querySelector(".side")!;
-    const of: Record<string, () => number> = { x: () => +s.pos[0].toFixed(2), y: () => +s.pos[1].toFixed(2), z: () => +s.pos[2].toFixed(2), yaw: () => (s.yaw * 180) / Math.PI, pitch: () => (s.pitch * 180) / Math.PI, hp: () => s.hp };
+    const o = s as unknown as Record<string, number>, deg = (c: string) => () => (o[c] * 180) / Math.PI;
+    const of: Record<string, () => number> = { x: () => +s.pos[0].toFixed(2), y: () => +s.pos[1].toFixed(2), z: () => +s.pos[2].toFixed(2), yaw: deg("yaw"), pitch: deg("pitch"), hp: () => s.hp,
+      roll: deg("roll"), cone: deg("cone"), scale: () => o.scale, power: () => o.power, range: () => o.range, blur: () => o.blur };
     for (const el of side.querySelectorAll<HTMLInputElement>("input[data-ch]")) {
+      if (el.type === "color") { const h = rgbHex((s as unknown as { color: Vec3 }).color ?? [1, 1, 1]); if (el.value !== h) el.value = h; continue; }
       const v = of[el.dataset.ch!]?.();
       if (v !== undefined && el.value !== String(+v.toFixed(3))) el.value = String(+v.toFixed(3));
     }
@@ -3968,15 +4112,62 @@ export class Theater {
     if (kt && kt.textContent !== fmt(t)) kt.textContent = fmt(t);
   }
 
-  private actorPanel(a: SceneActor): string {
-    const sc = this.net.scene, t = this.kt(), s = sc.stateAt(a, this.time), k = a.keys[sc.keyAt(a, t)], id = a.id, d = this.net.demo;
-    const btn = (act: string, label: string, title = "") => `<button data-a="${act}"${title ? ` title="${title}"` : ""}>${label}</button>`;
+  /** the Scene panel's keyed rows: a value's fields and its key row's button (none: `c` null) */
+  private keyKit(a: SceneActor) {
+    const sc = this.net.scene, k = a.keys[sc.keyAt(a, this.kt())];
     const dia = (c: Chan) => {
       const { ip, cls } = kdState(a, k, c, sc);
       return `<button class="${cls}" data-kd="${c}" data-ip="${ip ?? ""}" title="${ip ? `${IP_LABEL[ip]} key here: click to delete it, right-click for its blend` : "Key it here"}">${kdMark(ip)}</button>`;
     };
-    const row = (label: string, c: Chan, ctl: string) => `<div class="chr"><label>${label}</label><div class="v">${ctl}</div>${dia(c)}</div>`;
-    const num = (c: Chan, v: number, step: number) => `<input type="number" data-ch="${c}" step="${step}" value="${+v.toFixed(3)}">`;
+    return {
+      dia,
+      row: (label: string, c: Chan | null, ctl: string) => `<div class="chr"><label>${label}</label><div class="v">${ctl}</div>${c ? dia(c) : "<span></span>"}</div>`,
+      num: (c: Chan, v: number, step: number) => `<input type="number" data-ch="${c}" step="${step}" value="${+v.toFixed(3)}">`,
+      btn: (act: string, label: string, title = "") => `<button data-a="${act}"${title ? ` title="${title}"` : ""}>${label}</button>`,
+    };
+  }
+
+  /** the Clip picked on the Scene tab when this prop's model has it, else its first clip */
+  private clipChoice(id: string): string {
+    const clips = this.objs.clipsOf(id), c = this.choice["sc-clip"];
+    return clips.includes(c) ? c : clips[0] ?? "";
+  }
+
+  /** [RECRIADO] a prop's, light's or FX spawner's panel: what it is, then its keyed values at the playhead */
+  private objectPanel(a: SceneActor): string {
+    const sc = this.net.scene, s = sc.objAt(a, this.time), o = a.obj ?? {}, { row, num, btn } = this.keyKit(a), K = KIND[a.kind!];
+    const deg = (r: number) => (r * 180) / Math.PI, choice = this.choice, spot = o.light === "spot";
+    const opt = (v: string, label: string, on: boolean) => `<option value="${esc(v)}" ${on ? "selected" : ""}>${esc(label)}</option>`;
+    let what = "";
+    if (a.kind === "prop") {
+      const clips = this.objs.clipsOf(a.id);
+      what = `<div class="row"><label>Model</label><button class="pick" data-a="pickProp"><span class="wn">${esc(o.model ?? "Pick a model")}</span></button></div>
+        ${clips.length ? `<div class="row" title="The model's own animations: a Clip block plays one from its start"><label>Clip</label><select name="sc-clip" style="flex:1;min-width:0">${clips.map((c) => opt(c, c, c === this.clipChoice(a.id))).join("")}</select>${btn("clipHere", "Play here", "A Clip block of its length at the playhead")}</div>` : ""}
+        <div class="row" title="Drops it from where it is at the playhead onto the map, thrown along the camera's view at Throw m/s, and keys the fall (Rapier, baked once: edit the keys after)"><label>Physics s, m/s</label><input name="sc-pdur" type="number" min="0.5" max="20" step="0.5" value="${esc(choice["sc-pdur"])}" style="flex:1;min-width:0" title="Seconds of fall to key"><input name="sc-ptoss" type="number" min="0" max="60" step="1" value="${esc(choice["sc-ptoss"])}" style="flex:1;min-width:0" title="Throw speed (m/s)">${btn("physDrop", "Drop")}</div>`;
+    } else if (a.kind === "light") {
+      what = `<div class="row"><label>Type</label><select name="sc-ltype" style="flex:1">${opt("point", "Point", !spot)}${opt("spot", "Spot", spot)}</select><span title="${spot ? "A shadow map through its cone" : "Six shadow maps, one a side: heavier"}"><input type="checkbox" name="sc-lshadow" ${o.shadow ? "checked" : ""}> Shadows</span></div>`;
+    } else {
+      what = `<div class="row"><label>Effect</label><button class="pick" data-a="pickFx"><span class="wn">${esc(o.fx ?? "Pick an effect")}</span></button></div>
+        <div class="row" title="An Emit block fires at its start, then again every this many seconds while it lasts (0: once)"><label>Repeat</label><input name="sc-every" type="number" min="0" max="60" step="0.05" value="${o.every ?? 0}" style="width:70px"><span class="hint">s</span>${btn("fireHere", "Fire here", "An Emit block at the playhead")}</div>`;
+    }
+    return `<div class="hd" style="display:flex;gap:6px;align-items:center"><span class="dot" style="background:${K.color}"></span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(a.name)}${this.actorMulti.length ? `<span class="hint" style="font-weight:400"> + ${this.actorMulti.length}</span>` : ""}</span><span class="hint">${K.label}</span></div>
+      <div class="row"><label>Name</label><input name="sc-aname" maxlength="32" value="${esc(a.name)}" style="flex:1;min-width:0"></div>
+      ${what}
+      <div class="sect">Keys<span class="hint kt">${fmt(this.kt())}</span></div>
+      ${row("Position m", "x", AXES.map((c, i) => num(c, +s.pos[i].toFixed(2), 0.05).replace("<input", `<input title="${c.toUpperCase()}"`)).join(""))}
+      ${row("Yaw, pitch, roll °", "yaw", num("yaw", deg(s.yaw), 1).replace("<input", '<input title="Yaw"') + num("pitch", deg(s.pitch), 1).replace("<input", '<input title="Pitch"') + num("roll", deg(s.roll), 1).replace("<input", '<input title="Roll"'))}
+      ${a.kind !== "light" ? row("Scale", "scale", num("scale", s.scale, 0.05).replace("<input", '<input min="0.01"')) : ""}
+      ${a.kind === "light" ? row("Colour", "color", `<input type="color" data-ch="color" value="${rgbHex(s.color)}">`)
+        + row("Power", null, num("power", s.power, 0.25).replace("<input", '<input min="0"')) + row("Range m", null, num("range", s.range, 0.25).replace("<input", '<input min="0.1"'))
+        + (spot ? row("Cone, edge", null, num("cone", deg(s.cone), 1).replace("<input", '<input title="Half angle °" min="1" max="89"') + num("blur", s.blur, 0.05).replace("<input", '<input title="Soft edge (0 – 1)" min="0" max="1"')) : "") : ""}
+      <div class="hint">${a.kind === "fx" ? "Right-click the dope sheet's Emit row to add bursts; " : a.kind === "prop" ? "R cycles move, turn and size handles; " : "Aim a spot with its turn handles (R); "}a Hidden block takes it out of the shot.</div>
+      <div class="sect">${this.dsKeys.length ? `Picked keys<span class="hint">${new Set(this.dsKeys.map((p) => p.o)).size}</span>` : `In / out range<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)}</span>`}</div>
+      <div class="row">${btn("simplify", "Decimate", "Thin the picked keys (none picked: the in / out range): the fewest position and rotation keys within 10 cm and 1°")}</div>`;
+  }
+
+  private actorPanel(a: SceneActor): string {
+    const sc = this.net.scene, t = this.kt(), s = sc.stateAt(a, this.time), id = a.id, d = this.net.demo;
+    const { btn, row, num } = this.keyKit(a);
     const opt = (v: string | number, label: string, on: boolean) => `<option value="${v}" ${on ? "selected" : ""}>${esc(label)}</option>`;
     const deg = (r: number) => (r * 180) / Math.PI;
     const victims = this.net.roster().filter((r) => r.id !== id), choice = this.choice;
@@ -4039,12 +4230,14 @@ export class Theater {
       const hit = ray.intersectObject(a.charVisual.root, true)[0];
       if (hit && hit.distance < dist) { dist = hit.distance; best = id; }
     }
+    const ob = this.pathViz.visible ? this.objs.pick(ray) : null;
+    if (ob && ob.d < dist) best = ob.id;
     if (best || this.tab !== "scene") return best;
     // a player with no body on screen (hidden there, or before it comes in): within 0.4 m of where it stands, feet to head
     const sc = this.net.scene, foot = new THREE.Vector3(), head = new THREE.Vector3(), on = new THREE.Vector3();
     let gap = 0.4 * 0.4;
     for (const a of sc.actors.values()) {
-      if (g.remotes.has(a.id) || !a.keys.length) continue;
+      if (g.remotes.has(a.id) || !a.keys.length || a.kind) continue;
       const p = sc.stateAt(a, this.time).pos;
       foot.set(p[0], p[1], p[2]); head.set(p[0], p[1] + 1.7, p[2]);
       const d = ray.ray.distanceSqToSegment(foot, head, undefined, on);
@@ -4057,10 +4250,10 @@ export class Theater {
   private setOutline(id: string | null): void {
     for (const o of this.outline) o.removeFromParent();
     this.outline = [];
-    const root = id ? this.host.game.remotes.get(id)?.charVisual.root : undefined;
+    const root = this.bodyOf(id);
     const meshes: THREE.Mesh[] = [];
     // the group selected with it outlined too
-    this.outlineRoots = [root, ...(id === this.actorSel ? this.actorMulti.map((x) => this.host.game.remotes.get(x)?.charVisual.root) : [])];
+    this.outlineRoots = [root, ...(id === this.actorSel ? this.actorMulti.map((x) => this.bodyOf(x)) : [])];
     for (const r of this.outlineRoots)
       r?.traverse((m) => { if (m instanceof THREE.Mesh) meshes.push(m); }); // collected first: adding children mid-traverse would visit them
     for (const m of meshes) {
@@ -4384,6 +4577,7 @@ export class Theater {
 
   dispose(): void {
     this.setOutline(null);
+    this.objs.dispose();
     this.looks.dispose();
     this.post?.dispose();
     this.passes?.dispose();

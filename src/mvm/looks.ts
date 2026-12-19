@@ -5,6 +5,7 @@ import { SHADOW_BOX, pbShadowLook } from "../render/pbShadow";
 import { DEMO_API } from "./demo";
 import { LOOK_FX_DEFAULT, type LookFxParams } from "./lookFx";
 import { lookFile, parseLook, type Dof } from "./lookFile";
+import { hexRgb as rgb, rgbHex as hex } from "../ui/html";
 
 /** colours "#rrggbb" in the engine's gamma space, strengths multiply them, angles in degrees */
 export interface Look extends LookFxParams {
@@ -28,8 +29,6 @@ export interface Look extends LookFxParams {
 type V3 = [number, number, number];
 
 const round = (v: number, k = 1000) => Math.round(v * k) / k;
-const hex = (v: V3) => "#" + v.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0")).join("");
-const rgb = (h: string): V3 => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as V3;
 /** engine colours go past 1: shown as a colour and a strength */
 function split(v: V3): [string, number] {
   const s = Math.max(...v);

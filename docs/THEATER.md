@@ -49,9 +49,21 @@ Select a player to open its rows.
 
 **Graph** (G) shows the selected player's position, yaw, pitch and health as curves. Drag keys to change and retime them; Shift keeps the drag to one direction.
 
+### Props, lights and effects
+
+**+ Prop**, **+ Light** and **+ FX** on the Scene tab add objects. They key, select, copy and undo like players. Their dope sheet has Position, Rotation (yaw, pitch, roll) and Hidden rows, plus a row for each kind:
+
+| Object | Keys | Also |
+|---|---|---|
+| **Prop**: any map object, broken states included, or one from a mod | Scale (R cycles the move, turn and size handles) | **Clip** blocks play the model's own animations. **Drop** throws it from the playhead at **Throw** m/s, lets Rapier settle it on the map, and keys the fall. That is baked once, so you can edit the keys afterwards |
+| **Light**: point or spot | Colour, Power, Range, Cone and edge (spot) | **Shadows**: a spot uses one 512 px shadow map, a point uses six, 12 in all. A light past that (a third point light with shadows) lights without them. Up to 8 lights light the world and the players. A spot shines down its local −Z: aim it with the turn handles |
+| **FX**: any weaponfx.json effect, visuals only | Scale | Each **Emit** block fires the effect along the spawner's up axis. With **Repeat** set, it fires again that often until the block ends. **Fire here** adds a block at the playhead |
+
+Objects stay out of the recorded match. Players don't collide with them, and their effects do no damage.
+
 ### Saving
 
-**Save changes** writes the players, keys, dolly tracking and markers into the demo. The campath and the in / out range are not saved. Ctrl + Z undoes everything else.
+**Save changes** writes the players, objects, keys, dolly tracking and markers into the demo. The campath and the in / out range are not saved. Ctrl + Z undoes everything else.
 
 ## Rendering
 
@@ -64,4 +76,4 @@ The **Render** tab writes ProRes files to `mvm/movies/`, and needs ffmpeg on `PA
 
 ## Mods
 
-The theater can load extra maps, characters, weapons and animations. Pick them with the **Mods** button in the menu. See [Making a theater mod](MODS.md).
+The theater can load extra maps, characters, weapons, props, effects and animations. Pick them with the **Mods** button in the menu. See [Making a theater mod](MODS.md).

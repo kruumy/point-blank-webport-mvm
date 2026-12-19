@@ -408,6 +408,10 @@ export class Game implements BotHost {
   private get ws(): PbWeaponSystem {
     return this.weapons.ws;
   }
+  /** [RECRIADO] theater: the i3 effects, for its FX spawners (src/mvm/objects.ts) */
+  get effects(): PbWeaponSystem["effects"] {
+    return this.weapons.ws.effects;
+  }
 
   botFire(shooter: Bot, w: BotWeapon, origin: THREE.Vector3, dir: THREE.Vector3): void {
     this.lastFire.set(shooter.id, this.time);

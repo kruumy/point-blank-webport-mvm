@@ -114,8 +114,8 @@ async function demoInfo(file: string): Promise<DemoInfo> {
     const s = parseLine<{ s: { id: string; name: string; team: number } }>(l)?.s;
     if (s) players.set(s.id, { id: s.id, name: s.name, team: s.team });
   }
-  // a scene's actors added in the theater (src/mvm/scene.ts) are in its header
-  for (const a of head.actors ?? []) players.set(a.id, { id: a.id, name: a.name, team: a.team });
+  // a scene's actors added in the theater (src/mvm/scene.ts) are in its header; its objects (`kind`) are no players
+  for (const a of head.actors ?? []) if (!(a as { kind?: string }).kind) players.set(a.id, { id: a.id, name: a.name, team: a.team });
   let dur = 0;
   for (let i = lines.length - 1; i > 0 && !dur; i--) dur = parseLine<{ t: number }>(lines[i])?.t ?? 0;
   dur = Math.max(dur, head.len ?? 0);
