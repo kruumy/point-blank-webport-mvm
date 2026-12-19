@@ -101,8 +101,9 @@ export class LookStage {
 
   private async showSky(id: string): Promise<void> {
     let sky = id === "none" ? null : this.ownSky;
-    if (id && id !== "none") {
-      if (!this.skies.has(id)) this.skies.set(id, loadSky(`/assets/maps/${id}/sky/sky.glb`).then((s) => this.adopt(s)));
+    const url = `/assets/maps/${id}/sky/sky.glb`;
+    if (id && id !== "none" && url !== this.ownSky?.userData.url) { // the map's own picked by name is the map's own
+      if (!this.skies.has(id)) this.skies.set(id, loadSky(url).then((s) => this.adopt(s)));
       sky = await this.skies.get(id)!;
       if (this.look.sky !== id || this.disposed) return; // another pick meanwhile
     }
@@ -110,14 +111,29 @@ export class LookStage {
     sky?.traverse((o) => { if (o instanceof THREE.Mesh) (o.material as THREE.MeshBasicMaterial).color.set(this.look.skyColor).multiplyScalar(this.look.skyStrength); });
   }
 
-  /** another map's sky, moved so its centre sits on this map's sky ([INFERIDO] each sky box is exported around its own map) */
+  /**
+   * [RECRIADO] another map's sky, carried with the camera: its eye point (the centre, a tenth of the way up a dome) on the view, at this
+   * map's sky's width. Skies are domes, boxes and spheres of every size and offset, exported around their own maps: one set where it
+   * was exported, or centred on another, can leave the camera outside it or under a dome's rim (black gaps). Its height fog goes by
+   * where it would stand with its eye at this map's sky's
+   */
   private adopt(s: THREE.Object3D | null): THREE.Object3D | null {
     if (!s) return null;
     if (this.disposed) { disposeTree(s); return null; }
-    if (this.ownSky) {
-      const box = new THREE.Box3();
-      s.position.add(box.setFromObject(this.ownSky).getCenter(new THREE.Vector3()).sub(box.setFromObject(s).getCenter(new THREE.Vector3())));
-    }
+    s.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(s), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const eyeY = (b: THREE.Box3) => THREE.MathUtils.clamp(0, b.min.y + 0.1 * (b.max.y - b.min.y), b.max.y);
+    const eye = new THREE.Vector3(c.x, eyeY(box), c.z), ownBox = this.ownSky && new THREE.Box3().setFromObject(this.ownSky);
+    const own = ownBox?.getSize(new THREE.Vector3()), stand = ownBox ? eyeY(ownBox) : 0;
+    const k = own && size.x && size.z ? Math.max(own.x, own.z) / Math.max(size.x, size.z) : 1;
+    const place = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-eye.x, -eye.y, -eye.z)), root = s.matrixWorld.clone().invert();
+    const at = new THREE.Vector3();
+    s.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const rel = place.clone().multiply(root.clone().multiply(o.matrixWorld)), lift = (o.material as THREE.Material).userData.pbSkyLift as { value: number };
+      // set whole on each draw (not added to): a frame draws the scene more than once
+      o.onBeforeRender = (_r, _s, cam) => { at.setFromMatrixPosition(cam.matrixWorld); o.matrixWorld.makeTranslation(at.x, at.y, at.z).multiply(rel); lift.value = at.y - stand; };
+    });
     s.visible = false;
     (this.ownSky?.parent ?? this.scene).add(s);
     this.loaded.push(s);

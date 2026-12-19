@@ -22,7 +22,7 @@ Changing a value or dragging a handle keys it at the playhead. With the playhead
 
 - A move bends the recorded path around the playhead, over the **Falloff** seconds.
 - A held value (weapon, stance, health) lasts until the recording changes it.
-- **Decimate** thins the keys in the in / out range (a recording has one per game tick) to the few that keep the same path and aim.
+- **Decimate** thins the picked keys, or with none picked the keys in the in / out range (a recording has one per game tick), to the few that keep the same path and aim.
 
 ### Tools
 
@@ -31,7 +31,7 @@ Changing a value or dragging a handle keys it at the playhead. With the playhead
 | **Place stops** | click the floor to make an added player walk, run or crouch there |
 | **Aim** / **Track** | point a player at another, once or over the in / out range |
 | **Hit** / **Kill** / **Burst** | shots at the playhead |
-| **To floor** | puts the position keys in range back on the ground |
+| **To floor** | puts the picked position keys (none picked: those in range) back on the ground, and the path between them |
 
 ### Dope sheet
 

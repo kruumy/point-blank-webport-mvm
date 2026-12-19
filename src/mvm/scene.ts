@@ -497,8 +497,9 @@ export class Scene {
     this.touch(id);
   }
 
-  /** [RECRIADO] Blender's Decimate, each key row on its own (within posTol m, angTol rad); returns how many keys went */
-  simplify(id: string, from: number, to: number, posTol = 0.1, angTol = Math.PI / 180): number {
+  /** [RECRIADO] Blender's Decimate, each key row on its own (within posTol m, angTol rad); `only(o, c)`: whether channel c of the key
+   * with order o may change (a key with none it may is held as it is); returns how many keys went */
+  simplify(id: string, from: number, to: number, posTol = 0.1, angTol = Math.PI / 180, only?: (o: number, c: Chan) => boolean): number {
     const a = this.actors.get(id);
     if (!a) return 0;
     const K = a.keys, lo = K.findIndex((k) => k.t >= from - EPS), hiEnd = K.findIndex((k) => k.t > to + EPS), hi = (hiEnd < 0 ? K.length : hiEnd) - 1;
@@ -509,13 +510,13 @@ export class Scene {
       if ((p.alive !== undefined && k.alive !== undefined && p.alive !== k.alive) || K[i].t - K[i - 1].t > GAP) { jump.add(i - 1); cuts.push(i - 1, i); }
     }
     // Ramer-Douglas-Peucker on the keys that set a row's channels, between its ends and the jumps; off(i, j, m): 1 is as far off as allowed
-    const thin = (has: (v: KeyVals) => boolean, off: (A: KeyVals, B: KeyVals, M: KeyVals, s: number) => number) => {
+    const thin = (c0: Chan, has: (v: KeyVals) => boolean, off: (A: KeyVals, B: KeyVals, M: KeyVals, s: number) => number) => {
       const idx: number[] = [];
       for (let i = lo; i <= hi; i++) if (has(K[i].v)) idx.push(i);
       const keep = new Set<number>();
       if (!idx.length) return keep;
       const at = new Set(cuts);
-      const marks = idx.flatMap((i, n) => (n === 0 || n === idx.length - 1 || at.has(i) ? [n] : []));
+      const marks = idx.flatMap((i, n) => (n === 0 || n === idx.length - 1 || at.has(i) || (only && !only(K[i].o!, c0)) ? [n] : []));
       const rdp = (x: number, y: number) => {
         let worst = -1, w = 1;
         const A = K[idx[x]], B = K[idx[y]];
@@ -527,8 +528,8 @@ export class Scene {
       for (let n = 0; n + 1 < marks.length; n++) rdp(marks[n], marks[n + 1]);
       return keep;
     };
-    const keepPos = thin((v) => !!posOf(v), (A, B, M, s) => { const a = posOf(A)!, b = posOf(B)!, m = posOf(M)!; return Math.hypot(...[0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * s - m[c])) / posTol; });
-    const keepRot = thin((v) => v.yaw !== undefined || v.pitch !== undefined, (A, B, M, s) => {
+    const keepPos = thin("x", (v) => !!posOf(v), (A, B, M, s) => { const a = posOf(A)!, b = posOf(B)!, m = posOf(M)!; return Math.hypot(...[0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * s - m[c])) / posTol; });
+    const keepRot = thin("yaw", (v) => v.yaw !== undefined || v.pitch !== undefined, (A, B, M, s) => {
       const ya = A.yaw ?? 0, yb = unwrapNear(B.yaw ?? ya, ya), ym = unwrapNear(M.yaw ?? ya, ya), pa = A.pitch ?? 0;
       return Math.max(Math.abs(ya + (yb - ya) * s - ym), Math.abs(pa + ((B.pitch ?? pa) - pa) * s - (M.pitch ?? pa))) / angTol;
     });
@@ -538,25 +539,44 @@ export class Scene {
     const before = hi - lo + 1;
     a.keys = K.flatMap((k, i) => {
       if (i < lo || i > hi) return [k];
-      const v: Record<string, unknown> = {};
+      const may = (c: Chan) => !only || only(k.o!, c);
+      if (only && !CHANNELS.some((c) => k.v[c] !== undefined && may(c))) { for (const c of held) if (k.v[c] !== undefined) last.set(c, JSON.stringify(k.v[c])); return [k]; }
+      const v: Record<string, unknown> = {}, pos = keepPos.has(i) || !may("x"), rot = keepRot.has(i) || !may("yaw");
       // an axis keyed on its own is the user's shape, not a tick's: it stays
-      if (keepPos.has(i) || !posOf(k.v)) for (const c of AXES) if (k.v[c] !== undefined) v[c] = k.v[c];
-      if (keepPos.has(i) && k.v.vel) v.vel = k.v.vel;
-      if (keepRot.has(i)) { if (k.v.yaw !== undefined) v.yaw = k.v.yaw; if (k.v.pitch !== undefined) v.pitch = k.v.pitch; }
+      if (pos || !posOf(k.v)) for (const c of AXES) if (k.v[c] !== undefined) v[c] = k.v[c];
+      if (pos && k.v.vel) v.vel = k.v.vel;
+      if (rot) { if (k.v.yaw !== undefined) v.yaw = k.v.yaw; if (k.v.pitch !== undefined) v.pitch = k.v.pitch; }
       for (const c of held) {
         if (k.v[c] === undefined) continue;
         const j = JSON.stringify(k.v[c]);
-        if (last.get(c) !== j) { v[c] = k.v[c]; last.set(c, j); }
+        if (last.get(c) !== j || !may(c)) { v[c] = k.v[c]; last.set(c, j); }
       }
       if (!Object.keys(v).length) return [];
       // each row blends as its tolerance measured it: the path and aim straight, health held (kept only where it changes)
       const { rec: _r, ip: _i, ...rest } = k, ips: Key["ips"] = {};
-      for (const c of BLEND) if (v[c] !== undefined) ips[c] = jump.has(i) || c === "hp" ? "constant" : "linear";
+      for (const c of BLEND) if (v[c] !== undefined) ips[c] = !may(c) ? ipOf(k, c) : jump.has(i) || c === "hp" ? "constant" : "linear";
       if (!k.rec && !k.ip && JSON.stringify([v, ips]) === JSON.stringify([k.v, k.ips])) return [k]; // thinned already
       return [{ ...rest, v: v as KeyVals, ips }];
     });
     this.touch(id);
     return before - (a.keys.length - (K.length - before));
+  }
+
+  /** [RECRIADO] a y key where the path from t0 to t1 leaves the floor (`floor`: the ground under a place) by over tol m, at the worst
+   * place first and again each side, so a straight leg over a bump, slope or stairs walks on them; returns how many keys it made */
+  floorSpan(id: string, t0: number, t1: number, floor: (p: Vec3) => number, tol = 0.04): number {
+    const a = this.actors.get(id);
+    if (!a) return 0;
+    let worst = 0, at = -1, y = 0;
+    for (let n = 1; t0 + n * SAMPLE < t1 - SAMPLE / 2; n++) {
+      const t = r3(t0 + n * SAMPLE), p = this.posAt(a, t);
+      if (!p) return 0;
+      const fy = floor(p), e = Math.abs(fy - p[1]);
+      if (e > worst) { worst = e; at = t; y = fy; }
+    }
+    if (worst <= tol || at <= t0 || at >= t1) return 0;
+    this.setKey(id, at, { y }, "linear");
+    return 1 + this.floorSpan(id, t0, at, floor, tol) + this.floorSpan(id, at, t1, floor, tol);
   }
 
   /** held channels set over [from, to], what followed put back after it; returns how many keys took it */

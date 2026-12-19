@@ -66,6 +66,42 @@ test("simplify keeps a straight run to its ends and every change of a held chann
   assert.ok(Math.abs(s.pos[0] - 1) < 0.06);
 });
 
+test("simplify on picked keys thins only those, the others kept as they were", () => {
+  const recs = Array.from({ length: 41 }, (_, i) => st("a", i * 0.05, i * 0.1));
+  const sc = new Scene(recs), K = sc.actors.get("a")!.keys, os = new Set(K.slice(10, 21).map((k) => k.o!)), rest = K.filter((k) => !os.has(k.o!));
+  const removed = sc.simplify("a", K[10].t, K[20].t, undefined, undefined, (o) => os.has(o));
+  const after = sc.actors.get("a")!.keys;
+  assert.equal(removed, 9, "the picked run's ends stay");
+  for (const k of rest) assert.ok(after.includes(k), `key at ${k.t} untouched`);
+});
+
+test("simplify on keys picked on one row keeps the other rows of those keys", () => {
+  const recs = Array.from({ length: 41 }, (_, i) => st("a", i * 0.05, i * 0.1, { yaw: i * 0.001 }));
+  const sc = new Scene(recs), K = sc.actors.get("a")!.keys, os = new Set(K.slice(10, 21).map((k) => k.o!));
+  sc.simplify("a", K[10].t, K[20].t, undefined, undefined, (o, c) => os.has(o) && c !== "yaw" && c !== "pitch");
+  const after = sc.actors.get("a")!.keys.filter((k) => k.t >= K[10].t - 1e-6 && k.t <= K[20].t + 1e-6);
+  assert.equal(after.filter((k) => k.v.yaw !== undefined).length, 11, "every aim key stays");
+  assert.ok(after.filter((k) => k.v.x !== undefined).length < 11, "the path thins");
+});
+
+test("floorSpan keys a straight leg onto a bump in the floor, and nothing on flat floor", () => {
+  const made = () => {
+    const sc = new Scene([], [{ id: "m", name: "Bot", team: 1 }], 4);
+    sc.setKey("m", 0, { pos: [0, 0, 0] }, "linear");
+    sc.setKey("m", 2, { pos: [6, 0, 0] }, "linear");
+    return sc;
+  };
+  const flat = made();
+  assert.equal(flat.floorSpan("m", 0, 2, () => 0), 0);
+  const sc = made(), bump = (p: number[]) => (p[0] > 2 && p[0] < 4 ? 0.5 : 0);
+  const n = sc.floorSpan("m", 0, 2, bump);
+  assert.ok(n >= 2, `${n} keys`);
+  const a = sc.actors.get("m")!;
+  for (const t of [0.8, 1, 1.2]) assert.ok(Math.abs(sc.posAt(a, t)![1] - 0.5) < 0.05, `on the bump at ${t}`);
+  for (const t of [0.3, 1.7]) assert.ok(Math.abs(sc.posAt(a, t)![1]) < 0.05, `on the floor at ${t}`);
+  assert.ok(a.keys.every((k) => k.t >= 0 && k.t <= 2), "no key past the leg's ends");
+});
+
 test("undo puts an actor and the events back", () => {
   const sc = new Scene([st("a", 0, 0)]);
   const snap = sc.snapshot(["a", "n"]);

@@ -11,7 +11,7 @@ import { DEMO_API, demoInfo, deleteDemo, listDemos, r3, renameDemo, saveDemo, ty
 import { MAP_SHAPE, STAGE_SHAPE, mapShapeCell } from "../ui/mapShapes";
 import { assetUrl } from "../assetMap";
 import { jsonOnce } from "../jsonOnce";
-import { AVAILABLE_MAPS, mapIndexEntry } from "../config";
+import { AVAILABLE_MAPS, MovementConfig, mapIndexEntry } from "../config";
 import type { DemoNet } from "./demoNet";
 import { Post, type DofParams } from "./post";
 import { DOF_DEFAULT, DOF_RANGE, DOF_REF, type Dof } from "./lookFile";
@@ -1111,22 +1111,39 @@ export class Theater {
     this.toast(`Framing ${this.nameOf(a.id)}`, 800);
   }
 
-  /** every position key of the selected players in the in / out range set down on the floor under it (after a move left feet in the air) */
+  /** the picked keys of the selected player: `os` by order (on any row), `has` by row; null when none is picked. What To floor and
+   * Decimate change instead of the in / out range */
+  private pickedOf(): { a: SceneActor; os: Set<number>; has: (r: number, o: number) => boolean } | null {
+    const a = this.selActor();
+    if (!a || !this.dsKeys.length) return null;
+    const rows = new Set(this.dsKeys.map((p) => `${p.r}|${p.o}`));
+    return { a, os: new Set(this.dsKeys.map((p) => p.o)), has: (r, o) => rows.has(`${r}|${o}`) };
+  }
+
+  /** every position key set down on the floor under it, and the path between two of them kept on it: the picked keys, else the
+   * selected players' keys in the in / out range (after a move left feet in the air, or a straight leg cut through a slope) */
   private dropToFloor(): void {
-    const a = this.selActor(), sc = this.net.scene, from = this.inPt, to = this.outPt;
+    const a = this.selActor(), sc = this.net.scene, from = this.inPt, to = this.outPt, pick = this.pickedOf();
     if (!a) return;
-    const group = [a, ...this.actorMulti.flatMap((x) => sc.actors.get(x) ?? [])];
+    const group = pick ? [a] : [a, ...this.actorMulti.flatMap((x) => sc.actors.get(x) ?? [])];
     let n = 0;
     this.sceneEdit("Drop to floor", group.map((g) => g.id), () => {
       for (const g of group) {
-        for (const k of g.keys.filter((k) => AXES.some((c) => k.v[c] !== undefined) && k.t >= from - 1e-4 && k.t <= to + 1e-4)) {
-          const [x, y, z] = sc.posAt(g, k.t)!, fy = this.floorAt(x, y, z);
-          if (Math.abs(fy - y) > 1e-3) { sc.setKey(g.id, k.t, { y: fy }); n++; }
-        }
+        const P = g.keys.filter((k) => AXES.some((c) => k.v[c] !== undefined)), on = P.map((k) => (pick ? pick.has(KR, k.o!) /* KR: the Position row */ : k.t >= from - 1e-4 && k.t <= to + 1e-4));
+        const times = P.map((k) => k.t);
+        times.forEach((t, i) => {
+          if (!on[i]) return;
+          const [x, y, z] = sc.posAt(g, t)!, fy = this.floorAt(x, y, z);
+          if (Math.abs(fy - y) > 1e-3) { sc.setKey(g.id, t, { y: fy }); n++; }
+        });
+        for (let i = 0; i + 1 < times.length; i++) if (on[i] && on[i + 1]) n += sc.floorSpan(g.id, times[i], times[i + 1], this.stepFloor);
       }
     });
-    this.toast(n ? `${n} key${n === 1 ? "" : "s"} set on the floor (${fmt(from)} – ${fmt(to)})` : "Already on the floor", 1200);
+    this.toast(n ? `${n} key${n === 1 ? "" : "s"} set on the floor (${pick ? "picked keys" : `${fmt(from)} – ${fmt(to)}`})` : "Already on the floor", 1200);
   }
+
+  /** the ground a walk keeps to under p: only a step up from it (MovementConfig.maxStepHeight), so a crate or rail a leg cuts through is no floor */
+  private readonly stepFloor = (p: Vec3): number => this.floorAt(p[0], p[1], p[2], MovementConfig.maxStepHeight);
 
   /** a scene undo step: the players' keys and the events, with the names, models, hats, death clips and in / out points */
   private snapNow(ids: readonly string[], label: string): Snap {
@@ -1428,10 +1445,10 @@ export class Theater {
     M.traverse((o) => (o.renderOrder = 999));
   }
 
-  /** the floor under x, z: the first world surface below a point a little over y (y itself when there is none) */
-  private floorAt(x: number, y: number, z: number): number {
-    const g = this.host.game, hit = g.world.castRay(new g.R.Ray({ x, y: y + 1.2, z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, WORLD_ONLY_QUERY);
-    return hit ? y + 1.2 - hit.timeOfImpact : y;
+  /** the floor under x, z: the first world surface below a point `over` m above y (y itself when there is none) */
+  private floorAt(x: number, y: number, z: number, over = 1.2): number {
+    const g = this.host.game, hit = g.world.castRay(new g.R.Ray({ x, y: y + over, z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, WORLD_ONLY_QUERY);
+    return hit ? y + over - hit.timeOfImpact : y;
   }
 
   /** Alt + ← / →: the picked keys and blocks a frame (Shift: ten) at the render's fps, as After Effects nudges them */
@@ -2267,15 +2284,18 @@ export class Theater {
       case "addHit": this.addHit(); break;
       case "dropFloor": this.dropToFloor(); break;
       case "simplify": {
-        const sa = this.selActor(), sc = this.net.scene;
+        const sa = this.selActor(), sc = this.net.scene, pick = this.pickedOf();
         if (!sa) break;
-        // the in / out range
-        const from = this.inPt, to = this.outPt, group = [sa, ...this.actorMulti.flatMap((x) => sc.actors.get(x) ?? [])];
-        if (from >= to) { this.toast("Set an in / out range first (B / N)"); break; }
+        // the picked keys, else the in / out range
+        const pt = pick ? sa.keys.flatMap((k) => (pick.os.has(k.o!) ? [k.t] : [])) : [];
+        const from = pick ? Math.min(...pt) : this.inPt, to = pick ? Math.max(...pt) : this.outPt, group = pick ? [sa] : [sa, ...this.actorMulti.flatMap((x) => sc.actors.get(x) ?? [])];
+        if (pick ? pt.length < 3 : from >= to) { this.toast(pick ? "Pick three keys or more to decimate" : "Pick keys or set an in / out range first (B / N)"); break; }
+        // a picked key changes only on the rows it is picked on; a channel on no row (stance, weapon) with any of them
+        const only = pick && ((o: number, c: Chan) => { const r = KEYROWS.findIndex((R) => R.chans.includes(c)); return r < 0 ? pick.os.has(o) : pick.has(KR + r, o); });
         let n = 0;
         this.sceneEdit("Decimate", group.map((g) => g.id), () => {
           this.keySel = [];
-          for (const g of group) n += sc.simplify(g.id, from, to);
+          for (const g of group) n += sc.simplify(g.id, from, to, undefined, undefined, only || undefined);
         });
         this.toast(`${n} key${n === 1 ? "" : "s"} simplified away`, 1500);
         break;
@@ -2525,7 +2545,7 @@ export class Theater {
     const t1 = r3(t0 + (last ? Math.max(0.2, dist / speed) : 0)), id = A.id;
     const crouch = pace === "crouch", turn = r3(t0 + Math.min(0.15, (t1 - t0) / 3));
     this.sceneEdit("Walk to", [id], () => {
-      // it arrives facing the way it came, turns just after (not over the leg before), then walks; every stop says its stance
+      // it arrives facing the way it came, turns just after (not over the leg before), then walks on the floor; every stop says its stance
       if (last) {
         sc.setKey(id, t0, { crouch });
         sc.setKey(id, turn, { yaw, crouch }, "linear");
@@ -2533,6 +2553,7 @@ export class Theater {
         if (i >= 0) sc.setInterp(id, [i], "linear");
       }
       sc.setKey(id, t1, { pos: p, yaw, crouch }, "linear");
+      if (last) sc.floorSpan(id, t0, t1, this.stepFloor); // over the ground between, not through it
     });
     if (this.net.demo.dur < t1 + 1) { this.net.scene.len = Math.max(this.net.scene.len, t1 + 1); this.sceneChanged(); }
     this.seek(t1);
@@ -3991,8 +4012,8 @@ export class Theater {
       <div class="row"><label></label>${btn("addHit", "Hit")}${btn("addKill", "Kill")}<span><input type="checkbox" name="sc-hs" ${choice["sc-hs"] === "true" ? "checked" : ""}> Headshot</span></div>
       <div class="row"><label>Burst</label><input name="sc-burst" type="number" min="1" max="60" value="${this.burstN}" style="width:52px"><span><input type="checkbox" name="sc-bkill" ${this.burstKill ? "checked" : ""}> kills</span>${btn("burst", "Fire", "Shots at the weapon's fire rate from the playhead, each a hit on the target")}</div>
 ` : ""}
-      <div class="sect">In / out range<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)}</span></div>
-      <div class="row">${btn("simplify", "Decimate", "Thin each key row on its own: the fewest position and rotation keys within 10 cm and 1°, a health key only where it changes")}${btn("dropFloor", "To floor", "Put every position key in range on the ground")}</div>`;
+      <div class="sect">${this.dsKeys.length ? `Picked keys<span class="hint">${new Set(this.dsKeys.map((p) => p.o)).size}</span>` : `In / out range<span class="hint">${fmt(this.inPt)} – ${fmt(this.outPt)}</span>`}</div>
+      <div class="row">${btn("simplify", "Decimate", "Thin the picked keys (none picked: the in / out range), each key row on its own: the fewest position and rotation keys within 10 cm and 1°, a health key only where it changes")}${btn("dropFloor", "To floor", "Put the picked position keys (none picked: every one in the in / out range) on the ground, and the path between them")}</div>`;
   }
 
   /** the bar over the viewport: camera mode, the watched player, the output size it frames */

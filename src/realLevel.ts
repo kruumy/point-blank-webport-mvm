@@ -105,12 +105,15 @@ export async function loadSky(url: string): Promise<THREE.Object3D | null> {
   gltf.scene.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const m = new THREE.MeshBasicMaterial({ map: (o.material as THREE.MeshStandardMaterial).map, fog: false, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+    // how far the sky is drawn above where it stands for the height fog (src/mvm/looks.ts carries another map's sky with the camera)
+    const lift = (m.userData.pbSkyLift = { value: 0 });
     // the sky root's own table fog (fog index 1), on the written colour: DX9 mixes the raw gamma values. The theater's height
     // fog goes by the sky's own height, so a top above the map keeps rising up the sky
     m.onBeforeCompile = (s) => {
       for (const k of ["pbSkyFogMode", "pbSkyFogColor", "pbSkyFogParams", "pbFogHeight"] as const) s.uniforms[k] = pbUniforms[k];
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying float vSkyFogDepth, vSkyY;")
-        .replace("#include <project_vertex>", "#include <project_vertex>\n\tvSkyFogDepth = -mvPosition.z;\n\tvSkyY = (modelMatrix * vec4(transformed, 1.0)).y;\n\tgl_Position.z = gl_Position.w * 0.9999;");
+      s.uniforms.pbSkyLift = lift;
+      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float pbSkyLift;\nvarying float vSkyFogDepth, vSkyY;")
+        .replace("#include <project_vertex>", "#include <project_vertex>\n\tvSkyFogDepth = -mvPosition.z;\n\tvSkyY = (modelMatrix * vec4(transformed, 1.0)).y - pbSkyLift;\n\tgl_Position.z = gl_Position.w * 0.9999;");
       s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform int pbSkyFogMode;\nuniform vec3 pbSkyFogColor, pbSkyFogParams, pbFogHeight;\nvarying float vSkyFogDepth, vSkyY;${FOG_KEEP}`)
         .replace("#include <fog_fragment>", "if (pbSkyFogMode != 0) gl_FragColor.rgb = mix(pbSkyFogColor, gl_FragColor.rgb, pbFogKeep(pbSkyFogMode, pbSkyFogParams, vSkyFogDepth, pbFogHeight, vSkyY));");
     };
@@ -120,6 +123,7 @@ export async function loadSky(url: string): Promise<THREE.Object3D | null> {
     o.frustumCulled = false;
   });
   gltf.scene.name = "pbSky"; // the theater looks find it by name (src/mvm/looks.ts)
+  gltf.scene.userData.url = url;
   return gltf.scene;
 }
 
