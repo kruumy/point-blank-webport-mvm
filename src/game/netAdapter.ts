@@ -17,7 +17,7 @@ export interface PlayerState {
   alive: boolean;
   hp: number;
   weapon: string;
-  /** item id of the weapon in hand (weapons.json / ItemStatistics id; net: WeaponSync D weaponId), the source of truth
+  /** item id of the weapon in hand (weapons.json id; net: WeaponSync D weaponId), the source of truth
    *  for the remote's 3PV model + fire sound; `weapon` is its name (game.ts resolves it on receive) */
   weaponId?: number;
   /** equip slot in hand: 0 primary, 1 secondary, 2 melee, 3 throw, 4 special (net: ActionState weaponFlag = slot << 4,

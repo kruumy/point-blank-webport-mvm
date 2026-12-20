@@ -1,5 +1,5 @@
 // Max HP of a character item (assets/data/matchData.json charaHp, pb-extract-tools match-data.mjs): 100 for the basic
-// characters, 110 / 120 for the Reinforced ones, more for bosses. Loaded lazily (the file also carries every map's objects).
+// characters, 110 / 120 for the Reinforced ones, more for bosses. Loaded lazily.
 import { PB_CHARA } from "./pbConfig.ts";
 import { jsonOnce } from "../jsonOnce.ts";
 

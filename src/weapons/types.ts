@@ -51,7 +51,7 @@ export interface MoveNormal { stand: number; fire: number; sit: number; zoom: nu
 /** Per-weapon handling, built from the weapons.json pb block (Weapon.pef) by WeaponDb.def(). */
 export interface ClassParams {
   fireMode: FireMode;
-  /** pef Damage / Range (the top-level WeaponStat damage/range stay the server XML values; see xmlDiff) */
+  /** pef Damage / Range */
   damage: number;
   range: number;
   /** ReloadTime (per shell when reloadPerShell) */
@@ -147,7 +147,7 @@ export interface PbWeaponBlock {
     throwSpeed?: number; throwDelay?: number };
 }
 
-/** One row of public/assets/weapons/weapons.json (from server ItemStatistics.xml). */
+/** One row of public/assets/cross/weapons/weapons.json (pb-extract-tools export-weapons.mjs, Weapon.pef). */
 export interface WeaponStat {
   id: number;
   name: string;
@@ -163,16 +163,13 @@ export interface WeaponStat {
   /** seconds between shots */
   fireDelay: number;
   rpm: number;
-  /** XML HelmetPenetrate %, = pef chance (0..1) * 100 that a head hit gets through the helmet */
+  /** pef chance (0..1) * 100 that a head hit gets through the helmet */
   helmetPenetrate: number;
-  /** meters; the server rejects hits beyond it */
+  /** meters */
   range: number;
   sfx: string | null;
   fireMode?: FireMode;
-  /** rounded XML FireDelay (fireDelay is the pef value when there is one) */
-  fireDelayXml?: number;
   pb?: PbWeaponBlock;
-  xmlDiff?: Record<string, [number, number]>;
   /** 1PV Change (draw) i3AIState duration, s (pb-extract-tools export-weapons.mjs from chars/swat_male/anim1pv) */
   changeTime?: number;
   /** LoadBullet i3AIState duration, s: the LoadBulletTime of a NeedToLoadBullet gun whose pef block has no such key (pb-extract-tools export-weapons.mjs) */

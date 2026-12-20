@@ -26,7 +26,7 @@ export interface EquipIndex {
   /** family null = no entry's per-family GLB fits it. helmet = the chara's default helmet entry, null = none, absent = helmet_default */
   charas: Record<string, { family: string | null; helmet?: string | null }>;
   entries: Record<string, EquipEntry>;
-  items: Record<string, { key: string; slot: "head" | "face" | "beret"; name3?: string }>;
+  items: Record<string, { key: string; slot: "head" | "face" | "beret"; name?: string }>;
 }
 
 /** How one character's head takes accessories: the Cross rule (crossHead), or a mod's (ModApi.headgear). */
@@ -109,7 +109,7 @@ export async function hatChoices(): Promise<HatChoices> {
   if (!ix) return { hats: [], familyOf: {}, wears: {} };
   const items = Object.entries(ix.items).filter(([, it]) => it.slot !== "face");
   const hats = items
-    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " ") }))
+    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name ?? it.key).replace(/_/g, " ") }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const wears: HatChoices["wears"] = {};
   for (const chara of Object.keys(ix.charas)) {

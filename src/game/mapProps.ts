@@ -21,7 +21,7 @@ import { createPbMtl, pbCharaMaterial, pbWorldMaterial, queryLightVolume, type P
  * glass: bullets and players pass). The map collision (<Map>_Col) also carries copies of those windows / boards as GLASS_* and thin TH_* shapes
  * (hospital GLASS_01, downtown TH_WOOD_): claimPanes() hands the triangles lying inside a breakable prop's box to that prop, so
  * they leave with it. Effect / sound are the i3Obj's (def.breakEffects / breakSounds), played by the caller
- * through onBreak. reset() puts everything back (round start). Local only: MapStructure.xml NeedSync (net) is not sent yet.
+ * through onBreak. reset() puts everything back (round start).
  */
 
 /** [INFERIDO] slack (m) around a prop's collision box when matching the map's GLASS_* pane triangles to it */
@@ -100,20 +100,12 @@ export interface PropObjectDef {
   error?: string;
 }
 
-export interface PropNet {
-  index: number;
-  needSync: boolean;
-  animation: number;
-  life: number;
-}
-
 export interface PropInstanceJson {
   name: string;
   object: string;
   pos: [number, number, number];
   quat: [number, number, number, number];
   scale: [number, number, number];
-  net?: PropNet;
   /** Destroy mode objective (Transformer, helicopter): never breaks here */
   objective?: "red" | "blue";
 }
@@ -127,7 +119,6 @@ export interface MapPropsJson {
   props: PropInstanceJson[];
   /** absent in props.json exported before the ladders */
   ladders?: { list: MapLadder[] };
-  server?: { mapId: number | null; matchedByOrder?: boolean };
 }
 
 export interface MapProp {
@@ -135,9 +126,7 @@ export interface MapProp {
   name: string;
   def: PropObjectDef;
   matrix: THREE.Matrix4;
-  /** server object (MapStructure.xml) when the instance maps onto one */
-  net: PropNet | null;
-  /** current life, starts at the .i3Obj life (server Life overrides when mapped and >= 0) */
+  /** current life, starts at the .i3Obj life */
   life: number | null;
   colliders: RAPIER.Collider[];
   /** map-collision GLASS_* / TH_* pieces claimed by this prop (see claimPanes): solid while every owner is intact */
@@ -410,15 +399,13 @@ export async function loadMapProps(
 
       const colliders = buildColliders(def?.collision, M, snaps, p.name);
 
-      const serverLife = p.net && p.net.life >= 0 ? p.net.life : null;
       const index = order.get(p)!;
       props[index] = {
         index,
         name: p.name,
         def: def ? { ...def, breakable: def.breakable && !p.objective } : { id, life: null, stateCount: null, breakable: false, states: [] },
         matrix: M,
-        net: p.net ?? null,
-        life: serverLife ?? def?.life ?? null,
+        life: def?.life ?? null,
         colliders,
         panes: [],
         broken: false,
@@ -496,7 +483,7 @@ export async function loadMapProps(
     if (o) { group.remove(o); brokenObj.delete(pr); }
     dropColliders(pr);
     pr.broken = false;
-    pr.life = (pr.net && pr.net.life >= 0 ? pr.net.life : null) ?? pr.def.life ?? null;
+    pr.life = pr.def.life ?? null;
     if (pr.object3d) pr.object3d.visible = true;
     const ctx = defCtx.get(pr.def.id);
     if (pr.instanced && ctx) pr.instanced.meshes.forEach((im, k) => { im.setMatrixAt(pr.instanced!.index, tmp.multiplyMatrices(pr.matrix, ctx.meshes[k].matrixWorld)); im.instanceMatrix.needsUpdate = true; });
