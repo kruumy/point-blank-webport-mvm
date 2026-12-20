@@ -55,7 +55,7 @@ Select a player to open its rows.
 
 | Object | Keys | Also |
 |---|---|---|
-| **Prop**: any map object, broken states included, or one from a mod | Scale (R cycles the move, turn and size handles) | **Clip** blocks play the model's own animations. **Drop** throws it from the playhead at **Throw** m/s, lets Rapier settle it on the map, and keys the fall. That is baked once, so you can edit the keys afterwards |
+| **Prop**: any map object, broken states included, or one from a mod | Scale (R cycles the move, turn and size handles) | **Clip** blocks play the model's own animations (the model picker marks models that have some with ▶ and their count; search "anim" to list them). **Drop** throws it from the playhead at **Throw** m/s, lets Rapier settle it on the map, and keys the fall. That is baked once, so you can edit the keys afterwards |
 | **Light**: point or spot | Colour, Power, Range, Cone and edge (spot) | **Shadows**: a spot uses one 512 px shadow map, a point uses six, 12 in all. A light past that (a third point light with shadows) lights without them. Up to 8 lights light the world and the players. A spot shines down its local −Z: aim it with the turn handles |
 | **FX**: any weaponfx.json effect, visuals only | Scale | Each **Emit** block fires the effect along the spawner's up axis. With **Repeat** set, it fires again that often until the block ends. **Fire here** adds a block at the playhead |
 

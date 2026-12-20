@@ -70,6 +70,8 @@ export interface PropBrokenDef {
   state: number;
   glb: string;
   collision?: PropObjectDef["collision"];
+  /** the broken model's own GLB clips, like PropObjectDef.clips */
+  clips?: { name: string; duration: number }[];
 }
 
 export interface PropObjectDef {
@@ -93,6 +95,8 @@ export interface PropObjectDef {
   collision?: { kind: "boxes"; boxes: PropBox[] } | { kind: "visual" | "none"; source?: string };
   /** embedded i3Animation of the model (CH47 hover + rotors), exported as the GLB clip `clip`: played in a loop */
   animated?: { clip: string; loop: boolean; bones: string[] };
+  /** every GLB clip: the embedded one, and the object's .i3a clips (UH60 idle / crash / flight paths), played only by the theater */
+  clips?: { name: string; duration: number }[];
   error?: string;
 }
 
@@ -365,7 +369,8 @@ export async function loadMapProps(
     defCtx.set(id, { mtl, done, meshes: meshes.map(snap) });
     const matrices = instances.map(instMatrix);
     let instancedMeshes: THREE.InstancedMesh[] = [];
-    const animated = (gltf?.animations?.length ?? 0) > 0; // InstancedMesh cannot play node animations: one Object3D per instance
+    // only the embedded loop plays in a match; InstancedMesh cannot play node animations: one Object3D per instance
+    const animated = !!def?.animated && (gltf?.animations?.length ?? 0) > 0;
     if (gltf && instances.length > 1 && !animated) {
       instancedMeshes = meshes.map((m) => {
         const mat = Array.isArray(m.material) ? m.material.map((x) => pbMaterial(x, mtl, done)) : pbMaterial(m.material, mtl, done);

@@ -68,7 +68,7 @@ type MenuItem = { label: string; on?: boolean; run: () => void } | string;
 /** where a menu opens: a mouse event, or a button's bottom left */
 type At = { clientX: number; clientY: number };
 /** a row of a searchable picker (Theater.picker): `icon` an item id, `tag` a note at its end */
-interface PickRow { label: string; run: () => void; on?: boolean; icon?: number; tag?: string; title?: string }
+interface PickRow { label: string; run: () => void; on?: boolean; icon?: number; tag?: string; title?: string; badge?: string }
 /** a titled group of rows; a `chip` one gets a filter button */
 interface PickSection { key: string; title: string; rows: PickRow[]; chip?: boolean }
 /** [RECRIADO] the model picker's groups: an accessory family by the character it is (the Cross base charas' names) */
@@ -355,7 +355,7 @@ body.mvm-on{background:#0d0f12}body.mvm-on #app{overflow:hidden}
 #mvm .wpick{display:flex;flex-direction:column;width:340px;max-height:calc(60vh - 8px)}#mvm .wpick .wq{margin:2px 2px 6px;padding:5px 8px}
 #mvm .wcat{display:flex;flex-wrap:wrap;gap:3px;margin:0 2px 6px}#mvm .cmenu .wcat button{padding:2px 9px;border:1px solid var(--ln);border-radius:10px;font-size:11px;color:var(--mu)}#mvm .cmenu .wcat button.on{color:var(--am);border-color:var(--am)}#mvm .cmenu .wcat button.on::before{content:none}
 #mvm .wlist{overflow:auto;display:flex;flex-direction:column;min-height:0}#mvm .cmenu .wlist button{display:flex;align-items:center;gap:8px}#mvm .cmenu .wlist button.act{background:var(--bg3)}#mvm .wlist [hidden],#mvm .cmenu .wlist button[hidden]{display:none}
-#mvm .wbox{position:relative;width:60px;height:20px;flex:none}#mvm .wbox i{position:absolute}#mvm .wlist .wn{flex:1;overflow:hidden;text-overflow:ellipsis}#mvm .wlist em{font-style:normal;font-size:10.5px;color:var(--mu)}#mvm .cmenu h6{margin:4px 8px 2px;font-size:11px;font-weight:600;color:var(--mu)}#mvm .cmenu hr{border:0;border-top:1px solid var(--ln);margin:3px 0;width:100%}
+#mvm .wbox{position:relative;width:60px;height:20px;flex:none}#mvm .wbox i{position:absolute}#mvm .wlist .wn{flex:1;overflow:hidden;text-overflow:ellipsis}#mvm .wlist em{font-style:normal;font-size:10.5px;color:var(--mu)}#mvm .wlist .wbadge{flex:none;font-weight:400;font-size:10px;padding:0 5px;border:1px solid var(--ln);border-radius:8px;color:var(--am)}#mvm .cmenu h6{margin:4px 8px 2px;font-size:11px;font-weight:600;color:var(--mu)}#mvm .cmenu hr{border:0;border-top:1px solid var(--ln);margin:3px 0;width:100%}
 #mvm .cmenu:has(.dpick){max-height:86vh}#mvm .dpick{display:flex;flex-direction:column;gap:6px;padding:2px}
 #mvm .dhead{display:flex;gap:12px;align-items:stretch;position:sticky;top:-4px;z-index:1;background:var(--bg2);padding:4px 0 6px;border-bottom:1px solid var(--ln)}
 #mvm .dlive{flex:none;width:216px;height:162px;border-radius:4px;background:radial-gradient(ellipse at 50% 70%,#2c3238,#1a1d21 75%)}#mvm .dlive canvas{display:block}
@@ -1372,6 +1372,7 @@ export class Theater {
       const list = await propChoices();
       if (!list.length) { this.toast("No models: objects/index.json did not load"); return; }
       this.picker(at, "models", sections(list, (c) => c.group, (c) => ({ label: c.label, ...(c.label !== c.id ? { tag: c.id } : {}), on: act === "pickProp" && c.id === A?.obj?.model,
+        ...(c.clips ? { badge: `▶ ${c.clips.length}`, title: `Animations (Clip blocks): ${c.clips.join(", ")}` } : {}),
         run: () => (act === "addProp" ? this.addObject("prop", { model: c.id }) : set({ model: c.id })) })));
       return;
     }
@@ -4603,7 +4604,7 @@ function pickerHtml(noun: string, sections: PickSection[], icon?: [number, numbe
   const row = (r: PickRow, g: string): string => {
     items.push({ label: r.label, run: r.run });
     const box = icon ? `<span class="wbox" style="width:${icon[0]}px;height:${icon[1]}px">${r.icon ? `<i data-id="${r.icon}"></i>` : ""}</span>` : "";
-    return `<button data-cm="${items.length - 1}" data-g="${esc(g)}" data-n="${esc(`${r.label} ${r.tag ?? ""}`.toLowerCase())}" class="${r.on ? "on" : ""}"${r.title ? ` title="${esc(r.title)}"` : ""}>${box}<span class="wn">${esc(r.label)}</span>${r.tag ? `<em>${esc(r.tag)}</em>` : ""}</button>`;
+    return `<button data-cm="${items.length - 1}" data-g="${esc(g)}" data-n="${esc(`${r.label} ${r.tag ?? ""}`.toLowerCase())}"${r.badge ? ` data-anim="1"` : ""} class="${r.on ? "on" : ""}"${r.title ? ` title="${esc(r.title)}"` : ""}>${box}<span class="wn">${esc(r.label)}</span>${r.badge ? `<b class="wbadge">${esc(r.badge)}</b>` : ""}${r.tag ? `<em>${esc(r.tag)}</em>` : ""}</button>`;
   };
   const list = sections.map((x) => (x.rows.length ? `${x.title ? `<h6 data-h="${esc(x.key)}">${esc(x.title)}</h6>` : ""}${x.rows.map((r) => row(r, x.key)).join("")}` : "")).join("");
   return { items, html: `<div class="wpick"><input class="wq" type="search" placeholder="Search ${chips.reduce((n, x) => n + x.rows.length, 0)} ${noun}" spellcheck="false" autocomplete="off">` +
@@ -4625,7 +4626,8 @@ function wirePicker(el: HTMLElement, close: () => void, icon?: [number, number])
   };
   const filter = () => {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-    for (const r of rows) r.hidden = (!!g && r.dataset.g !== g) || !words.every((w) => r.dataset.n!.includes(w));
+    const anim = (r: HTMLElement, w: string) => !!r.dataset.anim && w.length >= 4 && "animated".startsWith(w); // "anim" lists badged rows
+    for (const r of rows) r.hidden = (!!g && r.dataset.g !== g) || !words.every((w) => r.dataset.n!.includes(w) || anim(r, w));
     for (const h of heads) h.hidden = !rows.some((r) => !r.hidden && r.dataset.g === h.dataset.h);
     mark(0);
   };

@@ -16,7 +16,7 @@ import type { Scene, SceneActor } from "./scene";
  * as the game lights a map object; a light is a pbLighting scene light; a spawner plays a weaponfx.json effect from its Emit blocks.
  */
 
-export type PropChoice = { id: string; label: string; group: string; glb: string };
+export type PropChoice = { id: string; label: string; group: string; glb: string; clips?: string[] };
 const OBJECTS = "/assets/objects/index.json", FX = "/assets/weapons/fx/weaponfx.json";
 
 /** a group name from the pack an object came from ("Object_billboard_AirPort.i3Pack:..." -> "Billboard"), else the mod's own `group` */
@@ -31,7 +31,8 @@ export function propChoices(): Promise<PropChoice[]> {
   return jsonOnce<{ objects: Record<string, PropObjectDef & { name?: string; group?: string; i3Obj?: string }> }>(OBJECTS).then((j) => Object.values(j.objects ?? {}).flatMap((d) => {
     if (!d.glb || d.error) return [];
     const g = groupOf(d), label = d.name ?? d.id;
-    return [{ id: d.id, label, group: g, glb: d.glb }, ...(d.brokenStates ?? []).flatMap((b, i) => (b.glb ? [{ id: `${d.id}#${i + 1}`, label: `${label} (broken${i ? ` ${i + 1}` : ""})`, group: g, glb: b.glb }] : []))];
+    const clips = (c?: { name: string }[]) => (c?.length ? { clips: c.map((x) => x.name) } : {});
+    return [{ id: d.id, label, group: g, glb: d.glb, ...clips(d.clips) }, ...(d.brokenStates ?? []).flatMap((b, i) => (b.glb ? [{ id: `${d.id}#${i + 1}`, label: `${label} (broken${i ? ` ${i + 1}` : ""})`, group: g, glb: b.glb, ...clips(b.clips) }] : []))];
   }).sort((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label)), () => []);
 }
 
