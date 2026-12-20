@@ -52,4 +52,4 @@ Demos, scenes, looks, mods and movies are in `mvm/`.
 
 The code is under the [MIT License](LICENSE). Game assets are not included: you extract them from your own client, and you shouldn't share them.
 
-`extract-data/` holds original server data the extractor needs. That data, and Point Blank itself, belong to Zepetto and are not covered by the MIT license. This project is not affiliated with Zepetto.
+Point Blank belongs to Zepetto and is not covered by the MIT license. This project is not affiliated with Zepetto.

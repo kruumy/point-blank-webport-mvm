@@ -185,7 +185,7 @@ Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a 
 
 ```sh
 npm run extract                                                                   # the base into public/assets, first
-node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --server extract-data --fallback Clients/PBCross
+node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --fallback Clients/PBCross
 npm run navgraph -- --all   # with PB_ASSETS=mvm/mods/pb324/assets PB_BASE_ASSETS=public/assets: the mod's own maps
 ```
 
