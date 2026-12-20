@@ -29,7 +29,7 @@ The Mods window works like resource packs:
 - The list is saved at once to `mvm/mods/load-order.json` (`{ "selected": [ids, top first] }`), on this machine only. It is read each time the page loads.
 - Before the list was first saved, every mod is selected, the last folder name on top.
 
-`mvm/` is git-ignored, so mods never reach the repository.
+Git keeps a mod's `mod.json`, `mod.js` and tools, never its `assets/` (game files; `.gitignore` lists the exceptions, such as moneyfx's own art). A fresh clone has the mods without their files until you make them: pb324 by the export in section 5, codanim and handgun-kick by their `tools/`. The load order stays on this machine.
 
 ## 2. Put files in `assets/`
 
@@ -175,6 +175,7 @@ What `mod.js` gets:
 | `onGame(cb)` | `cb(game)` runs with each Game the theater starts. A function `cb` returns runs when that Game ends: take out what you added to `game.scene` there |
 | `THREE` | the page's three.js. A mod's module cannot import `"three"`, and a copy of its own would not mix with the scene |
 | `pbLit(root)` | lights the meshes under `root` as the game lights a weapon on the floor (Point Blank's character shader, `InstancedMesh` included). Call `update(position, dt)` each frame for the map's light where it is, and `dispose()` when done |
+| `headgear(rule)` | how characters take head accessories (`equip/index.json`). `rule(chara, index)` returns that character's head: `attach` (node names, the first the model has), `piece(key)` (the GLB of an index entry on it, `{ file, at: [x, y, z, scale] }`, or `null` for none), and its default `helmet` and `mask` entries (`null` for none). Return `undefined` to leave the character to the mods below, and in the end to Cross's rule: an entry's `files[family]` on `HelmetPointDummy`. pb324's `mod.js` is an example |
 
 Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a lower one's. `mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the theater's own, with no stable API: a mod that uses it may break on any update.
 
@@ -188,4 +189,4 @@ node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/asset
 npm run navgraph -- --all   # with PB_ASSETS=mvm/mods/pb324/assets PB_BASE_ASSETS=public/assets: the mod's own maps
 ```
 
-The mod's folder must be empty before the export. `--fallback` takes the model packs V3.24 lacks from Cross. See the [pb-extract-tools guide](https://github.com/kruumy/pb-extract-tools-public/blob/main/docs/EXTRACTING.md#theater-mods) for what the export does.
+The export writes only into the mod's `assets/`, which must be empty: delete it first. `mod.json` and `mod.js` (V3.24's head accessories) beside it stay. `--fallback` takes the model packs V3.24 lacks from Cross. See the [pb-extract-tools guide](https://github.com/kruumy/pb-extract-tools-public/blob/main/docs/EXTRACTING.md#theater-mods) for what the export does.

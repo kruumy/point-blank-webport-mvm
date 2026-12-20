@@ -17,18 +17,69 @@ import type { HeadEquip } from "./actorEquip";
 export type { HeadEquip } from "./actorEquip";
 export { actorEquip, actorHasBeret, actorHasHelmet, actorHelmetDefense, actorHeadgearOn, noteActorEquip, noteBotEquip } from "./actorEquip";
 
-/** a GLB drawn on the head; at = [x, y, z, scale] on the attach node, absent = as exported */
-interface Piece { file: string; at?: [number, number, number, number] }
-/** files: one GLB per character family. fits: V3.24-layout items, by the chara's `fit` ("team:body", Equipment.pef
- *  Common._Transform per body) [INFERIDO: attach-local units, as the GLB content] */
-interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string>; fits?: Record<string, Piece> }
+/** a GLB drawn on the head (path under /assets/equip); at = [x, y, z, scale] on the attach node, absent = as exported */
+export interface HeadPiece { file: string; at?: [number, number, number, number] }
+interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string> }
+/** The merged equip/index.json. A mod may add fields of its own, which only its HeadRule reads. */
 export interface EquipIndex {
   attach: string;
-  /** helmet = the chara's default helmet entry; null = a costume character with its own head (none); absent = helmet_default. mask = its default
-   *  face item (V3.24 layout). family null = no item of the per-family kind fits it */
-  charas: Record<string, { family: string | null; helmet?: string | null; fit?: string; mask?: string | null }>;
+  /** family null = no entry's per-family GLB fits it. helmet = the chara's default helmet entry, null = none, absent = helmet_default */
+  charas: Record<string, { family: string | null; helmet?: string | null }>;
   entries: Record<string, EquipEntry>;
   items: Record<string, { key: string; slot: "head" | "face" | "beret"; name3?: string }>;
+}
+
+/** How one character's head takes accessories: the Cross rule (crossHead), or a mod's (ModApi.headgear). */
+export interface CharaHead {
+  /** the node the pieces hang on: the first of these names the model has */
+  attach: string[];
+  /** the GLB of an index entry on this head, null = the entry has none for it (not drawn) */
+  piece(key: string): HeadPiece | null;
+  /** the entries worn with no item: the default helmet (a hat or a mask takes it off) and the default mask; null = none */
+  helmet: string | null;
+  mask: string | null;
+}
+/** A mod's head rule: the head of `chara`, or undefined to leave it to the rules below (in the end the Cross one). */
+export type HeadRule = (chara: string, ix: EquipIndex) => CharaHead | undefined;
+
+const rules: HeadRule[] = [];
+/** ModApi.headgear: mods register bottom first, so the last rule is the top mod's and is asked first */
+export function addHeadRule(rule: HeadRule): void { rules.unshift(rule); }
+
+/** Cross: an entry's GLB for the chara's family, on HelmetPointDummy (a mod's index may name another attach node) */
+function crossHead(ix: EquipIndex, chara: string): CharaHead | null {
+  const ch = ix.charas[chara];
+  if (!ch) return null;
+  return {
+    attach: [ix.attach, "HelmetPointDummy"],
+    piece: (key) => { const file = ch.family ? ix.entries[key]?.files[ch.family] : undefined; return file ? { file } : null; },
+    helmet: ch.helmet === null ? null : ch.helmet ?? "helmet_default",
+    mask: null,
+  };
+}
+
+/** rules that threw once: said once, then skipped */
+const failed = new Set<HeadRule>();
+function ruleFailed(rule: HeadRule, chara: string, e: unknown): void {
+  if (!failed.has(rule)) console.error(`[equip] a mod's head rule failed on ${chara}, and is no longer asked`, e);
+  failed.add(rule);
+}
+
+function headOf(ix: EquipIndex, chara: string): CharaHead | null {
+  for (const rule of rules) {
+    if (failed.has(rule)) continue;
+    try {
+      const h = rule(chara, ix);
+      if (!h) continue;
+      // a mod's piece() runs later, in pick and hatChoices: a throw there is the rule's failure too, never the caller's
+      const piece = (key: string): HeadPiece | null => {
+        if (failed.has(rule)) return null;
+        try { return h.piece(key); } catch (e) { ruleFailed(rule, chara, e); return null; }
+      };
+      return { ...h, piece };
+    } catch (e) { ruleFailed(rule, chara, e); }
+  }
+  return crossHead(ix, chara);
 }
 
 const BASE = "/assets/equip";
@@ -42,68 +93,62 @@ export function loadEquipIndex(): Promise<EquipIndex | null> {
     .catch(() => null));
 }
 
-export interface HatChoice { itemId: number; slot: "head" | "beret"; label: string; /** the families and bodies (HatChoices.headOf) it has a fit for */ heads: string[] }
-export interface HatChoices { hats: HatChoice[]; familyOf: Record<string, string | null>; /** each chara's body and family */ headOf: Record<string, string[]> }
+export interface HatChoice { itemId: number; slot: "head" | "beret"; label: string }
+export interface HatChoices {
+  hats: HatChoice[];
+  /** null: a head no per-family GLB fits */
+  familyOf: Record<string, string | null>;
+  /** each chara's hats: the head and beret items its head has a GLB for (no entry: not in the index) */
+  wears: Record<string, Set<number>>;
+}
 
-/** Every head-slot and beret item the index can draw, by name, and each chara's family (theater hat picker): a hat is
- * drawn only on a head it has a fit for. */
+/** Every head-slot and beret item the index can draw, by name, each chara's family, and the hats each chara can wear
+ * (theater hat picker): a hat is drawn only on a head it has a GLB for. */
 export async function hatChoices(): Promise<HatChoices> {
   const ix = await loadEquipIndex();
-  if (!ix) return { hats: [], familyOf: {}, headOf: {} };
-  const hats = Object.entries(ix.items)
-    .filter(([, it]) => it.slot !== "face")
-    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " "), heads: Object.keys({ ...ix.entries[it.key]?.files, ...ix.entries[it.key]?.fits }) }))
+  if (!ix) return { hats: [], familyOf: {}, wears: {} };
+  const items = Object.entries(ix.items).filter(([, it]) => it.slot !== "face");
+  const hats = items
+    .map(([id, it]) => ({ itemId: +id, slot: it.slot as "head" | "beret", label: (it.name3 ?? it.key).replace(/_/g, " ") }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  const charas = Object.entries(ix.charas);
-  return {
-    hats,
-    familyOf: Object.fromEntries(charas.map(([k, c]) => [k, c.family])),
-    headOf: Object.fromEntries(charas.map(([k, c]) => [k, [c.fit, c.family].filter((x) => x != null)])),
-  };
+  const wears: HatChoices["wears"] = {};
+  for (const chara of Object.keys(ix.charas)) {
+    const h = headOf(ix, chara);
+    if (h) wears[chara] = new Set(items.filter(([, it]) => h.piece(it.key)).map(([id]) => +id));
+  }
+  return { hats, familyOf: Object.fromEntries(Object.entries(ix.charas).map(([k, c]) => [k, c.family])), wears };
 }
 
 export const equipKey = (e: HeadEquip | null | undefined): string => `${e?.head ?? 0}/${e?.face ?? 0}/${e?.beret ?? 0}${e?.ownHelmet === false ? "/bare" : ""}`;
 
-interface Picked { helmet: Piece | null; mask: Piece | null; head: Piece | null }
+interface Picked { attach: string[]; helmet: HeadPiece | null; mask: HeadPiece | null; head: HeadPiece | null }
 
 function pick(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): Picked | null {
-  const ch = ix.charas[charaName];
-  if (!ch) return null;
-  // the entry's GLB for this chara: its own body's fit, else its family's
-  const piece = (e: EquipEntry | undefined): Piece | null => {
-    const fit = ch.fit ? e?.fits?.[ch.fit] : undefined, file = ch.family ? e?.files[ch.family] : undefined;
-    return fit ?? (file ? { file } : null);
-  };
+  const h = headOf(ix, charaName);
+  if (!h) return null;
   const item = (id?: number) => {
     const it = id ? ix.items[String(id)] : undefined;
-    const e = it ? ix.entries[it.key] : undefined, p = piece(e);
+    const e = it ? ix.entries[it.key] : undefined, p = it ? h.piece(it.key) : null;
     return e && p ? { p, replacesHelmet: e.replacesHelmet } : null;
   };
   const beret = item(eq?.beret), head = item(eq?.head), face = item(eq?.face);
   const helmetSlot = beret ?? (head?.replacesHelmet ? head : null);
   const mask = face ?? (head && !head.replacesHelmet ? head : null);
   // a mask on the head takes the default hat off (it clipped through the mask); a beret / hat item stays
-  const own = ch.helmet === null || eq?.ownHelmet === false ? null : piece(ix.entries[ch.helmet ?? "helmet_default"] ?? ix.entries.helmet_default);
-  return { helmet: helmetSlot?.p ?? (mask ? null : own), mask: mask?.p ?? (ch.mask ? piece(ix.entries[ch.mask]) : null), head: head?.p ?? null };
+  const own = h.helmet === null || eq?.ownHelmet === false ? null : h.piece(ix.entries[h.helmet] ? h.helmet : "helmet_default");
+  return { attach: h.attach, helmet: helmetSlot?.p ?? (mask ? null : own), mask: mask?.p ?? (h.mask ? h.piece(h.mask) : null), head: head?.p ?? null };
 }
 
-/** The pieces drawn on `charaName` for `eq`, in attach order. Pure. */
-function headgearPieces(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): Piece[] {
-  const p = pick(ix, charaName, eq);
+/** The pieces drawn, in attach order. Pure. */
+function headgearPieces(p: Picked | null): HeadPiece[] {
   return [p?.helmet, p?.mask].filter((x) => x != null);
-}
-
-/** GLB paths (relative to /assets/equip) drawn on `charaName` for `eq`, in attach order. Pure. */
-export function headgearFiles(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): string[] {
-  return headgearPieces(ix, charaName, eq).map((p) => p.file);
 }
 
 /**
  * The GLB that pops off on HELMET PROTECTION: the equipped head item (class 7) when it is drawn on the character, else
  * the helmet-slot GLB (chara default helmet). null = nothing drawn to pop (a beret holds the slot and no head item shows). Pure.
  */
-export function helmetFile(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): string | null {
-  const p = pick(ix, charaName, eq);
+function poppedFile(p: Picked | null): string | null {
   if (!p) return null;
   if (p.head && (p.head === p.helmet || p.head === p.mask)) return p.head.file;
   return p.helmet?.file ?? null; // a beret holds the helmet slot: it pops off like a helmet on a headshot
@@ -161,14 +206,14 @@ function template(file: string): Promise<THREE.Group | null> {
 export async function attachHeadgear(model: THREE.Object3D, charaName: string, eq: HeadEquip | null | undefined): Promise<THREE.Object3D[]> {
   const ix = index ?? (await loadEquipIndex());
   if (!ix) return [];
-  // a whole-body character has only the dummy; a V3.24 part-built one always has the V3.24 layout's attach bone
-  const dummy = model.getObjectByName(ix.attach) ?? model.getObjectByName("HelmetPointDummy");
+  const p = pick(ix, charaName, eq);
+  const dummy = p?.attach.map((n) => model.getObjectByName(n)).find((o) => o);
   if (!dummy) return [];
-  const pieces = headgearPieces(ix, charaName, eq);
+  const pieces = headgearPieces(p);
   // userData.helmet marks the accessory CharVisual.setHelmet toggles (equipped and not popped off). The chara's own
   // default helmet is not an item: no Head item = no helmet roll (0x5425e0) and nothing to pop, so it stays on the head.
   // Without this gate a default character (parts[0] 0) spawned bare-headed: actorHeadgearOn() is false for it.
-  const helmet = eq?.head || eq?.beret ? helmetFile(ix, charaName, eq) : null;
+  const helmet = eq?.head || eq?.beret ? poppedFile(p) : null;
   const tpls = await Promise.all(pieces.map((p) => template(p.file)));
   const out: THREE.Object3D[] = [];
   for (const [i, t] of tpls.entries()) {
@@ -187,14 +232,15 @@ export async function attachHeadgear(model: THREE.Object3D, charaName: string, e
 export async function preloadHeadgear(charaName: string, eq: HeadEquip | null | undefined): Promise<THREE.Group[]> {
   const ix = index ?? (await loadEquipIndex());
   if (!ix) return [];
-  const files = new Set([...headgearFiles(ix, charaName, eq), helmetFile(ix, charaName, eq)].filter((f): f is string => !!f));
+  const p = pick(ix, charaName, eq);
+  const files = new Set([...headgearPieces(p).map((x) => x.file), poppedFile(p)].filter((f): f is string => !!f));
   return (await Promise.all([...files].map(template))).filter((g): g is THREE.Group => !!g);
 }
 
 /** A fresh copy of the helmet `charaName` wears with `eq` (the dropped helmet), null = none. */
 export async function loadHelmetModel(charaName: string, eq: HeadEquip | null | undefined): Promise<THREE.Object3D | null> {
   const ix = index ?? (await loadEquipIndex());
-  const file = ix ? helmetFile(ix, charaName, eq) : null;
+  const file = ix ? poppedFile(pick(ix, charaName, eq)) : null;
   const t = file ? await template(file) : null;
   return t ? t.clone(true) : null;
 }

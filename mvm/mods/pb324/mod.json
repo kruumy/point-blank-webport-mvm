@@ -1,0 +1,7 @@
+{
+  "name": "Point Blank V3.24 (TH)",
+  "version": "2026-12-15",
+  "author": "pbx extract --mod --fallback",
+  "description": "What Point Blank V3.24 (TH) adds to or changes in Point Blank Cross: maps, characters, weapons and their animations, sounds and icons.",
+  "client": "v324"
+}

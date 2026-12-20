@@ -35,4 +35,4 @@ Comment markers: `[INFERIDO]` = inferred, not confirmed in the client. `[RECRIAD
 
 ## Git
 
-Never commit game files, `Clients/`, `public/assets/`, `mvm/`, logs or secrets.
+Never commit game files, `Clients/`, `public/assets/`, `mvm/` (but a mod's `mod.json`, code and tools are committed; its `assets/` only where `.gitignore` allows, for art that is the mod's own), logs or secrets.

@@ -620,9 +620,10 @@ export class Theater {
   private outlineRoots: (THREE.Object3D | undefined)[] = [];
   private charas: { itemId: number; name: string; label: string }[] = [];
   private hats: HatChoice[] = [];
-  /** chars/index.json name -> the accessory family its head is (no entry: no hat fits it) */
+  /** chars/index.json name -> the hats its head has a GLB for (no entry: not in the equip index) */
+  private hatWears: HatChoices["wears"] = {};
+  /** chars/index.json name -> its accessory family (the model picker's groups) */
   private hatFam: HatChoices["familyOf"] = {};
-  private hatHeads: HatChoices["headOf"] = {};
   private weaponList: { itemId: number; label: string; group: string; slot: number }[] = [];
   private weaponDb: WeaponDb | null = null;
   private weaponNames = new Map<number, string>();
@@ -3700,10 +3701,10 @@ export class Theater {
         })], CHARA_ICON);
       return;
     }
-    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), heads = this.hatHeads[this.modelOf(a) ?? ""];
+    const hat = this.net.hatOf(id), worn = actorEquip(id), on = hat && (hat.head || hat.beret), wears = this.hatWears[this.modelOf(a) ?? ""];
     const rec = hat ? undefined : this.hats.find((h) => h.itemId === (worn?.head || worn?.beret))?.label;
     const set = (v: { head: number; beret: number } | null) => this.sceneEdit("Hat", [], () => this.net.setHat(id, v));
-    const rows = (slot: HatChoice["slot"]): PickRow[] => this.hats.filter((h) => h.slot === slot && (!heads || h.heads.some((x) => heads.includes(x))))
+    const rows = (slot: HatChoice["slot"]): PickRow[] => this.hats.filter((h) => h.slot === slot && (!wears || wears.has(h.itemId)))
       .map((h) => ({ label: h.label, on: on === h.itemId, icon: h.itemId, run: () => set({ head: slot === "head" ? h.itemId : 0, beret: slot === "beret" ? h.itemId : 0 }) }));
     this.picker(at, "hats", [{ key: "", title: "", rows: [{ label: rec ? `Recorded: ${rec}` : a.made ? "Default helmet" : "Recorded", on: !hat, run: () => set(null) },
       { label: "No hat", on: !!hat && !on, run: () => set({ head: 0, beret: 0 }) }] },
@@ -3716,11 +3717,10 @@ export class Theater {
     return this.charas.length ? charaNameFor(this.net.charaOf(a.id).chara, a.team) ?? undefined : undefined;
   }
 
-  /** some hat in the list has a fit for that model's head; undefined until the hat list loads */
+  /** some hat in the list has a GLB for that model's head; undefined until the hat list loads */
   private wearsHats(name: string | undefined): boolean | undefined {
     if (!this.hats.length) return undefined;
-    const heads = name ? this.hatHeads[name] : undefined;
-    return !!heads && this.hats.some((h) => h.heads.some((x) => heads.includes(x)));
+    return !!name && !!this.hatWears[name]?.size;
   }
 
   /** a searchable list as the menu (pickerHtml / wirePicker); `icon` = the box (px) the rows' item icons are drawn in */
@@ -4169,7 +4169,7 @@ export class Theater {
     const victims = this.net.roster().filter((r) => r.id !== id), choice = this.choice;
     const team = TEAM[a.team ? 1 : 0];
     if (!this.charas.length) void charaChoices().then((c) => { this.charas = c; if (c.length && this.tab === "scene") this.drawSide(); });
-    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h.hats; this.hatFam = h.familyOf; this.hatHeads = h.headOf; if (h.hats.length && this.tab === "scene") this.drawSide(); });
+    if (!this.hats.length) void hatChoices().then((h) => { this.hats = h.hats; this.hatFam = h.familyOf; this.hatWears = h.wears; if (h.hats.length && this.tab === "scene") this.drawSide(); });
     // the look: the whole demo's (the game sets it once a match), so no keys
     const nm = this.net.nameOf(id), ch = this.net.charaOf(id), hat = this.net.hatOf(id), worn = actorEquip(id);
     const modelName = this.charas.find((c) => c.itemId === ch.chara)?.label ?? (a.made ? "Team default" : "Recorded"), wears = this.wearsHats(this.modelOf(a));

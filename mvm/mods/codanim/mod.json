@@ -1,0 +1,6 @@
+{
+  "name": "CoD4 deaths",
+  "version": "1",
+  "author": "local",
+  "description": "The death animations of the Call of Duty 4 mod cod4-better-anims on the SWAT skeletons: 13 falls (shot in the legs, neck shots, topple, stumble, running falls back, left, right and forward, crouched flip, clutch chest and fetal). Its 21 files hold 13 motions; the rest are copies. Pick them by right-clicking a death on the theater's dope sheet. Made with tools/make_codanim.py."
+}

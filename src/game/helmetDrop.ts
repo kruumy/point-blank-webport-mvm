@@ -5,8 +5,8 @@ import { applyPbCharaLighting, createPbMtl, disposePbMtl, pbUniforms, type PbMtl
 import { WORLD_ONLY_QUERY } from "./types";
 
 /*
- * HELMET PROTECTION pop-off: the helmet the victim wears (its own equip GLB, public/assets/equip/<helmet>/<family>.glb,
- * charEquip.ts helmetFile) leaves HelmetPointDummy and falls to the floor, seen by everyone who sees the hit.
+ * HELMET PROTECTION pop-off: the helmet the victim wears (its own equip GLB, charEquip.ts loadHelmetModel)
+ * leaves its attach node (HelmetPointDummy) and falls to the floor, seen by everyone who sees the hit.
  * The exe hands the helmet to a PhysX body (not decoded here); [RECRIADO]: it starts at the helmet's world transform,
  * is knocked along the shot with a tumble, falls under gravity and bounces on the level collision (ray per step, like
  * drops.ts), then lies there until LIFE runs out.

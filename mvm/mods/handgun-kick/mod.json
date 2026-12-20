@@ -1,0 +1,6 @@
+{
+  "name": "Handgun kick",
+  "version": "1",
+  "author": "local",
+  "description": "Stronger third-person pistol recoil: the shared handgun shot (Colt45, Python, Desert Eagle, K5, MK23, P99, Taurus) plays the Black Pearl's wrist flick on the normal hold. Made with tools/make_handgun_kick.ts."
+}

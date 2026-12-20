@@ -6,6 +6,7 @@ import { installDomHooks } from "./assetBoot.ts";
 import * as THREE from "three";
 import type { ModReport } from "../scripts/mods.ts";
 import type { Game } from "./game/game.ts";
+import type { HeadRule } from "./game/charEquip.ts";
 
 export type { ModReport };
 
@@ -21,6 +22,9 @@ export interface ModApi {
   /** lights the meshes under `root` as the game lights a weapon on the floor (the PB character shader, instancing included):
    *  `update` each frame with where it is, for the map's light volume there; `dispose` frees the materials it made */
   pbLit(root: THREE.Object3D): { update(at: THREE.Vector3, dt: number): void; dispose(): void };
+  /** how characters take head accessories (equip/index.json): `rule(chara, index)` returns a chara's head (attach node, the GLB
+   *  of each entry on it, its default helmet and mask), or undefined to leave that chara to the mods below and then Cross */
+  headgear(rule: HeadRule): void;
 }
 
 const gameHooks: ((game: Game) => void | (() => void))[] = [];
@@ -72,13 +76,14 @@ export async function enableMods(): Promise<ModReport[]> {
   const mods = await listMods();
   for (const m of mods) if (m.error) console.warn(`[mods] ${m.id} not loaded: ${m.error}`);
   const on = mods.filter((m) => m.selected);
-  let pbLit: ModApi["pbLit"] | undefined;
+  let game: Pick<ModApi, "pbLit" | "headgear"> | undefined;
   for (const m of [...on].reverse()) {
     if (!m.code) continue;
     try {
-      pbLit ??= (await import("./render/pbLighting.ts")).pbLit; // not imported: this module goes first, ahead of anything that fetches as it loads
+      // not imported: this module goes first, ahead of anything that fetches as it loads
+      game ??= { pbLit: (await import("./render/pbLighting.ts")).pbLit, headgear: (await import("./game/charEquip.ts")).addHeadRule };
       const mod = (await import(/* @vite-ignore */ `/__mvm/mods/${encodeURIComponent(m.id)}/mod.js`)) as { default?: (api: ModApi) => unknown };
-      await mod.default?.({ mod: m, url: (p) => `/__mvm/assets/${p.replace(/^\/+/, "")}`, onGame: (cb) => { gameHooks.push(cb); }, THREE, pbLit });
+      await mod.default?.({ mod: m, url: (p) => `/__mvm/assets/${p.replace(/^\/+/, "")}`, onGame: (cb) => { gameHooks.push(cb); }, THREE, ...game });
     } catch (e) { console.error(`[mods] ${m.id}: mod.js failed`, e); }
   }
   console.info(`[mods] ${on.length ? on.map((m) => `${m.name} ${m.version}`.trim()).join(", ") : "none"}`);

@@ -7,8 +7,13 @@ node_modules/
 /Clients/
 /public/assets/
 
-# demos, scenes, looks, mods and renders (scripts/mvm-server.ts)
-/mvm/
+# demos, scenes, looks and renders (scripts/mvm-server.ts); of the mods, only their code and mod.json:
+# assets/ holds game files (moneyfx's are its own), load-order.json is this machine's
+/mvm/*
+!/mvm/mods/
+/mvm/mods/load-order.json
+/mvm/mods/*/assets/
+!/mvm/mods/moneyfx/assets/
 
 # local env, logs, database files
 .env
