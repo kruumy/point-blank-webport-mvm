@@ -4,7 +4,7 @@ import { LIT_TILES, pbLighting, pbSceneLights, pbUniforms as U } from "./pbLight
 import { FX_LAYER } from "./layers";
 
 // Shadow_Quality_Type -> map size: CGameFramework::setShadowQuality 0x51f510 / stage load 0x75b510
-export const SHADOW_SIZES = [0, 512, 1024, 2048] as const;
+export const SHADOW_SIZES = [0, 512, 1024, 2048, 4096, 8192] as const; // 4 / 5: [RECRIADO] past the exe's top tier
 /** [INFERIDO] the exe fits a LSPSM frustum (i3ShadowMap::CalcLSPSMShadowMatrix2) to the scene bound; an ortho box this big around the view stands in */
 const HALF = 18; // 36 m box: 3.5 cm texels at 1024, 1.8 cm at 2048
 const DEPTH = 160;
@@ -71,8 +71,9 @@ export function renderPbShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view
 
 function renderSunShadows(r: THREE.WebGLRenderer, scene: THREE.Scene, view: THREE.Camera): boolean {
   const half = pbShadowLook.box / 2, depth = Math.max(DEPTH, half * 3); // a wider box: a taller reach toward the sun too
-  // a wider box gets twice the texels, as far as the GPU goes
-  const size = Math.min((SHADOW_SIZES[getSettings().shadowQuality] ?? 0) * (half > HALF ? 2 : 1), r.capabilities.maxTextureSize);
+  // a wider box gets twice the texels, up to the top tier's map (past it a 16k RGBA map is 1 GB) and as far as the GPU goes
+  const base = SHADOW_SIZES[getSettings().shadowQuality] ?? 0;
+  const size = Math.min(base * (half > HALF ? 2 : 1), SHADOW_SIZES[SHADOW_SIZES.length - 1], r.capabilities.maxTextureSize);
   if (!size || !pbLighting()?.light || U.pbLightDir.value.y <= 0) { U.pbShadowOn.value = 0; return false; }
   if (rt?.width !== size) {
     rt?.dispose();
@@ -167,7 +168,9 @@ export function disposePbShadows(): void {
 // [RECRIADO] an atlas of LIT_TILES tiles, each the distance from its light (/ its range, packed) of what it sees: a spot one tile through
 // its cone, a point six, a cube face each. Every PB-shaded mesh casts (world, players, props), as the sun's look does with World casts on.
 
-const LIT_TILE = 512, LIT_ROW = 4;
+const LIT_ROW = 4;
+/** a tile's px: 512, doubled per quality tier past High, as far as the GPU goes */
+const litTile = (r: THREE.WebGLRenderer) => Math.min(512 << Math.max(0, getSettings().shadowQuality - 3), r.capabilities.maxTextureSize / LIT_ROW);
 let litRt: THREE.WebGLRenderTarget | null = null;
 const litCam = new THREE.PerspectiveCamera(90, 1, 0.05, 10);
 litCam.layers.set(LAYER);
@@ -252,8 +255,11 @@ function renderSceneLightShadows(r: THREE.WebGLRenderer, scene: THREE.Scene): bo
   let tile = 0;
   const want = lights.map((l) => { const n = l.cone > 0 ? 1 : 6; if (!l.shadow || tile + n > LIT_TILES) return -1; tile += n; return tile - n; });
   if (!tile) return false;
-  const size = LIT_TILE * LIT_ROW;
-  if (!litRt) litRt = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+  const LIT_TILE = litTile(r), size = LIT_TILE * LIT_ROW;
+  if (litRt?.width !== size) {
+    litRt?.dispose();
+    litRt = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+  }
   const meshes: THREE.Mesh[] = [];
   collectLit(scene, meshes);
   const mats = meshes.map((o) => o.material), dist = mats.map((m) => [m].flat().map(distFor));

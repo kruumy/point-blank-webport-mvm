@@ -68,8 +68,6 @@ class DdsTextureExt {
     const loaded = (this.parser.options as { path?: string }).path;
     const base = this.base ?? loaded;
     if (base === undefined || (this.base !== null && loaded !== undefined && loaded !== this.base)) return null;
-    // "Texturas leves" mirror (assetLod.ts): 256 px PNGs only, there is no .dds next to them: precedence = the low-texture option wins.
-    if (this.base === null && base.includes("/models_lod/")) return null;
     const json = this.parser.json as { textures?: { source?: number; name?: string }[]; images?: { uri?: string; name?: string }[] };
     const img = json.images?.[json.textures?.[index]?.source ?? -1];
     if (!img?.uri || !/\.png$/i.test(img.uri) || img.uri.startsWith("data:")) return null;
@@ -180,7 +178,7 @@ class DetailMapsExt {
   }
   afterRoot(gltf: { scene: THREE.Object3D }): null {
     const base = (this.parser.options as { path?: string }).path;
-    if (base === undefined || base.includes("/models_lod/")) return null; // "Texturas leves" mirror has no N/S maps
+    if (base === undefined) return null;
     const seen = new Set<THREE.Material>();
     gltf.scene.traverse((o) => {
       for (const m of [(o as THREE.Mesh).material].flat()) {

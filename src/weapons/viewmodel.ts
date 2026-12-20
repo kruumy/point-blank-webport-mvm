@@ -3,7 +3,6 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { registerModelCompressedTextures } from "../render/compressedTex";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import { loadLodFirst } from "../assetLod";
 import { jsonOnce } from "../jsonOnce";
 import type { Family, WeaponDef } from "./types";
 import { BAREFIST_ID, createWeaponModel, type WeaponModelInstance } from "./worldModel";
@@ -109,9 +108,9 @@ function loadArms(): Promise<ArmsAsset | null> {
     }
     try {
       const loader = registerModelCompressedTextures(new GLTFLoader());
-      const gltf = await loadLodFirst(loader, url);
+      const gltf = await loader.loadAsync(url);
       let clips = gltf.animations;
-      if (!clips.length && clipsUrl) clips = (await loadLodFirst(loader, clipsUrl).catch(() => null))?.animations ?? [];
+      if (!clips.length && clipsUrl) clips = (await loader.loadAsync(clipsUrl).catch(() => null))?.animations ?? [];
       if (!clips.length) return null; // no 1PV animation -> weapon-only / procedural
       console.info(`[viewmodel] arms ${url} (${clips.length} clips${clipsUrl ? ` from ${clipsUrl}` : ""})`);
       return { scene: gltf.scene, clips, anim1pv };

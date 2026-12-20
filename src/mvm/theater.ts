@@ -35,7 +35,7 @@ import { WeaponDb } from "../weapons/data";
 import { loadWeaponModelIndex } from "../weapons/worldModel";
 import { esc, hexRgb, rgbHex } from "../ui/html";
 import { iconOf, loadCrossIcons, paintRect } from "../ui/icons";
-import { brightnessFactor, crosshairIndex, type GameSettings } from "../gameplay/settings";
+import { brightnessFactor, crosshairIndex } from "../gameplay/settings";
 import { openModsPanel } from "./modsPanel";
 import { showSettings } from "./settingsPanel";
 import { AO_SMOOTH_MAX, aoOn } from "./lookFx";
@@ -149,11 +149,6 @@ const icon = (k: keyof typeof ICON, size = 14) =>
 const TEAM = [{ name: "Red", color: "#d33a2c" }, { name: "Blue", color: "#2c6fd3" }];
 /** the scene's objects (scene.ts ActorKind) as the Scene tab lists them */
 const KIND: Record<ActorKind, { label: string; color: string }> = { prop: { label: "Prop", color: "#9aa3ad" }, light: { label: "Light", color: "#f0d860" }, fx: { label: "FX", color: "#f07a30" } };
-/** [RECRIADO] best graphics while the theater is open (never saved); Rim Light and antialias off by user choice */
-export const THEATER_GRAPHICS: Partial<GameSettings> = {
-  shadowQuality: 3, dynamicLight: true, normalMap: true, specularMap: true, reflection: true, rimLight: false, ibl: true, anisotropic: true,
-  antialias: false, dynamicRes: false,
-};
 
 const FREE_SPEED = 6; // m/s
 const LOOK = 0.0025; // rad per mouse px at 70 deg

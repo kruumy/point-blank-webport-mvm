@@ -111,10 +111,9 @@ function mergedJson(rel: string, files: string[]): string | null {
 const patchTarget = (rel: string): string => rel.replace(/\.patch\.glb$/i, ".glb");
 
 /** a GLB's layers: the last whole copy (base or mod), then the patches of the mods after it, in order. A patch with no
- *  copy below it is left out. A 256 px texture mirror (src/assetLod.ts, "<kind>/models_lod/<file>") takes the patches of
- *  the file it mirrors */
+ *  copy below it is left out */
 function glbLayers(rel: string): string[] {
-  const patch = rel.replace(/^(chars|weapons)[\\/]models_lod(?=[\\/])/i, "$1").replace(/\.glb$/i, ".patch.glb");
+  const patch = rel.replace(/\.glb$/i, ".patch.glb");
   let out: string[] = [];
   for (const r of [BASE, ...active().map((m) => m.assets)]) {
     const whole = fileIn(r, rel), p = r === BASE ? null : fileIn(r, patch);

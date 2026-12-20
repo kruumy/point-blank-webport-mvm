@@ -8,12 +8,12 @@ import { Input } from "./game/input";
 import { PB_KEYS } from "./game/keymap";
 import { preloadMatch } from "./game/matchPreload";
 import { loadGameData } from "./gameData";
-import { brightnessFactor, getSettings, onSettings, pixelRatioFor, setSettingsOverride, type GameSettings } from "./gameplay/settings";
+import { brightnessFactor, getSettings, onSettings, pixelRatioFor, type GameSettings } from "./gameplay/settings";
 import { lockPointer } from "./lockPointer";
 import { DemoRecorder, loadDemo } from "./mvm/demo";
 import { DemoNet } from "./mvm/demoNet";
 import { installFullscreen } from "./mvm/fullscreen";
-import { THEATER_GRAPHICS, Theater, pickDemo, type BotMatch } from "./mvm/theater";
+import { Theater, pickDemo, type BotMatch } from "./mvm/theater";
 import { buildRealLevel } from "./realLevel";
 import { setCompressedTextureSupport } from "./render/compressedTex";
 import { FX_LAYER } from "./render/layers";
@@ -137,7 +137,6 @@ function pausePanel(map: string): string {
 async function run(play: Play): Promise<void> {
   blocker.classList.remove("hidden");
   const ld = showLoading(blocker, `Loading ${MAP_LABELS[play.map] ?? play.map}…`, MATCH_STEPS);
-  if (play.kind === "demo") setSettingsOverride(THEATER_GRAPHICS); // before prepare's renderer: its antialias is read at creation
   const { renderer, scene, camera, world, level } = await prepare(play, ld).catch((e: unknown) => { ld.close(); throw e; });
   const ac = new AbortController(), { signal } = ac, offs: (() => void)[] = [];
   let leave!: () => void;
@@ -269,7 +268,5 @@ for (;;) {
   } catch (e) {
     console.error("[theater]", e);
     window.alert(`It stopped: ${String(e)}`);
-  } finally {
-    setSettingsOverride(null);
   }
 }

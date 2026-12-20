@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { registerModelCompressedTextures } from "../render/compressedTex";
-import { loadLodFirst } from "../assetLod";
 import { jsonOnce } from "../jsonOnce";
 import { isServerThrowable, pack2017Id, throwableBaseId } from "./throwables";
 import type { Family } from "./types";
@@ -178,7 +177,7 @@ function loadGlb(entry: WeaponModelEntry): Promise<THREE.Group | null> {
     // ponytail: LRU without dispose (live instances keep their meshes; an evicted unreferenced model is left to GC),
     // bounds what the cache keeps resident while paging 700+ weapons
     if (glbCache.size >= 64) glbCache.delete(glbCache.keys().next().value!);
-    p = loadLodFirst(loader, `${BASE}/models/${entry.file}`)
+    p = loader.loadAsync(`${BASE}/models/${entry.file}`)
       .then((gltf) => {
         // strip AxisRotate: keep its children (i3 space, grip at origin)
         const axis = gltf.scene.children.length === 1 && !(gltf.scene.children[0] as THREE.Mesh).isMesh ? gltf.scene.children[0] : gltf.scene;

@@ -4,7 +4,6 @@ import { registerModelCompressedTextures } from "../render/compressedTex";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { assetExists } from "../assetProbe";
 import { jsonOnce } from "../jsonOnce";
-import { loadLodFirst } from "../assetLod";
 import type { Family } from "../weapons/types";
 import { createWeaponModel, weaponDualFire, weaponFamily } from "../weapons/worldModel";
 import { setC4Lcd } from "../weapons/c4Lcd";
@@ -183,7 +182,7 @@ export function preloadCharacters(): Promise<void> {
       let p = clipCache.get(name);
       if (!p) {
         const e = list.find((c) => c.name === name);
-        p = loadLodFirst(loader, `/assets/chars/${e?.model ?? `${name}/model.glb`}`).then((g) => g.animations, () => []);
+        p = loader.loadAsync(`/assets/chars/${e?.model ?? `${name}/model.glb`}`).then((g) => g.animations, () => []);
         clipCache.set(name, p);
       }
       return p;
@@ -196,7 +195,7 @@ export function preloadCharacters(): Promise<void> {
         p = (async () => {
           if (!(await assetExists(url))) return null;
           try {
-            const gltf = await loadLodFirst(loader, url);
+            const gltf = await loader.loadAsync(url);
             const scene = gltf.scene;
             let clips = gltf.animations;
             if (!clips.length && entry?.clipsFrom && entry.clipsFrom !== name) clips = await clipsOf(entry.clipsFrom);

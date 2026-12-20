@@ -9,7 +9,7 @@ export { MOUSE_SENS_MAX, MOUSE_SENS_MIN, MOUSE_SENS_STEP };
 
 export const RENDER_SCALES = ["70", "100", "native", "150", "200"] as const;
 export type RenderScale = (typeof RENDER_SCALES)[number];
-export const SHADOW_QUALITIES = [0, 1, 2, 3] as const;
+export const SHADOW_QUALITIES = [0, 1, 2, 3, 4, 5] as const;
 export type ShadowQuality = (typeof SHADOW_QUALITIES)[number];
 
 export interface GameSettings {
@@ -28,8 +28,6 @@ export interface GameSettings {
   /** Option > Game "Exibir sangue" (STR_POPUP_DISPLAY_BLOOD): hit blood effect on / off */
   showBlood: boolean;
   sfxOn: boolean;
-  /** Vídeo > "Texturas leves" [RECRIADO]: characters / weapons from the 256 px `models_lod` mirror (~10x less download); read when a model is first loaded */
-  lowTextures: boolean;
   /** Vídeo > "Escala de renderização" [RECRIADO], live: see pixelRatioFor */
   renderScale: RenderScale;
   /** Vídeo / Gráficos > "Resolução dinâmica" [RECRIADO], live: the pixel ratio steps down (to ~70% of the renderScale) while the frame time misses the monitor's refresh, back up when it fits (main.ts) */
@@ -49,7 +47,7 @@ export interface GameSettings {
   ibl: boolean;
   /** Filtro anisotrópico (Tri-Linear): 16x anisotropy on every texture */
   anisotropic: boolean;
-  /** "Efeitos de sombra" (env Shadow_Quality_Type, opCapacityShadow combo), live: 0 off, 1 / 2 / 3 = 512 / 1024 / 2048 px map (render/pbShadow.ts) */
+  /** "Efeitos de sombra" (env Shadow_Quality_Type, opCapacityShadow combo), live: 0 off, 1 / 2 / 3 = 512 / 1024 / 2048 px map; 4 / 5 = 4096 / 8192 [RECRIADO] (render/pbShadow.ts) */
   shadowQuality: ShadowQuality;
   /** "Iluminação dinâmica" (env Enable_DynamicLight, opCapacityLight): the muzzle point light of every shot (render/pbLighting.ts) */
   dynamicLight: boolean;
@@ -70,15 +68,12 @@ export const pixelRatioFor = (s: Pick<GameSettings, "renderScale">, dpr: number,
 /** sfxVolume 100 / bgmVolume 60 = the account defaults of the server */
 export const DEFAULT_SETTINGS: GameSettings = {
   sensitivity: MOUSE_SENS_DEFAULT, invertMouse: false, sfxVolume: 100, brightness: 50, fov: PB_FPS_CAMERA.fov, aimSensitivity: 50, showBlood: true,
-  sfxOn: true, lowTextures: false, renderScale: "100", dynamicRes: true, antialias: true,
-  normalMap: true, specularMap: true, reflection: true, rimLight: false, ibl: true, anisotropic: true, shadowQuality: 2, dynamicLight: true, ragdoll: false, // new players: every Gráficos effect on except Rim Light and the ragdoll (user choice: the ragdoll lagged, 2026-10-12)
+  sfxOn: true, renderScale: "100", dynamicRes: false, antialias: false,
+  normalMap: true, specularMap: true, reflection: true, rimLight: false, ibl: true, anisotropic: true, shadowQuality: 5, dynamicLight: true, ragdoll: false, // new players: best graphics, with Rim Light, antialias and the ragdoll off (user choice: the ragdoll lagged, 2026-10-12)
 };
 const KEY = "pb.settings";
 
-/** what the player saved; `current` is it with the override on top */
-let saved: GameSettings = load();
-let override: Partial<GameSettings> | null = null;
-let current: GameSettings = saved;
+let current: GameSettings = load();
 const listeners = new Set<(s: GameSettings) => void>();
 
 /** exe 0x4cec2a: a stored value outside 0.10..1.20 falls back to the 0.5 default */
@@ -93,7 +88,8 @@ function load(): GameSettings {
     const saved = JSON.parse(raw) as Partial<GameSettings>;
     if (saved.renderScale !== undefined && !RENDER_SCALES.includes(saved.renderScale)) delete saved.renderScale;
     if (saved.shadowQuality !== undefined && !SHADOW_QUALITIES.includes(saved.shadowQuality)) delete saved.shadowQuality;
-    const s = { ...DEFAULT_SETTINGS, ...saved };
+    const known = Object.entries(saved).filter(([k, v]) => k in DEFAULT_SETTINGS && v !== undefined); // dropped options leave the save
+    const s: GameSettings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(known) };
     s.sensitivity = sensOk(s.sensitivity);
     return s;
   } catch { return { ...DEFAULT_SETTINGS }; }
@@ -103,17 +99,8 @@ export function getSettings(): GameSettings { return current; }
 
 export function saveSettings(s: GameSettings): void {
   const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
-  const kept = override ? Object.fromEntries(Object.keys(override).map((k) => [k, saved[k as keyof GameSettings]])) : {}; // overridden keys keep the saved value
-  saved = { ...s, ...kept, sensitivity: sensOk(s.sensitivity), sfxVolume: clamp(s.sfxVolume), brightness: clamp(s.brightness) };
-  try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* storage blocked: still applies this session */ }
-  current = { ...saved, ...override };
-  for (const l of listeners) l(current);
-}
-
-/** Settings applied on top of the saved ones for a while (the theater's best graphics), never saved; null = back to the saved ones. */
-export function setSettingsOverride(o: Partial<GameSettings> | null): void {
-  override = o;
-  current = { ...saved, ...o };
+  current = { ...s, sensitivity: sensOk(s.sensitivity), sfxVolume: clamp(s.sfxVolume), brightness: clamp(s.brightness) };
+  try { localStorage.setItem(KEY, JSON.stringify(current)); } catch { /* storage blocked: still applies this session */ }
   for (const l of listeners) l(current);
 }
 
@@ -154,13 +141,14 @@ export function setCrosshairIndex(i: number | null): void {
 
 // ---- crosshair type (the popup's Mira radios): the exe keeps the class name ("Crosshair_Cross" default, 0x4cd40a), so do we
 const CROSSHAIR_TYPE_KEY = "pb.crosshairType";
+export const CROSSHAIR_TYPE_DEFAULT: CrosshairType = "Crosshair_Cross";
 const typeListeners = new Set<(t: CrosshairType) => void>();
 
 export function crosshairType(): CrosshairType {
   try {
     const v = typeof localStorage !== "undefined" ? localStorage.getItem(CROSSHAIR_TYPE_KEY) : null;
-    return CROSSHAIR_TYPES.find((t) => t === v) ?? "Crosshair_Cross";
-  } catch { return "Crosshair_Cross"; }
+    return CROSSHAIR_TYPES.find((t) => t === v) ?? CROSSHAIR_TYPE_DEFAULT;
+  } catch { return CROSSHAIR_TYPE_DEFAULT; }
 }
 
 export function setCrosshairType(t: CrosshairType): void {
