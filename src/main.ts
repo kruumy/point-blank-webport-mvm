@@ -1,5 +1,5 @@
 // The app: mods and game data in, then the theater menu (mvm/theater.ts pickDemo) -> a demo or a bot match -> the menu again.
-import { enableMods, runGameHooks } from "./mods"; // first: its overlay has to be on before another module fetches
+import { enableMods, endGameHooks, runGameHooks } from "./mods"; // first: its overlay has to be on before another module fetches
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { AssetPaths, CurrentMap, MAP_LABELS, loadMapIndex, setCurrentMap } from "./config";
@@ -214,6 +214,7 @@ async function run(play: Play): Promise<void> {
   } finally {
     ld.close(); // a failed load: its last state stays under the alert
     cancelAnimationFrame(raf);
+    endGameHooks(); // the mods take out what they added while the scene is whole
     theater?.dispose();
     for (const off of offs) off();
     ac.abort();

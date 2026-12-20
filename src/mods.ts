@@ -3,6 +3,7 @@
 // first: some modules fetch as they load (game/charGender.ts), and jsonOnce would keep the Cross copy for the whole page.
 import { installFetchHooks, setAssetOverlay } from "./assetMap.ts";
 import { installDomHooks } from "./assetBoot.ts";
+import * as THREE from "three";
 import type { ModReport } from "../scripts/mods.ts";
 import type { Game } from "./game/game.ts";
 
@@ -13,16 +14,31 @@ export interface ModApi {
   mod: ModReport;
   /** URL of a file of the overlay, e.g. url("chars/index.json") */
   url(path: string): string;
-  /** called with each Game the page starts (a demo, a bot match) once it exists */
-  onGame(cb: (game: Game) => void): void;
+  /** called with each Game the page starts (a demo, a bot match) once it exists; a function it returns runs when that Game ends */
+  onGame(cb: (game: Game) => void | (() => void)): void;
+  /** the page's three.js: a mod's module cannot import "three" itself, and a second copy would not mix with the scene */
+  THREE: typeof THREE;
+  /** lights the meshes under `root` as the game lights a weapon on the floor (the PB character shader, instancing included):
+   *  `update` each frame with where it is, for the map's light volume there; `dispose` frees the materials it made */
+  pbLit(root: THREE.Object3D): { update(at: THREE.Vector3, dt: number): void; dispose(): void };
 }
 
-const gameHooks: ((game: Game) => void)[] = [];
+const gameHooks: ((game: Game) => void | (() => void))[] = [];
+let gameEnds: (() => void)[] = [];
 
 /** main.ts: the mods' onGame callbacks; a failing one is logged, the game goes on */
 export function runGameHooks(game: Game): void {
   for (const cb of gameHooks) {
-    try { cb(game); } catch (e) { console.error("[mods] onGame failed", e); }
+    try { const end = cb(game); if (typeof end === "function") gameEnds.push(end); } catch (e) { console.error("[mods] onGame failed", e); }
+  }
+}
+
+/** main.ts, before the Game is disposed: what the mods' onGame callbacks returned */
+export function endGameHooks(): void {
+  const ends = gameEnds;
+  gameEnds = [];
+  for (const end of ends.reverse()) { // the last set up goes first: a higher mod may build on a lower one's
+    try { end(); } catch (e) { console.error("[mods] onGame cleanup failed", e); }
   }
 }
 
@@ -56,11 +72,13 @@ export async function enableMods(): Promise<ModReport[]> {
   const mods = await listMods();
   for (const m of mods) if (m.error) console.warn(`[mods] ${m.id} not loaded: ${m.error}`);
   const on = mods.filter((m) => m.selected);
+  let pbLit: ModApi["pbLit"] | undefined;
   for (const m of [...on].reverse()) {
     if (!m.code) continue;
     try {
+      pbLit ??= (await import("./render/pbLighting.ts")).pbLit; // not imported: this module goes first, ahead of anything that fetches as it loads
       const mod = (await import(/* @vite-ignore */ `/__mvm/mods/${encodeURIComponent(m.id)}/mod.js`)) as { default?: (api: ModApi) => unknown };
-      await mod.default?.({ mod: m, url: (p) => `/__mvm/assets/${p.replace(/^\/+/, "")}`, onGame: (cb) => { gameHooks.push(cb); } });
+      await mod.default?.({ mod: m, url: (p) => `/__mvm/assets/${p.replace(/^\/+/, "")}`, onGame: (cb) => { gameHooks.push(cb); }, THREE, pbLit });
     } catch (e) { console.error(`[mods] ${m.id}: mod.js failed`, e); }
   }
   console.info(`[mods] ${on.length ? on.map((m) => `${m.name} ${m.version}`.trim()).join(", ") : "none"}`);

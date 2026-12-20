@@ -166,6 +166,16 @@ export default ({ mod, url, onGame }) => {
 };
 ```
 
+What `mod.js` gets:
+
+| Field | What it is |
+|---|---|
+| `mod` | its own entry of the Mods list (`id`, `name`, `version` ...) |
+| `url(path)` | the URL of a file of the overlay, such as `url("maps/index.json")`; a mod's own files sit in its `assets/` like any other |
+| `onGame(cb)` | `cb(game)` runs with each Game the theater starts. A function `cb` returns runs when that Game ends: take out what you added to `game.scene` there |
+| `THREE` | the page's three.js. A mod's module cannot import `"three"`, and a copy of its own would not mix with the scene |
+| `pbLit(root)` | lights the meshes under `root` as the game lights a weapon on the floor (Point Blank's character shader, `InstancedMesh` included). Call `update(position, dt)` each frame for the map's light where it is, and `dispose()` when done |
+
 Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a lower one's. `mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the theater's own, with no stable API: a mod that uses it may break on any update.
 
 ## 5. A mod from another Point Blank client

@@ -512,7 +512,11 @@ void main() {
   #include <begin_vertex>
   #include <project_vertex>
   vPbFogDepth = -mvPosition.z; // table fog: view-space depth (W-friendly projection)
-  vPbWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vec4 pbLocal = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  pbLocal = instanceMatrix * pbLocal; // project_vertex applies it to the rest
+  #endif
+  vPbWorldPos = (modelMatrix * pbLocal).xyz;
   vPbShadow = pbShadowMatrix * vec4(vPbWorldPos, 1.0);
 }`;
 
@@ -578,7 +582,11 @@ void main() {
   #include <skinning_vertex>
   #include <project_vertex>
   vPbNormal = inverseTransformDirection(transformedNormal, viewMatrix); // vs_1_1: normalised per vertex
-  vPbWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vec4 pbLocal = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  pbLocal = instanceMatrix * pbLocal; // project_vertex and defaultnormal_vertex apply it to the rest
+  #endif
+  vPbWorldPos = (modelMatrix * pbLocal).xyz;
   vPbShadow = pbShadowMatrix * vec4(vPbWorldPos, 1.0);
   vPbFogDepth = -mvPosition.z;
 }`;
@@ -782,7 +790,11 @@ void main() {
   #include <begin_vertex>
   #include <project_vertex>
   vPbFogDepth = -mvPosition.z;
-  vPbWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vec4 pbLocal = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  pbLocal = instanceMatrix * pbLocal; // project_vertex applies it to the rest
+  #endif
+  vPbWorldPos = (modelMatrix * pbLocal).xyz;
   vPbShadow = pbShadowMatrix * vec4(vPbWorldPos, 1.0);
 }`;
 
@@ -996,6 +1008,12 @@ export function applyPbCharaLighting(root: THREE.Object3D, mtl: PbMtl, fog?: { v
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(conv) : conv(mesh.material);
   });
   return [...done.values()]; // the materials made here (owned by the caller), not the kept PB ones
+}
+
+/** A PbMtl of its own for the meshes under `root`, lit as a weapon on the floor: `update` each frame with where it is; `dispose` frees what it made */
+export function pbLit(root: THREE.Object3D): { update(at: THREE.Vector3, dt: number): void; dispose(): void } {
+  const mtl = createPbMtl(), mats = applyPbCharaLighting(root, mtl, U.pbFogPlayers);
+  return { update: (at, dt) => mtl.update(at, dt), dispose: () => { disposePbMtl(mtl); for (const m of mats) m.dispose(); } };
 }
 
 // ---- light volume (i3World LightVolumeCollision, <Map>_Light.i3s) --------------------------------------------------

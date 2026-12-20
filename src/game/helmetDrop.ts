@@ -29,6 +29,7 @@ interface Falling {
   t: number;
   bounces: number;
   mtl: PbMtl;
+  mats: THREE.Material[];
 }
 
 export interface HelmetSource {
@@ -59,12 +60,13 @@ export class HelmetDrops {
       t: 0,
       bounces: 0,
       mtl: createPbMtl(),
+      mats: [],
     };
     this.scene.add(root);
     this.live.add(f);
     void loadHelmetModel(src.charaName, src.equip).then((m) => {
       if (!m || !this.live.has(f)) return;
-      applyPbCharaLighting(m, f.mtl, pbUniforms.pbFogPlayers);
+      f.mats = applyPbCharaLighting(m, f.mtl, pbUniforms.pbFogPlayers);
       root.add(m);
     });
   }
@@ -111,6 +113,7 @@ export class HelmetDrops {
 
   private remove(f: Falling): void {
     f.root.removeFromParent();
+    for (const m of f.mats) m.dispose();
     disposePbMtl(f.mtl);
     this.live.delete(f);
   }
