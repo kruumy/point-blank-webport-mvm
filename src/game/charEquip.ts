@@ -19,6 +19,10 @@ export { actorEquip, actorHasBeret, actorHasHelmet, actorHelmetDefense, actorHea
 
 /** a GLB drawn on the head (path under /assets/equip); at = [x, y, z, scale] on the attach node, absent = as exported */
 export interface HeadPiece { file: string; at?: [number, number, number, number] }
+/** What takes the place of the model's own head: its meshes whose material name `hides` accepts are not drawn; `file` = the
+ *  skinned head GLB drawn instead (path under /assets/equip, bones by the model's names), null = none (the item is the head).
+ *  `bone`: only what that bone and those under it move changes place, for a model whose head mesh goes on into the neck and chest */
+export interface HeadSwap { hides(material: string): boolean; file: string | null; bone?: string }
 interface EquipEntry { cat: string; replacesHelmet: boolean; files: Record<string, string> }
 /** The merged equip/index.json. A mod may add fields of its own, which only its HeadRule reads. */
 export interface EquipIndex {
@@ -38,6 +42,10 @@ export interface CharaHead {
   /** the entries worn with no item: the default helmet (a hat or a mask takes it off) and the default mask; null = none */
   helmet: string | null;
   mask: string | null;
+  /** the head under the entry in the helmet slot (null = nothing there), undefined = the model's own */
+  under?(key: string | null): HeadSwap | undefined;
+  /** the entry in the helmet slot hides the mask */
+  hidesMask?(key: string): boolean;
 }
 /** A mod's head rule: the head of `chara`, or undefined to leave it to the rules below (in the end the Cross one). */
 export type HeadRule = (chara: string, ix: EquipIndex) => CharaHead | undefined;
@@ -71,12 +79,12 @@ function headOf(ix: EquipIndex, chara: string): CharaHead | null {
     try {
       const h = rule(chara, ix);
       if (!h) continue;
-      // a mod's piece() runs later, in pick and hatChoices: a throw there is the rule's failure too, never the caller's
-      const piece = (key: string): HeadPiece | null => {
-        if (failed.has(rule)) return null;
-        try { return h.piece(key); } catch (e) { ruleFailed(rule, chara, e); return null; }
+      // a mod's functions run later, in pick and hatChoices: a throw there is the rule's failure too, never the caller's
+      const guard = <R>(run: () => R, none: R): R => {
+        if (failed.has(rule)) return none;
+        try { return run(); } catch (e) { ruleFailed(rule, chara, e); return none; }
       };
-      return { ...h, piece };
+      return { ...h, piece: (key) => guard(() => h.piece(key), null), under: (key) => guard(() => h.under?.(key), undefined), hidesMask: (key) => guard(() => !!h.hidesMask?.(key), false) };
     } catch (e) { ruleFailed(rule, chara, e); }
   }
   return crossHead(ix, chara);
@@ -121,7 +129,8 @@ export async function hatChoices(): Promise<HatChoices> {
 
 export const equipKey = (e: HeadEquip | null | undefined): string => `${e?.head ?? 0}/${e?.face ?? 0}/${e?.beret ?? 0}${e?.ownHelmet === false ? "/bare" : ""}`;
 
-interface Picked { attach: string[]; helmet: HeadPiece | null; mask: HeadPiece | null; head: HeadPiece | null }
+/** bare, bareMask = the head and the mask once the equipped item popped off (bareMask: only one that item hides) */
+interface Picked { attach: string[]; helmet: HeadPiece | null; mask: HeadPiece | null; head: HeadPiece | null; under?: HeadSwap; bare?: HeadSwap; bareMask: HeadPiece | null }
 
 function pick(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefined): Picked | null {
   const h = headOf(ix, charaName);
@@ -129,14 +138,17 @@ function pick(ix: EquipIndex, charaName: string, eq: HeadEquip | null | undefine
   const item = (id?: number) => {
     const it = id ? ix.items[String(id)] : undefined;
     const e = it ? ix.entries[it.key] : undefined, p = it ? h.piece(it.key) : null;
-    return e && p ? { p, replacesHelmet: e.replacesHelmet } : null;
+    return e && p ? { key: it!.key, p, replacesHelmet: e.replacesHelmet } : null;
   };
   const beret = item(eq?.beret), head = item(eq?.head), face = item(eq?.face);
   const helmetSlot = beret ?? (head?.replacesHelmet ? head : null);
   const mask = face ?? (head && !head.replacesHelmet ? head : null);
   // a mask on the head takes the default hat off (it clipped through the mask); a beret / hat item stays
-  const own = h.helmet === null || eq?.ownHelmet === false ? null : h.piece(ix.entries[h.helmet] ? h.helmet : "helmet_default");
-  return { attach: h.attach, helmet: helmetSlot?.p ?? (mask ? null : own), mask: mask?.p ?? (h.mask ? h.piece(h.mask) : null), head: head?.p ?? null };
+  const ownKey = h.helmet === null || eq?.ownHelmet === false || mask ? null : ix.entries[h.helmet] ? h.helmet : "helmet_default";
+  const own = ownKey ? h.piece(ownKey) : null;
+  const key = helmetSlot?.key ?? (own ? ownKey : null), face0 = mask?.p ?? (h.mask ? h.piece(h.mask) : null);
+  const hidden = !!key && !!h.hidesMask?.(key);
+  return { attach: h.attach, helmet: helmetSlot?.p ?? own, under: h.under?.(key), bare: h.under?.(null), mask: hidden ? null : face0, bareMask: hidden ? face0 : null, head: head?.p ?? null };
 }
 
 /** The pieces drawn, in attach order. Pure. */
@@ -198,23 +210,99 @@ function template(file: string): Promise<THREE.Group | null> {
   return p;
 }
 
+const cuts = new WeakMap<THREE.BufferGeometry, Map<string, THREE.BufferGeometry>>();
+/** `m`'s geometry cut down to the triangles `bone` and its children move (`inside`: every corner mostly theirs), or to the others */
+function cutAt(m: THREE.SkinnedMesh, bone: string, inside: boolean): THREE.BufferGeometry {
+  const src = m.geometry, key = `${bone}|${inside}`;
+  let made = cuts.get(src);
+  if (!made) cuts.set(src, (made = new Map()));
+  let g = made.get(key);
+  if (g) return g;
+  const under = new Set<number>();
+  m.skeleton.bones.forEach((b, i) => { for (let o: THREE.Object3D | null = b; o; o = o.parent) if (o.name === bone) { under.add(i); break; } });
+  const ji = src.getAttribute("skinIndex"), jw = src.getAttribute("skinWeight"), idx = src.index, out: number[] = [];
+  const moved = (v: number) => { let w = 0; for (let k = 0; k < 4; k++) if (under.has(ji.getComponent(v, k))) w += jw.getComponent(v, k); return w > 0.5; };
+  for (let i = 0, n = idx ? idx.count : ji.count; i + 2 < n; i += 3) {
+    const t = [i, i + 1, i + 2].map((k) => (idx ? idx.getX(k) : k));
+    if (t.every(moved) === inside) out.push(...t);
+  }
+  g = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(src.attributes)) g.setAttribute(name, a);
+  g.setIndex(out);
+  made.set(key, g);
+  return g;
+}
+
+/** A fresh copy of a head GLB's meshes on `model`'s own skeleton: they pose with its animation. */
+function skinnedHead(tpl: THREE.Group, model: THREE.Object3D, bone?: string): THREE.Group {
+  const out = new THREE.Group();
+  out.name = tpl.name;
+  const fallback = model.getObjectByName("Head") as THREE.Bone;
+  tpl.traverse((o) => {
+    const src = o as THREE.SkinnedMesh;
+    if (!src.isSkinnedMesh) return;
+    const m = src.clone(false);
+    m.userData.ownSkeleton = true; // detachHeadgear frees it
+    if (bone) m.geometry = cutAt(src, bone, true);
+    m.bind(new THREE.Skeleton(src.skeleton.bones.map((b) => (model.getObjectByName(b.name) as THREE.Bone | undefined) ?? fallback), src.skeleton.boneInverses), src.bindMatrix);
+    out.add(m);
+  });
+  return out;
+}
+
+/** What attachHeadgear put on a model. `own` = the model's head meshes to hide, `bareOwn` = those once the equipped item popped off.
+ *  objs: userData.helmet = goes with that item, userData.bare = drawn only once it popped off */
+export interface Headgear { objs: THREE.Object3D[]; own: THREE.Object3D[]; bareOwn: THREE.Object3D[] }
+
+/** Takes attached head accessories off, and frees the skeletons made for them (the others are the model's) */
+export function detachHeadgear(objs: THREE.Object3D[]): void {
+  for (const o of objs) {
+    o.removeFromParent();
+    o.traverse((m) => { if (m.userData.ownSkeleton) (m as THREE.SkinnedMesh).skeleton.dispose(); });
+  }
+}
+
+/** Puts the head of `swap` on `model`: the objects added, and the model's own meshes they stand in for */
+function swapHead(model: THREE.Object3D, swap: HeadSwap, tpl: THREE.Group | null): { stand: THREE.Object3D[]; own: THREE.Object3D[] } {
+  const own: THREE.SkinnedMesh[] = [];
+  model.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (m.isSkinnedMesh && !m.userData.headSwap && !Array.isArray(m.material) && swap.hides(m.material.name)) own.push(m);
+  });
+  const stand = tpl && own.length ? [skinnedHead(tpl, model, swap.bone)] : [];
+  for (const m of swap.bone ? own : []) {
+    const rest = new THREE.Group(), c = m.clone(false); // no children: the theater hangs its selection outline there
+    c.geometry = cutAt(m, swap.bone!, false);
+    c.visible = true;
+    rest.add(c);
+    stand.push(rest);
+  }
+  for (const o of stand) {
+    o.traverse((m) => { m.userData.headSwap = true; });
+    model.add(o);
+  }
+  return { stand, own };
+}
+
 /**
  * Attaches the head accessories of `eq` to `model` (a chars/index.json GLB instance named `charaName`): fresh clones
- * parented to the attach node. Returns the attached objects (remove them to change the equipment); [] when the chara
- * has no attach node / no accessory data.
+ * parented to the attach node, and the head worn under them (HeadSwap). Returns the attached objects (remove them to change
+ * the equipment) and the model's own head meshes to hide, which stay as they are here; none when the chara has no attach node /
+ * no accessory data.
  */
-export async function attachHeadgear(model: THREE.Object3D, charaName: string, eq: HeadEquip | null | undefined): Promise<THREE.Object3D[]> {
+export async function attachHeadgear(model: THREE.Object3D, charaName: string, eq: HeadEquip | null | undefined): Promise<Headgear> {
   const ix = index ?? (await loadEquipIndex());
-  if (!ix) return [];
+  if (!ix) return { objs: [], own: [], bareOwn: [] };
   const p = pick(ix, charaName, eq);
   const dummy = p?.attach.map((n) => model.getObjectByName(n)).find((o) => o);
-  if (!dummy) return [];
-  const pieces = headgearPieces(p);
+  if (!p || !dummy) return { objs: [], own: [], bareOwn: [] };
   // userData.helmet marks the accessory CharVisual.setHelmet toggles (equipped and not popped off). The chara's own
   // default helmet is not an item: no Head item = no helmet roll (0x5425e0) and nothing to pop, so it stays on the head.
   // Without this gate a default character (parts[0] 0) spawned bare-headed: actorHeadgearOn() is false for it.
   const helmet = eq?.head || eq?.beret ? poppedFile(p) : null;
-  const tpls = await Promise.all(pieces.map((p) => template(p.file)));
+  const { under } = p, bare = helmet ? p.bare : undefined, bareMask = helmet ? p.bareMask : null;
+  const pieces = [...headgearPieces(p), ...(bareMask ? [bareMask] : [])];
+  const [headTpl, bareTpl, ...tpls] = await Promise.all([under, bare].map((s) => (s?.file ? template(s.file) : null)).concat(pieces.map((p) => template(p.file))));
   const out: THREE.Object3D[] = [];
   for (const [i, t] of tpls.entries()) {
     if (!t) continue;
@@ -222,10 +310,19 @@ export async function attachHeadgear(model: THREE.Object3D, charaName: string, e
     const { file, at } = pieces[i];
     if (at) { o.position.set(at[0], at[1], at[2]); o.scale.setScalar(at[3]); }
     o.userData.helmet = !!helmet && file === helmet;
+    o.userData.bare = pieces[i] === bareMask;
     dummy.add(o);
     out.push(o);
   }
-  return out;
+  // a head GLB that failed to load leaves the model's own, as does an accessory that is the head itself
+  const put = (swap: HeadSwap | undefined, tpl: THREE.Group | null, tag: "helmet" | "bare"): THREE.Object3D[] => {
+    if (!swap || !(swap.file ? tpl : tpls.every((t) => t))) return [];
+    const { stand, own } = swapHead(model, swap, tpl);
+    for (const o of stand) o.userData[tag] = !!helmet;
+    out.push(...stand);
+    return own;
+  };
+  return { objs: out, own: put(under, headTpl, "helmet"), bareOwn: put(bare, bareTpl, "bare") };
 }
 
 /** Match preload: the head accessory GLBs `charaName` wears with `eq` (and the helmet that pops off), into the template cache. */
@@ -233,7 +330,7 @@ export async function preloadHeadgear(charaName: string, eq: HeadEquip | null | 
   const ix = index ?? (await loadEquipIndex());
   if (!ix) return [];
   const p = pick(ix, charaName, eq);
-  const files = new Set([...headgearPieces(p).map((x) => x.file), poppedFile(p)].filter((f): f is string => !!f));
+  const files = new Set([...headgearPieces(p).map((x) => x.file), poppedFile(p), p?.under?.file, ...(eq?.head || eq?.beret ? [p?.bare?.file, p?.bareMask?.file] : [])].filter((f): f is string => !!f));
   return (await Promise.all([...files].map(template))).filter((g): g is THREE.Group => !!g);
 }
 

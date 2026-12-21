@@ -23,7 +23,7 @@ export interface ModApi {
    *  `update` each frame with where it is, for the map's light volume there; `dispose` frees the materials it made */
   pbLit(root: THREE.Object3D): { update(at: THREE.Vector3, dt: number): void; dispose(): void };
   /** how characters take head accessories (equip/index.json): `rule(chara, index)` returns a chara's head (attach node, the GLB
-   *  of each entry on it, its default helmet and mask), or undefined to leave that chara to the mods below and then Cross */
+   *  of each entry on it, its default helmet and mask, the head worn under one), or undefined to leave that chara to the mods below and then Cross */
   headgear(rule: HeadRule): void;
 }
 

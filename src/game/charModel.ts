@@ -13,7 +13,7 @@ import { dualTreeOf } from "./charAnimLib";
 import type { HitZone, Team } from "./types";
 import { applyPbCharaLighting, createPbMtl, disposePbMtl, pbUniforms } from "../render/pbLighting";
 import { resolveChara } from "./loadout";
-import { actorEquip, attachHeadgear, equipKey, keepCharaCulling, type HeadEquip } from "./charEquip";
+import { actorEquip, attachHeadgear, detachHeadgear, equipKey, keepCharaCulling, type HeadEquip } from "./charEquip";
 import { hitPartAt, loadRagdoll, ragdolls, type DeathHit, type Ragdoll } from "./ragdoll";
 import { getSettings } from "../gameplay/settings";
 
@@ -354,6 +354,10 @@ export class CharVisual {
   private readonly pbMtl = createPbMtl();
   /** head accessories on HelmetPointDummy (charEquip.ts) and the equipment they were built for */
   private equipObjs: THREE.Object3D[] = [];
+  /** the model's own head meshes, hidden while the head under the accessories stands in for them */
+  private ownHead: THREE.Object3D[] = [];
+  /** the same once the equipped item popped off */
+  private ownHeadBare: THREE.Object3D[] = [];
   private equipKey: string | null = null;
   private equipTok = 0;
   private readonly equipActor: string | undefined;
@@ -404,16 +408,36 @@ export class CharVisual {
     this.equipKey = k;
     this.equip = eq;
     const tok = ++this.equipTok;
-    void attachHeadgear(this.model, this.charaName, eq).then((objs) => {
-      if (tok !== this.equipTok || !live.has(this)) { for (const o of objs) o.removeFromParent(); return; }
-      for (const o of this.equipObjs) o.removeFromParent();
+    void attachHeadgear(this.model, this.charaName, eq).then(({ objs, own, bareOwn }) => {
+      if (tok !== this.equipTok || !live.has(this)) { detachHeadgear(objs); return; }
+      detachHeadgear(this.equipObjs);
       this.equipObjs = objs;
+      this.showOwn([...this.ownHead, ...this.ownHeadBare], true);
+      this.ownHead = own;
+      this.ownHeadBare = bareOwn;
       for (const o of objs) {
         if (o.userData.helmet) o.visible = this.helmetOn;
         if (this.shadowOnly) { makeShadowOnly(o); if ((o as THREE.Mesh).isMesh) { o.visible = false; if (o.userData.helmet) o.userData.shadowOnly = this.helmetOn; } }
         else applyPbCharaLighting(o, this.pbMtl, pbUniforms.pbFogPlayers);
+        if (this.alphaOn) this.blend(o);
       }
+      this.showHead();
     });
+  }
+
+  /** the equipped helmet-slot item popped off (a chara's own default helmet never does) */
+  private itemLost(): boolean { return !this.helmetOn && this.equipObjs.some((o) => o.userData.helmet); }
+
+  private showOwn(own: THREE.Object3D[], on: boolean): void {
+    for (const o of own) if (this.shadowOnly) o.userData.shadowOnly = on; else o.visible = on;
+  }
+
+  /** the head under the item, or the bare one once that popped off */
+  private showHead(): void {
+    const lost = this.itemLost();
+    for (const o of this.equipObjs) if (o.userData.bare) o.visible = lost;
+    this.showOwn(lost ? this.ownHead : this.ownHeadBare, true);
+    this.showOwn(lost ? this.ownHeadBare : this.ownHead, false);
   }
 
   /** Shows / hides the helmet-slot accessory (the actor's Actor.helmet: equipped and not popped off this life). */
@@ -424,6 +448,7 @@ export class CharVisual {
       o.visible = on && !(this.shadowOnly && (o as THREE.Mesh).isMesh);
       if (this.shadowOnly && (o as THREE.Mesh).isMesh) o.userData.shadowOnly = on; // the shadow pass shows shadowOnly meshes: a lost helmet must not
     }
+    this.showHead();
   }
 
   /** What a dropped helmet copies: the chara, its equipment and the helmet's current world matrix (null = none drawn). */
@@ -788,12 +813,16 @@ export class CharVisual {
     const on = a < 1;
     if (on === this.alphaOn) return;
     this.alphaOn = on;
-    this.root.traverse((o) => {
+    this.blend(this.root);
+  }
+  /** the blend state of `alphaOn` on the materials under `root` */
+  private blend(root: THREE.Object3D): void {
+    root.traverse((o) => {
       const mats = (o as THREE.Mesh).material;
       for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
         if (!m.userData.pb) continue;
         m.userData.baseTransparent ??= m.transparent;
-        m.transparent = on || m.userData.baseTransparent;
+        m.transparent = this.alphaOn || m.userData.baseTransparent;
         m.needsUpdate = true;
       }
     });
