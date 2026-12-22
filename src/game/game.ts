@@ -17,7 +17,7 @@ import { PB_CAMERA_SHAKE, PB_CHARA, PB_FPS_CAMERA } from "../gameplay/pbConfig";
 import { KILLFEED } from "./pbHud/layout";
 import { KILL_MARKS, ShotKills } from "./pbHud/killmarks";
 import { charaIsFemale } from "./charGender";
-import { HitColliders } from "./hitColliders";
+import { HitColliders, type HitBox } from "./hitColliders";
 import { blastPoints, rayVsActor } from "./hitbox";
 import type { Input } from "./input";
 import { Match, type MatchConfig, type MatchPhase } from "./match";
@@ -42,7 +42,8 @@ import { setViewmodelChara } from "../weapons/viewmodel";
 import { getSettings, lookScale, onSettings } from "../gameplay/settings";
 import { tOr } from "../ui/i18n";
 import type { LoadoutIds, WeaponDef } from "../weapons/types";
-import { handThrown, throwAttackSecs } from "../weapons/throwables";
+import { handThrown, smokeField, throwAttackSecs } from "../weapons/throwables";
+import { isMissionWeapon } from "../weapons/mission";
 import { CurrentMap } from "../config";
 
 /** the rand bits of a flinch (charModel.hurt), from the hit: the shooter, every other peer and each demo replay draw the same
@@ -101,6 +102,23 @@ export interface GameDeps {
   botSkill?: number;
   /** [RECRIADO] movie demo of this match (mvm/demo.ts): every actor's state and the reliable events */
   recorder?: DemoRecorder;
+}
+
+/** [RECRIADO] what a mod's onLook gets, each frame the local player can shoot in a bot match */
+export interface LookFrame {
+  dt: number;
+  /** the trigger (left button) is held */
+  firing: boolean;
+  /** the weapon is zoomed */
+  aiming: boolean;
+  /** how far the mouse turned the view this frame (rad) */
+  turn: { yaw: number; pitch: number };
+  /** how far over the camera's centre the next bullet goes (rad) */
+  hiddenRecoil: number;
+  /** the weapon in hand; `gun` = it shoots bullets (no knife, grenade or C4) */
+  weapon: { id: number; gun: boolean; family: string; fireMode: string; range: number; reloading: boolean };
+  /** set it to true to pull the trigger this frame */
+  fire: boolean;
 }
 
 /** 8-way move direction relative to facing (0=fwd,2=right,4=back,6=left), matching net/battle.ts moveDirFromVel
@@ -268,6 +286,12 @@ export class Game implements BotHost {
   /** [RECRIADO] theater: the player to watch next frame (observe) */
   private pick: string | null = null;
   private obsDeadT = 0;
+  /** [RECRIADO] for mods: how much of the recoil turns the local player's view (1 = all of it, 0 = none) */
+  recoilView = 1;
+  /** [RECRIADO] for mods: the radar shows every living enemy, not only those who just fired */
+  radarReveal = false;
+  private readonly lookHooks = new Set<(f: LookFrame) => void>();
+  private readonly frameHooks = new Set<(dt: number) => void>();
   private constructor(d: GameDeps) {
     this.scene = d.scene;
     this.world = d.world;
@@ -322,7 +346,7 @@ export class Game implements BotHost {
         isEnemy: (t) => { const a = t.data as Actor | undefined; return !!a && a.alive && a.team !== g.me.team; },
         // recoil reaches the camera in the same frame (the player posed it before the weapons ran): no 1-frame lag
         // between the kick, the scope overlay and the laser dot
-        applyLook: (dp, dy) => { g.player.addLook(dp, dy); g.player.updateCamera(); },
+        applyLook: (dp, dy) => { g.player.addLook(dp * g.recoilView, dy * g.recoilView); g.player.updateCamera(); },
         getYaw: () => g.player.yaw,
         isFemale: () => g.myCharaIsFemale(),
     });
@@ -411,6 +435,52 @@ export class Game implements BotHost {
   /** [RECRIADO] theater: the i3 effects, for its FX spawners (src/mvm/objects.ts) */
   get effects(): PbWeaponSystem["effects"] {
     return this.weapons.ws.effects;
+  }
+
+  // ---- Mods (docs/MODS.md) ----
+  /** [RECRIADO] `cb` runs each frame the local player can shoot (a live bot match, the mouse held), once the mouse turned the
+   *  view and before the camera and the weapon use it: change `player.yaw` / `player.pitch` there. Returns its removal */
+  onLook(cb: (f: LookFrame) => void): () => void {
+    this.lookHooks.add(cb);
+    return () => { this.lookHooks.delete(cb); };
+  }
+  /** [RECRIADO] `cb` runs at the end of each update, the camera and every body posed, before the frame is drawn. Returns its removal */
+  onFrame(cb: (dt: number) => void): () => void {
+    this.frameHooks.add(cb);
+    return () => { this.frameHooks.delete(cb); };
+  }
+  /** [RECRIADO] nothing of the map (nor smoke, which blinds the bots too) stands between two points */
+  sees(from: THREE.Vector3, to: THREE.Vector3): boolean {
+    const d = this._los.copy(to).sub(from), len = d.length();
+    if (len < 1e-3) return true;
+    d.divideScalar(len);
+    const wall = this.world.castRay(new this.R.Ray({ x: from.x, y: from.y, z: from.z }, { x: d.x, y: d.y, z: d.z }), len, true, undefined, WORLD_ONLY_QUERY);
+    return !wall && !smokeField.blocks(from, to);
+  }
+  private _los = new THREE.Vector3();
+  /** [RECRIADO] an actor's hitboxes in its current pose, as the bullets test them; the local player has none */
+  hitboxes(actor: Actor): HitBox[] {
+    return this.hitColliders.boxes(actor.id);
+  }
+  /** a hook that throws is dropped: it must not stop the match, nor log every frame */
+  private runHooks<T>(hooks: Set<(arg: T) => void>, arg: T): void {
+    for (const cb of [...hooks]) {
+      try { cb(arg); } catch (e) { hooks.delete(cb); console.error("[mods] a frame hook failed and was removed", e); }
+    }
+  }
+  /** the mods' onLook; true when one pulled the trigger */
+  private modLook(dt: number, yaw: number, pitch: number): boolean {
+    if (!this.lookHooks.size) return false;
+    const h = this.ws.getHudState(), def = this.ws.db.def(h.id), p = this.player;
+    const f: LookFrame = {
+      dt, firing: this.input.button(0), aiming: !!h.aiming, turn: { yaw: p.yaw - yaw, pitch: p.pitch - pitch },
+      hiddenRecoil: this.ws.hiddenRecoil, fire: false,
+      weapon: { id: h.id, family: h.family, fireMode: h.fireMode, range: def?.params.range ?? def?.range ?? 0, reloading: h.reloading,
+        gun: !!def && h.family !== "KNIFE" && h.family !== "GRENADE" && !isMissionWeapon(h.id) },
+    };
+    this.runHooks(this.lookHooks, f);
+    p.addLook(0, 0); // the view's pitch limits
+    return f.fire;
   }
 
   botFire(shooter: Bot, w: BotWeapon, origin: THREE.Vector3, dir: THREE.Vector3): void {
@@ -1101,7 +1171,9 @@ export class Game implements BotHost {
     const live = this.match.live;
 
     // Player
+    let modFire = false;
     if (this.me.alive) {
+      const yaw0 = this.player.yaw, pitch0 = this.player.pitch;
       const landing = this.player.update(dt, {
         move: live && inp.locked, look: inp.locked, aiming: !!this.weapons.getState().zoomFov,
       });
@@ -1134,6 +1206,7 @@ export class Game implements BotHost {
       }
       this.wasGrounded = grounded;
       if (this.bounds && feetY < this.bounds.min.y - 10 && this.me.alive) this.onDeath(this.me, null, "Queda", false);
+      if (this.me.alive && live && inp.locked && !this.theater) modFire = this.modLook(dt, yaw0, pitch0);
       this.player.updateCamera();
     } else if (this.theater) this.spectateCam(dt);
     else this.deathCam(dt);
@@ -1160,8 +1233,8 @@ export class Game implements BotHost {
       if (d) this.localDrop(d.def.id, d.slot, d.ammo, d.extra, d.reserve, false);
     }
     const wi: WeaponInput = {
-      fire: canShoot && inp.button(0),
-      firePressed: canShoot && inp.buttonPressed(0),
+      fire: canShoot && (inp.button(0) || modFire),
+      firePressed: canShoot && (inp.buttonPressed(0) || modFire),
       aim: this.localAiming,
       cancelZoom: this.match.phase === "ended",
       reload: canShoot && pressed(inp, "reload"),
@@ -1258,6 +1331,7 @@ export class Game implements BotHost {
 
     this.weapons.setVisible(this.me.alive || (!!this.specTarget && this.obsView === "fps")); // the observer sees the target's arms + weapon in his first-person view only
     this.updateHud(dt, ws.spreadDeg);
+    this.runHooks(this.frameHooks, dt);
     inp.endFrame();
   }
 
@@ -1602,7 +1676,7 @@ export class Game implements BotHost {
       if (a === f || (this.theater && a === this.me)) continue;
       const enemy = a.team !== f.team;
       const recentlyFired = this.time - (this.lastFire.get(a.id) ?? (a instanceof RemoteActor ? a.lastFire : -999)) < 1.5;
-      if (enemy && (!a.alive || !recentlyFired)) continue; // PB radar: enemies show when they shoot
+      if (enemy && (!a.alive || !(recentlyFired || this.radarReveal))) continue; // PB radar: enemies show when they shoot
       const p = a.feet(this._w); // x/z copied into the blip right away; _w is rewritten by the eye() call below
       blips.push({ x: p.x, z: p.z, team: a.team, alive: a.alive });
     }

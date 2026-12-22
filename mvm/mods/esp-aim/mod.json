@@ -1,0 +1,6 @@
+{
+  "name": "ESP and aim assist",
+  "version": "1",
+  "author": "local",
+  "description": "Helpers for recording bot matches: see enemies through walls, an ESP (boxes, skeletons, health, names, arrows), every enemy on the radar, aim assist or lock, recoil control and auto-fire. In a match: X ESP, C walls, V aim assist, Z auto-fire; Esc opens its settings. The overlays are never in the demo, only your aim is."
+}
