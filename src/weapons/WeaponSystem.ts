@@ -2277,16 +2277,6 @@ export class WeaponSystem {
     s.t += dt;
   }
 
-  /** the gun in hand: `ready` = a new pull of the trigger acts now (no shot, burst, bolt, swap or reload under way);
-   *  `empty` = no round left, nor one to load */
-  get triggerState(): { ready: boolean; empty: boolean } {
-    const s = this.slots[this.cur];
-    return {
-      ready: !!s && !this.reloading && this.switchTimer <= 0 && this.fireT < 0 && this.burstLeft === 0 && this.time >= this.nextFire,
-      empty: !s || (s.ammo <= 0 && s.reserve <= 0 && !this.canFlip(s)),
-    };
-  }
-
   /** the part of the vertical recoil the camera does not show (rad): how far over the camera's centre the next bullet goes */
   get hiddenRecoil(): number {
     return (this.recV - this.recoilPitch) * DEG;

@@ -185,7 +185,7 @@ The `game` that `onGame` gives has a few helpers made for mods. `mvm/mods/esp-ai
 
 | Helper | What it does |
 |---|---|
-| `game.onLook(cb)` | bot matches only. `cb(frame)` runs each frame the player can shoot, after the mouse turned the view and before the camera and the weapon use it. Change `game.player.yaw` and `pitch` there, or set `frame.fire = true` to pull the trigger. `frame` also has `dt`, `firing`, `aiming`, `turn` (the mouse's turn), `hiddenRecoil` (how far over the crosshair the next bullet goes) and `weapon` (`gun`, `fireMode`, `range`, `reloading`, `ready` = a new pull acts now, `empty` = nothing left to fire or load) |
+| `game.onLook(cb)` | bot matches only. `cb(frame)` runs each frame the player can shoot, after the mouse turned the view and before the camera and the weapon use it. Change `game.player.yaw` and `pitch` there. `frame` also has `dt`, `firing`, `aiming`, `turn` (the mouse's turn), `hiddenRecoil` (how far over the crosshair the next bullet goes) and `weapon` (`id`, `gun` = it shoots bullets, `family`, `fireMode`, `reloading`) |
 | `game.onFrame(cb)` | `cb(dt)` runs once a frame when everything is posed, before it is drawn |
 | `game.sees(from, to)` | `true` when neither the map nor smoke is between two points |
 | `game.hitboxes(actor)` | the hitboxes of a bot (or a demo's player) in its pose now: `{ zone, bone, center, quat, half }` |

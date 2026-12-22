@@ -48,35 +48,6 @@ export function aimPoints(boxes, at) {
   return at === "head" ? [...head, ...mid, ...rest] : [...mid, ...head, ...rest];
 }
 
-/** where the ray from `o` along unit `d` enters the oriented box (distance), or null */
-export function rayBox(o, d, box) {
-  const q = box.quat, c = box.center, h = box.half;
-  const local = (x, y, z) => { // by the inverse of q
-    const ix = q.w * x - q.y * z + q.z * y, iy = q.w * y - q.z * x + q.x * z, iz = q.w * z - q.x * y + q.y * x, iw = q.x * x + q.y * y + q.z * z;
-    return [ix * q.w + iw * q.x + iy * q.z - iz * q.y, iy * q.w + iw * q.y + iz * q.x - ix * q.z, iz * q.w + iw * q.z + ix * q.y - iy * q.x];
-  };
-  const p = local(o.x - c.x, o.y - c.y, o.z - c.z), v = local(d.x, d.y, d.z), half = [h.x, h.y, h.z];
-  let near = 0, far = Infinity;
-  for (let i = 0; i < 3; i++) {
-    if (Math.abs(v[i]) < 1e-9) { if (Math.abs(p[i]) > half[i]) return null; continue; }
-    const a = (-half[i] - p[i]) / v[i], b = (half[i] - p[i]) / v[i];
-    near = Math.max(near, Math.min(a, b));
-    far = Math.min(far, Math.max(a, b));
-    if (near > far) return null;
-  }
-  return near;
-}
-
-/** the first body the ray meets: `{ body, box, dist }`, or null */
-export function rayBodies(o, d, bodies, range = Infinity) {
-  let best = null;
-  for (const body of bodies) for (const box of body.boxes) {
-    const dist = rayBox(o, d, box);
-    if (dist !== null && dist <= range && (!best || dist < best.dist)) best = { body, box, dist };
-  }
-  return best;
-}
-
 /**
  * The aim assist of one match.
  * A body is `{ id, hp, boxes }` (an enemy that can be hurt); `sees(p)` = nothing between the eye and `p`.
@@ -165,25 +136,5 @@ export class Aim {
     const closing = turn > 0 && err > 0 ? Math.max(0, (f.turn.yaw * ey + f.turn.pitch * ep) / (turn * err)) : 0;
     const d = drag * (1 - closing);
     return { yaw: fy * follow + (ey - fy * follow) * k - f.turn.yaw * d, pitch: fp * follow + (ep - fp * follow) * k - f.turn.pitch * d };
-  }
-}
-
-/** Auto-fire: pulls the trigger once the next bullet's line has been on an enemy for the reaction time */
-export class Trigger {
-  on = 0;
-  pulled = false;
-  /** the reaction time is over: it is shooting, between two pulls too */
-  firing = false;
-
-  /** `line`: is the crosshair on an enemy; weapon: Game.onLook's (`fireMode`, `ready`). Returns whether the trigger is down */
-  step(s, dt, line, weapon) {
-    if (!line) { this.on = 0; this.pulled = this.firing = false; return false; }
-    this.on += dt * 1000;
-    this.firing = this.on >= s.triggerDelay;
-    if (!this.firing) return false;
-    // an automatic keeps firing while held. Others need a new pull per shot (or burst): held until the weapon is ready again
-    // (letting go restarts the recoil's shot count), up for a frame, then down
-    this.pulled = weapon.fireMode === "auto" || (this.pulled ? !weapon.ready : weapon.ready);
-    return this.pulled;
   }
 }

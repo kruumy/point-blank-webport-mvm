@@ -1,15 +1,14 @@
 // esp-aim: helpers for the player of a bot match, to get the shots a recording needs. ESP (esp.js), bodies through walls (walls.js),
-// aim assist and auto-fire (aim.js), options (settings.js, panel.js). Everything drawn is on this screen only: the demo records
+// aim assist (aim.js), options (settings.js, panel.js). Everything drawn is on this screen only: the demo records
 // the match, so the theater plays it back clean, with the aim as the assist left it. It does nothing while a demo plays.
-import { Aim, DEG, Trigger, dirOf, rayBodies } from "./aim.js";
+import { Aim, DEG } from "./aim.js";
 import { Esp } from "./esp.js";
 import { Panel } from "./panel.js";
-import { ITEMS, load, save } from "./settings.js";
+import { load, save } from "./settings.js";
 import { Walls } from "./walls.js";
 
 /** an enemy whose view passes this near to you (rad), in sight, is aiming at you */
 const WARN_ANGLE = 5 * DEG;
-const KEYS = ITEMS.filter((i) => i.key);
 
 export default ({ onGame, THREE }) => {
   const s = load();
@@ -17,7 +16,7 @@ export default ({ onGame, THREE }) => {
   onGame((game) => {
     if (game.net) return; // a demo in the theater
     const app = document.getElementById("app") ?? document.body;
-    const esp = new Esp(app), walls = new Walls(THREE), aim = new Aim(), trigger = new Trigger();
+    const esp = new Esp(app), walls = new Walls(THREE), aim = new Aim();
     const set = (id, v) => { s[id] = v; save(s); };
     const panel = new Panel(app, () => s, set);
     const isEnemy = (a) => a !== game.me && a.team !== game.me.team;
@@ -30,27 +29,16 @@ export default ({ onGame, THREE }) => {
     const offLook = game.onLook((f) => {
       const p = game.player, now = game.now();
       engaged = null;
-      if ((!s.aim && !s.trigger) || !f.weapon.gun) { aim.reset(); trigger.step(s, f.dt, false, f.weapon); return; }
+      if (!s.aim || !f.weapon.gun) { aim.reset(); return; }
       p.updateCamera(); // the eye of this frame's shot
       game.camera.getWorldPosition(eye);
       // a spawn-protected enemy takes no damage
       const bodies = others().filter((a) => isEnemy(a) && a.alive && a.invulnUntil <= now).map((a) => ({ id: a.id, hp: a.hp, boxes: game.hitboxes(a) }));
-      const firing = f.firing || trigger.firing; // auto-fire counts as firing
-      const wanted = { fire: firing, zoom: f.aiming, either: firing || f.aiming, always: true }[s.aimWhen];
-      const turn = aim.step(s, f, bodies, eye, { yaw: p.yaw, pitch: p.pitch }, s.aim && wanted && !f.weapon.reloading, sees);
+      const wanted = { fire: f.firing, zoom: f.aiming, either: f.firing || f.aiming, always: true }[s.aimWhen];
+      const turn = aim.step(s, f, bodies, eye, { yaw: p.yaw, pitch: p.pitch }, wanted && !f.weapon.reloading, sees);
       p.yaw += turn.yaw;
       p.pitch += turn.pitch;
       engaged = aim.target;
-
-      let on = false;
-      if (s.trigger && !f.weapon.reloading && !f.weapon.empty) {
-        const d = dirOf(p.yaw, p.pitch + f.hiddenRecoil), hit = rayBodies(eye, d, bodies, f.weapon.range);
-        if (hit && (!s.triggerHead || hit.box.zone === "head") && sees(at.copy(eye).addScaledVector(d, hit.dist))) {
-          const mates = others().filter((a) => !isEnemy(a) && a.alive).map((a) => ({ boxes: game.hitboxes(a) }));
-          on = !rayBodies(eye, d, mates, hit.dist); // not through an ally
-        }
-      }
-      if (trigger.step(s, f.dt, on, f.weapon)) f.fire = true;
     });
 
     // ---- drawing: once everything is posed ----
@@ -84,19 +72,9 @@ export default ({ onGame, THREE }) => {
       esp.draw(s, view.elements, bearing, marks, s.aim && s.aimCircle ? s.aimFov * DEG : 0, cam.fov * DEG);
     });
 
-    // ---- hotkeys, while the match holds the mouse ----
-    const onKey = (e) => {
-      const i = !e.repeat && !e.altKey && !e.metaKey && game.input.locked && KEYS.find((k) => k.key === e.code);
-      if (!i) return;
-      set(i.id, !s[i.id]);
-      panel.note(`${i.id === "trigger" ? "Auto-fire" : i.id === "walls" ? "Walls" : i.label} ${s[i.id] ? "on" : "off"}`);
-    };
-    window.addEventListener("keydown", onKey);
-
     return () => {
       offLook();
       offFrame();
-      window.removeEventListener("keydown", onKey);
       game.recoilView = 1;
       game.radarReveal = false;
       walls.dispose();

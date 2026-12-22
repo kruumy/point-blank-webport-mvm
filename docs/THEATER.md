@@ -82,11 +82,8 @@ The theater can load extra maps, characters, weapons, props, effects and animati
 
 The **ESP and aim assist** mod (`mvm/mods/esp-aim`) helps you get the shots you want in a bot match. Nothing it draws goes into the demo, so the recording plays back clean. Your aim is recorded as the assist left it.
 
-| Key | Switches |
-|---|---|
-| X | ESP: boxes, skeletons, health, names, arrows to enemies off screen, every enemy on the radar |
-| C | Walls: enemy bodies show through the map |
-| V | Aim assist |
-| Z | Auto-fire: shoots when the crosshair is on an enemy (off at first) |
+- **ESP**: boxes, skeletons, health, names, arrows to enemies off screen, every enemy on the radar.
+- **Walls**: enemy bodies show through the map.
+- **Aim assist**: a gentle pull or a full lock, with recoil control.
 
-Press Esc in a match for all its options; they are saved as you change them. For the smoothest recorded aim, keep **Mode** on Assist, or use Lock with some **Lock smoothing**: with none, the view snaps to the target and the demo shows it.
+Press Esc in a match to switch them on or off, beside the pause panel; every option is saved as you change it. For the smoothest recorded aim, keep **Mode** on Assist, or use Lock with some **Lock smoothing**: with none, the view snaps to the target and the demo shows it.

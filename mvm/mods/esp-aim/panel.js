@@ -1,4 +1,4 @@
-// esp-aim: its options, beside the pause panel while the mouse is free, and the note a hotkey shows in the match.
+// esp-aim: its options, beside the pause panel while the mouse is free.
 import { SCHEMA, defaults } from "./settings.js";
 
 const STYLE = "esp-aim-style";
@@ -11,7 +11,6 @@ const CSS = `
 .esp-aim h4 { margin: 14px 0 4px; font-size: 12px; color: #fc6; }
 .esp-aim label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; min-height: 24px; }
 .esp-aim label.wide > input, .esp-aim label.wide > select { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
-.esp-aim kbd { padding: 0 5px; margin-left: 6px; border: 1px solid #666; border-radius: 3px; background: #1d1f20; color: #eee; font: bold 11px Arial, sans-serif; }
 .esp-aim output { color: #aaa; font-variant-numeric: tabular-nums; }
 .esp-aim input { accent-color: #f0c040; margin: 0; }
 .esp-aim input[type=color] { width: 34px; height: 20px; padding: 0; border: 1px solid #666; background: none; }
@@ -19,9 +18,6 @@ const CSS = `
 .esp-aim button:hover { border-color: #f0c040; }
 .esp-aim :focus-visible { outline: 2px solid #f0c040; outline-offset: 1px; }
 .esp-aim .ea-reset { margin-top: 14px; width: 100%; }
-.esp-aim-note { position: absolute; left: 50%; top: 22%; z-index: 45; transform: translateX(-50%); padding: 5px 12px; border-radius: 4px; background: rgba(0,0,0,.7);
-  color: #fff; font: 13px Arial, sans-serif; pointer-events: none; opacity: 0; transition: opacity .2s; }
-.esp-aim-note.on { opacity: 1; }
 @media (max-width: 1240px) { .esp-aim { width: 232px; } }
 `;
 
@@ -30,7 +26,6 @@ const el = (tag, props = {}, ...kids) => {
   e.append(...kids);
   return e;
 };
-export const keyName = (code) => code.replace(/^(Key|Digit)/, "");
 
 export class Panel {
   /** `get()` the options now, `set(id, value)` changes one */
@@ -51,14 +46,12 @@ export class Panel {
     fold.onclick = () => { fold.textContent = this.root.classList.toggle("shut") ? "Show" : "Hide"; };
     // the game keeps Space and Tab from the page (src/game/input.ts); it still gets the key ups, or a key held since the match would stay down
     this.root.addEventListener("keydown", (e) => { if (e.code !== "Escape") e.stopPropagation(); });
-    this.noteEl = el("div", { className: "esp-aim-note" });
-    this.noteEl.setAttribute("role", "status");
-    parent.append(this.root, this.noteEl);
+    parent.append(this.root);
     this.refresh();
   }
 
   row(i, set) {
-    const name = el("span", {}, i.label, ...(i.key ? [el("kbd", { textContent: keyName(i.key) })] : []));
+    const name = el("span", {}, i.label);
     if (i.type === "bool") {
       const c = el("input", { type: "checkbox" });
       c.onchange = () => set(i.id, c.checked);
@@ -95,16 +88,7 @@ export class Panel {
     this.root.hidden = !on;
   }
 
-  note(text) {
-    this.noteEl.textContent = text;
-    this.noteEl.classList.add("on");
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.noteEl.classList.remove("on"), 1300);
-  }
-
   dispose() {
-    clearTimeout(this.timer);
     this.root.remove();
-    this.noteEl.remove();
   }
 }

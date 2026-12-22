@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { Aim, DEG, Trigger, angleBetween, anglesTo, dirOf, rayBodies, rayBox, wrap } from "../../mvm/mods/esp-aim/aim.js";
+import { Aim, DEG, angleBetween, anglesTo, dirOf, wrap } from "../../mvm/mods/esp-aim/aim.js";
 import { corners, links, project, screenRect } from "../../mvm/mods/esp-aim/esp.js";
 import { RecoilShare } from "../../src/game/recoilShare.ts";
 import { ITEMS, defaults, normalize } from "../../mvm/mods/esp-aim/settings.js";
@@ -38,26 +38,10 @@ test("angles: the game's yaw and pitch, wrapped", () => {
   near(angleBetween({ yaw: Math.PI - 0.05, pitch: 0 }, { yaw: -Math.PI + 0.05, pitch: 0 }), 0.1);
 });
 
-test("rayBox: turned boxes, from inside, misses and what is behind", () => {
-  near(rayBox(v(0, 0, 0), v(0, 0, -1), box("head", v(0, 0, -5), 1))!, 4);
-  assert.equal(rayBox(v(0, 0, 0), v(0, 0, 1), box("head", v(0, 0, -5), 1)), null);
-  assert.equal(rayBox(v(1.2, 0, 0), v(0, 0, -1), box("head", v(0, 0, -5), 1)), null);
-  const turned = { x: 0, y: Math.sin(Math.PI / 8), z: 0, w: Math.cos(Math.PI / 8) }; // 45 deg: its edge reaches sqrt 2
-  near(rayBox(v(1.2, 0, 0), v(0, 0, -1), box("head", v(0, 0, -5), 1, null, turned))!, 5 - (Math.SQRT2 - 1.2));
-  assert.equal(rayBox(v(0, 0, -5), v(0, 0, -1), box("head", v(0, 0, -5), 1)), 0);
-  const hit = rayBodies(eye, v(0, 0, -1), [body("far", 0, -20), body("near", 0, -10)]);
-  assert.equal(hit!.body.id, "near");
-  assert.equal(rayBodies(eye, v(0, 0, -1), [body("far", 0, -20)], 10), null);
-});
-
-test("rayBox and corners: as three.js has them, for boxes turned any way", () => {
+test("corners: as three.js has them, for boxes turned any way", () => {
   for (let i = 1; i < 40; i++) {
     const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(i * 1.3, i * 0.7, i * 2.1)), center = new THREE.Vector3(Math.sin(i) * 0.4, Math.cos(i) * 0.3, -4);
     const half = new THREE.Vector3(0.3, 0.6, 0.15), m = new THREE.Matrix4().compose(center, quat, new THREE.Vector3(1, 1, 1));
-    const local = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 0, -1)).applyMatrix4(m.clone().invert());
-    const want = local.intersectBox(new THREE.Box3(half.clone().negate(), half), new THREE.Vector3()), got = rayBox(v(0, 0, 0), v(0, 0, -1), { center, quat, half });
-    assert.equal(got === null, want === null, `box ${i}`);
-    if (want) near(got!, want.applyMatrix4(m).length());
     const c = corners({ center, quat, half });
     for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
       const p = new THREE.Vector3(x, y, z).multiply(half).applyMatrix4(m);
@@ -122,42 +106,6 @@ test("a target behind something is waited for, then given up", () => {
   assert.equal(a.target, "b");
 });
 
-/** a weapon as the game reports it: a pull while it is ready fires `burst` shots, `gap` frames each. Returns the trigger and the shots, per frame */
-function shootWith(fireMode: string, gap: number, burst: number, line: (i: number) => boolean, n: number) {
-  const s = S({ triggerDelay: 50 }), t = new Trigger(), down: boolean[] = [], shots: number[] = [];
-  let busy = 0, was = false;
-  for (let i = 0; i < n; i++) {
-    const d = t.step(s, 1 / 60, line(i), { fireMode, ready: busy === 0 });
-    if (busy > 0) busy--;
-    else if (d && (!was || fireMode === "auto")) { shots.push(i); busy = gap * burst; }
-    down.push(d);
-    was = d;
-  }
-  return { down, shots, t };
-}
-
-test("auto-fire: after the reaction time; an automatic holds, others pull again once the weapon is ready", () => {
-  const auto = shootWith("auto", 5, 1, () => true, 30);
-  assert.deepEqual(auto.down, auto.down.map((_, i) => i >= 2));
-  const semi = shootWith("semi", 5, 1, () => true, 30);
-  assert.deepEqual(semi.shots, [2, 9, 16, 23]);
-  // the trigger stays down through a burst
-  const burst = shootWith("burst", 5, 3, () => true, 40);
-  assert.deepEqual(burst.shots, [2, 19, 36]);
-  assert.ok(burst.down.slice(2, 18).every(Boolean));
-  assert.equal(burst.down[18], false);
-});
-
-test("auto-fire: off the line it lets go and the reaction time starts again; it counts as firing between two pulls", () => {
-  const r = shootWith("semi", 5, 1, (i) => i !== 5, 12);
-  assert.equal(r.down[5], false);
-  assert.deepEqual([r.down[6], r.down[7]], [false, false]);
-  const t = new Trigger(), s = S({ triggerDelay: 0 }), w = (ready: boolean) => ({ fireMode: "semi", ready });
-  assert.deepEqual([t.step(s, 0.01, true, w(true)), t.firing], [true, true]);
-  assert.deepEqual([t.step(s, 0.01, true, w(true)), t.firing], [false, true]);
-  assert.deepEqual([t.step(s, 0.01, false, w(true)), t.firing], [false, false]);
-});
-
 test("recoil share: the view comes back to where it was, also when the share changes on the way", () => {
   const go = (steps: [number, number][]) => { const r = new RecoilShare(); return steps.reduce((v, [d, k]) => v + r.add(d, k), 0); };
   near(go([[2, 1], [1, 1], [-1, 1]]), 2);
@@ -190,12 +138,9 @@ test("skeleton: each bone to the nearest one over it with a hitbox", () => {
   assert.deepEqual(links([box("head", v(0, 0, 0))]), []);
 });
 
-test("options: broken or old saves fall back value by value; ids and hotkeys are unique", () => {
+test("options: broken or old saves fall back value by value; ids are unique", () => {
   assert.deepEqual(normalize(null), defaults());
   const o = normalize({ esp: "yes", aimFov: 500, aimSmooth: Number.NaN, aimMode: "warp", colorAlly: "red", skeleton: false, gone: 1 });
   assert.deepEqual(o, { ...defaults(), aimFov: 60, skeleton: false });
-  for (const k of ["id", "key"] as const) {
-    const vals = ITEMS.map((i) => (i as Record<string, unknown>)[k]).filter(Boolean);
-    assert.equal(new Set(vals).size, vals.length);
-  }
+  assert.equal(new Set(ITEMS.map((i) => i.id)).size, ITEMS.length);
 });

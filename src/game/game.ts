@@ -116,11 +116,8 @@ export interface LookFrame {
   turn: { yaw: number; pitch: number };
   /** how far over the camera's centre the next bullet goes (rad) */
   hiddenRecoil: number;
-  /** the weapon in hand; `gun` = it shoots bullets (no knife, grenade, C4 or raised grenade launcher), `range` = where they stop (m),
-   *  `ready` = a new pull of the trigger acts now, `empty` = no round left, nor one to load */
-  weapon: { id: number; gun: boolean; family: string; fireMode: string; range: number; reloading: boolean; ready: boolean; empty: boolean };
-  /** set it to true to pull the trigger this frame */
-  fire: boolean;
+  /** the weapon in hand; `gun` = it shoots bullets (no knife, grenade, C4 or raised grenade launcher) */
+  weapon: { id: number; gun: boolean; family: string; fireMode: string; reloading: boolean };
 }
 
 /** 8-way move direction relative to facing (0=fwd,2=right,4=back,6=left), matching net/battle.ts moveDirFromVel
@@ -472,21 +469,18 @@ export class Game implements BotHost {
       try { cb(arg); } catch (e) { hooks.delete(cb); console.error("[mods] a frame hook failed and was removed", e); }
     }
   }
-  /** the mods' onLook; true when one pulled the trigger */
-  private modLook(dt: number, yaw: number, pitch: number): boolean {
-    if (!this.lookHooks.size) return false;
+  /** the mods' onLook */
+  private modLook(dt: number, yaw: number, pitch: number): void {
+    if (!this.lookHooks.size) return;
     const h = this.ws.getHudState(), def = this.ws.db.def(h.id), p = this.player;
     const f: LookFrame = {
       dt, firing: this.input.button(0), aiming: !!h.aiming, turn: { yaw: p.yaw - yaw, pitch: p.pitch - pitch },
-      hiddenRecoil: this.ws.hiddenRecoil, fire: false,
-      weapon: { id: h.id, family: h.family, fireMode: h.fireMode, reloading: h.reloading, ...this.ws.triggerState,
-        // the bullet's walk ends at the pef range, and a hit past the XML range is dropped (WeaponSystem.traceBullet)
-        range: def ? Math.min(def.params.range > 0 ? def.params.range : def.range, def.range) : 0,
+      hiddenRecoil: this.ws.hiddenRecoil,
+      weapon: { id: h.id, family: h.family, fireMode: h.fireMode, reloading: h.reloading,
         gun: !!def && h.family !== "KNIFE" && h.family !== "GRENADE" && !isMissionWeapon(h.id) && !(h.ext && def.params.ext?.type === "GrenadeLauncher") },
     };
     this.runHooks(this.lookHooks, f);
     p.addLook(0, 0); // the view's pitch limits
-    return f.fire;
   }
 
   botFire(shooter: Bot, w: BotWeapon, origin: THREE.Vector3, dir: THREE.Vector3): void {
@@ -1177,7 +1171,6 @@ export class Game implements BotHost {
     const live = this.match.live;
 
     // Player
-    let modFire = false;
     if (this.me.alive) {
       const yaw0 = this.player.yaw, pitch0 = this.player.pitch;
       const landing = this.player.update(dt, {
@@ -1212,7 +1205,7 @@ export class Game implements BotHost {
       }
       this.wasGrounded = grounded;
       if (this.bounds && feetY < this.bounds.min.y - 10 && this.me.alive) this.onDeath(this.me, null, "Queda", false);
-      if (this.me.alive && live && inp.locked && !this.theater) modFire = this.modLook(dt, yaw0, pitch0);
+      if (this.me.alive && live && inp.locked && !this.theater) this.modLook(dt, yaw0, pitch0);
       this.player.updateCamera();
     } else if (this.theater) this.spectateCam(dt);
     else this.deathCam(dt);
@@ -1239,8 +1232,8 @@ export class Game implements BotHost {
       if (d) this.localDrop(d.def.id, d.slot, d.ammo, d.extra, d.reserve, false);
     }
     const wi: WeaponInput = {
-      fire: canShoot && (inp.button(0) || modFire),
-      firePressed: canShoot && (inp.buttonPressed(0) || modFire),
+      fire: canShoot && inp.button(0),
+      firePressed: canShoot && inp.buttonPressed(0),
       aim: this.localAiming,
       cancelZoom: this.match.phase === "ended",
       reload: canShoot && pressed(inp, "reload"),
