@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { Aim, DEG, Trigger, angleBetween, anglesTo, dirOf, rayBodies, rayBox, wrap } from "../../mvm/mods/esp-aim/aim.js";
 import { corners, links, project, screenRect } from "../../mvm/mods/esp-aim/esp.js";
+import { RecoilShare } from "../../src/game/recoilShare.ts";
 import { ITEMS, defaults, normalize } from "../../mvm/mods/esp-aim/settings.js";
 
 type V = { x: number; y: number; z: number };
@@ -121,10 +122,50 @@ test("a target behind something is waited for, then given up", () => {
   assert.equal(a.target, "b");
 });
 
-test("auto-fire: after the reaction time; a new pull per shot unless the weapon is automatic", () => {
-  const s = S({ triggerDelay: 50 }), semi = new Trigger(), auto = new Trigger(), dt = 1 / 60;
-  assert.deepEqual([1, 1, 1, 1, 1, 0, 1].map((on) => semi.step(s, dt, !!on, false)), [false, false, true, false, true, false, false]);
-  assert.deepEqual([1, 1, 1, 1].map((on) => auto.step(s, dt, !!on, true)), [false, false, true, true]);
+/** a weapon as the game reports it: a pull while it is ready fires `burst` shots, `gap` frames each. Returns the trigger and the shots, per frame */
+function shootWith(fireMode: string, gap: number, burst: number, line: (i: number) => boolean, n: number) {
+  const s = S({ triggerDelay: 50 }), t = new Trigger(), down: boolean[] = [], shots: number[] = [];
+  let busy = 0, was = false;
+  for (let i = 0; i < n; i++) {
+    const d = t.step(s, 1 / 60, line(i), { fireMode, ready: busy === 0 });
+    if (busy > 0) busy--;
+    else if (d && (!was || fireMode === "auto")) { shots.push(i); busy = gap * burst; }
+    down.push(d);
+    was = d;
+  }
+  return { down, shots, t };
+}
+
+test("auto-fire: after the reaction time; an automatic holds, others pull again once the weapon is ready", () => {
+  const auto = shootWith("auto", 5, 1, () => true, 30);
+  assert.deepEqual(auto.down, auto.down.map((_, i) => i >= 2));
+  const semi = shootWith("semi", 5, 1, () => true, 30);
+  assert.deepEqual(semi.shots, [2, 9, 16, 23]);
+  // the trigger stays down through a burst
+  const burst = shootWith("burst", 5, 3, () => true, 40);
+  assert.deepEqual(burst.shots, [2, 19, 36]);
+  assert.ok(burst.down.slice(2, 18).every(Boolean));
+  assert.equal(burst.down[18], false);
+});
+
+test("auto-fire: off the line it lets go and the reaction time starts again; it counts as firing between two pulls", () => {
+  const r = shootWith("semi", 5, 1, (i) => i !== 5, 12);
+  assert.equal(r.down[5], false);
+  assert.deepEqual([r.down[6], r.down[7]], [false, false]);
+  const t = new Trigger(), s = S({ triggerDelay: 0 }), w = (ready: boolean) => ({ fireMode: "semi", ready });
+  assert.deepEqual([t.step(s, 0.01, true, w(true)), t.firing], [true, true]);
+  assert.deepEqual([t.step(s, 0.01, true, w(true)), t.firing], [false, true]);
+  assert.deepEqual([t.step(s, 0.01, false, w(true)), t.firing], [false, false]);
+});
+
+test("recoil share: the view comes back to where it was, also when the share changes on the way", () => {
+  const go = (steps: [number, number][]) => { const r = new RecoilShare(); return steps.reduce((v, [d, k]) => v + r.add(d, k), 0); };
+  near(go([[2, 1], [1, 1], [-1, 1]]), 2);
+  near(go([[2, 0.25]]), 0.5);
+  near(go([[2, 1], [-0.5, 0], [-1.5, 0]]), 0);
+  near(go([[2, 0], [-1, 1], [-1, 1]]), 0);
+  near(go([[2, 1], [2, 0], [-2, 0.5], [-2, 1]]), 0);
+  near(go([[1, 1], [-2, 0.5], [1, 0]]), 0); // through the middle, to the other side
 });
 
 test("projection: the middle of the view, what is behind, the rectangle and the box corners", () => {

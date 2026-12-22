@@ -172,13 +172,18 @@ export class Aim {
 export class Trigger {
   on = 0;
   pulled = false;
+  /** the reaction time is over: it is shooting, between two pulls too */
+  firing = false;
 
-  /** `line`: is the crosshair on an enemy; `auto`: the weapon keeps firing while held, others need a new pull per shot */
-  step(s, dt, line, auto) {
-    if (!line) { this.on = 0; this.pulled = false; return false; }
+  /** `line`: is the crosshair on an enemy; weapon: Game.onLook's (`fireMode`, `ready`). Returns whether the trigger is down */
+  step(s, dt, line, weapon) {
+    if (!line) { this.on = 0; this.pulled = this.firing = false; return false; }
     this.on += dt * 1000;
-    if (this.on < s.triggerDelay) return false;
-    this.pulled = auto || !this.pulled;
+    this.firing = this.on >= s.triggerDelay;
+    if (!this.firing) return false;
+    // an automatic keeps firing while held. Others need a new pull per shot (or burst): held until the weapon is ready again
+    // (letting go restarts the recoil's shot count), up for a frame, then down
+    this.pulled = weapon.fireMode === "auto" || (this.pulled ? !weapon.ready : weapon.ready);
     return this.pulled;
   }
 }

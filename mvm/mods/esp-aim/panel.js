@@ -49,8 +49,8 @@ export class Panel {
     const fold = el("button", { type: "button", textContent: "Hide" });
     this.root = el("section", { className: "esp-aim", hidden: true }, el("div", { className: "ea-top" }, el("b", { textContent: "ESP and aim assist" }), fold), body);
     fold.onclick = () => { fold.textContent = this.root.classList.toggle("shut") ? "Show" : "Hide"; };
-    // the game keeps Space and Tab from the page (src/game/input.ts)
-    for (const t of ["keydown", "keyup"]) this.root.addEventListener(t, (e) => { if (e.code !== "Escape") e.stopPropagation(); });
+    // the game keeps Space and Tab from the page (src/game/input.ts); it still gets the key ups, or a key held since the match would stay down
+    this.root.addEventListener("keydown", (e) => { if (e.code !== "Escape") e.stopPropagation(); });
     this.noteEl = el("div", { className: "esp-aim-note" });
     this.noteEl.setAttribute("role", "status");
     parent.append(this.root, this.noteEl);

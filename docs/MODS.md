@@ -185,11 +185,11 @@ The `game` that `onGame` gives has a few helpers made for mods. `mvm/mods/esp-ai
 
 | Helper | What it does |
 |---|---|
-| `game.onLook(cb)` | bot matches only. `cb(frame)` runs each frame the player can shoot, after the mouse turned the view and before the camera and the weapon use it. Change `game.player.yaw` and `pitch` there, or set `frame.fire = true` to pull the trigger. `frame` also has `dt`, `firing`, `aiming`, `turn` (the mouse's turn), `hiddenRecoil` (how far over the crosshair the next bullet goes) and `weapon` |
+| `game.onLook(cb)` | bot matches only. `cb(frame)` runs each frame the player can shoot, after the mouse turned the view and before the camera and the weapon use it. Change `game.player.yaw` and `pitch` there, or set `frame.fire = true` to pull the trigger. `frame` also has `dt`, `firing`, `aiming`, `turn` (the mouse's turn), `hiddenRecoil` (how far over the crosshair the next bullet goes) and `weapon` (`gun`, `fireMode`, `range`, `reloading`, `ready` = a new pull acts now, `empty` = nothing left to fire or load) |
 | `game.onFrame(cb)` | `cb(dt)` runs once a frame when everything is posed, before it is drawn |
 | `game.sees(from, to)` | `true` when neither the map nor smoke is between two points |
 | `game.hitboxes(actor)` | the hitboxes of a bot (or a demo's player) in its pose now: `{ zone, bone, center, quat, half }` |
-| `game.recoilView` | the share of the recoil that turns the player's view (1 = all, 0 = none) |
+| `game.recoilView` | the share of the recoil that turns the player's view (1 = all, 0 = none). It may change at any time: the view always comes back by what the recoil turned it |
 | `game.radarReveal` | `true` shows every living enemy on the radar |
 
 `onLook` and `onFrame` return a function that removes the callback. One that throws is removed, with an error in the console.

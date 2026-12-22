@@ -48,8 +48,8 @@ const lifeColor = (k) => `hsl(${Math.round(120 * k)} 85% 52%)`;
 export class Esp {
   constructor(parent) {
     this.el = document.createElement("canvas");
-    // the first of the positioned layers: over the game's canvas, under the pause panel, the name tags and the HUD
-    this.el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+    // over the game's canvas (a layer of its own once the brightness setting filters it), under the pause panel (3) and the name tags (4)
+    this.el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1";
     parent.prepend(this.el);
     this.g = this.el.getContext("2d");
     this.w = this.h = 0;

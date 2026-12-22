@@ -30,26 +30,27 @@ export default ({ onGame, THREE }) => {
     const offLook = game.onLook((f) => {
       const p = game.player, now = game.now();
       engaged = null;
-      if ((!s.aim && !s.trigger) || !f.weapon.gun) { aim.reset(); trigger.step(s, f.dt, false, false); return; }
+      if ((!s.aim && !s.trigger) || !f.weapon.gun) { aim.reset(); trigger.step(s, f.dt, false, f.weapon); return; }
       p.updateCamera(); // the eye of this frame's shot
       game.camera.getWorldPosition(eye);
       // a spawn-protected enemy takes no damage
       const bodies = others().filter((a) => isEnemy(a) && a.alive && a.invulnUntil <= now).map((a) => ({ id: a.id, hp: a.hp, boxes: game.hitboxes(a) }));
-      const wanted = { fire: f.firing, zoom: f.aiming, either: f.firing || f.aiming, always: true }[s.aimWhen];
+      const firing = f.firing || trigger.firing; // auto-fire counts as firing
+      const wanted = { fire: firing, zoom: f.aiming, either: firing || f.aiming, always: true }[s.aimWhen];
       const turn = aim.step(s, f, bodies, eye, { yaw: p.yaw, pitch: p.pitch }, s.aim && wanted && !f.weapon.reloading, sees);
       p.yaw += turn.yaw;
       p.pitch += turn.pitch;
       engaged = aim.target;
 
       let on = false;
-      if (s.trigger && !f.weapon.reloading) {
-        const d = dirOf(p.yaw, p.pitch + f.hiddenRecoil), hit = rayBodies(eye, d, bodies, f.weapon.range || Infinity);
+      if (s.trigger && !f.weapon.reloading && !f.weapon.empty) {
+        const d = dirOf(p.yaw, p.pitch + f.hiddenRecoil), hit = rayBodies(eye, d, bodies, f.weapon.range);
         if (hit && (!s.triggerHead || hit.box.zone === "head") && sees(at.copy(eye).addScaledVector(d, hit.dist))) {
           const mates = others().filter((a) => !isEnemy(a) && a.alive).map((a) => ({ boxes: game.hitboxes(a) }));
           on = !rayBodies(eye, d, mates, hit.dist); // not through an ally
         }
       }
-      if (trigger.step(s, f.dt, on, f.weapon.fireMode === "auto")) f.fire = true;
+      if (trigger.step(s, f.dt, on, f.weapon)) f.fire = true;
     });
 
     // ---- drawing: once everything is posed ----

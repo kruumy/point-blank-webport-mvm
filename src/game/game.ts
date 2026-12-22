@@ -17,6 +17,7 @@ import { PB_CAMERA_SHAKE, PB_CHARA, PB_FPS_CAMERA } from "../gameplay/pbConfig";
 import { KILLFEED } from "./pbHud/layout";
 import { KILL_MARKS, ShotKills } from "./pbHud/killmarks";
 import { charaIsFemale } from "./charGender";
+import { RecoilShare } from "./recoilShare";
 import { HitColliders, type HitBox } from "./hitColliders";
 import { blastPoints, rayVsActor } from "./hitbox";
 import type { Input } from "./input";
@@ -115,8 +116,9 @@ export interface LookFrame {
   turn: { yaw: number; pitch: number };
   /** how far over the camera's centre the next bullet goes (rad) */
   hiddenRecoil: number;
-  /** the weapon in hand; `gun` = it shoots bullets (no knife, grenade or C4) */
-  weapon: { id: number; gun: boolean; family: string; fireMode: string; range: number; reloading: boolean };
+  /** the weapon in hand; `gun` = it shoots bullets (no knife, grenade, C4 or raised grenade launcher), `range` = where they stop (m),
+   *  `ready` = a new pull of the trigger acts now, `empty` = no round left, nor one to load */
+  weapon: { id: number; gun: boolean; family: string; fireMode: string; range: number; reloading: boolean; ready: boolean; empty: boolean };
   /** set it to true to pull the trigger this frame */
   fire: boolean;
 }
@@ -288,6 +290,8 @@ export class Game implements BotHost {
   private obsDeadT = 0;
   /** [RECRIADO] for mods: how much of the recoil turns the local player's view (1 = all of it, 0 = none) */
   recoilView = 1;
+  private readonly recoilPitch = new RecoilShare();
+  private readonly recoilYaw = new RecoilShare();
   /** [RECRIADO] for mods: the radar shows every living enemy, not only those who just fired */
   radarReveal = false;
   private readonly lookHooks = new Set<(f: LookFrame) => void>();
@@ -346,7 +350,7 @@ export class Game implements BotHost {
         isEnemy: (t) => { const a = t.data as Actor | undefined; return !!a && a.alive && a.team !== g.me.team; },
         // recoil reaches the camera in the same frame (the player posed it before the weapons ran): no 1-frame lag
         // between the kick, the scope overlay and the laser dot
-        applyLook: (dp, dy) => { g.player.addLook(dp * g.recoilView, dy * g.recoilView); g.player.updateCamera(); },
+        applyLook: (dp, dy) => { g.player.addLook(g.recoilPitch.add(dp, g.recoilView), g.recoilYaw.add(dy, g.recoilView)); g.player.updateCamera(); },
         getYaw: () => g.player.yaw,
         isFemale: () => g.myCharaIsFemale(),
     });
@@ -475,8 +479,10 @@ export class Game implements BotHost {
     const f: LookFrame = {
       dt, firing: this.input.button(0), aiming: !!h.aiming, turn: { yaw: p.yaw - yaw, pitch: p.pitch - pitch },
       hiddenRecoil: this.ws.hiddenRecoil, fire: false,
-      weapon: { id: h.id, family: h.family, fireMode: h.fireMode, range: def?.params.range ?? def?.range ?? 0, reloading: h.reloading,
-        gun: !!def && h.family !== "KNIFE" && h.family !== "GRENADE" && !isMissionWeapon(h.id) },
+      weapon: { id: h.id, family: h.family, fireMode: h.fireMode, reloading: h.reloading, ...this.ws.triggerState,
+        // the bullet's walk ends at the pef range, and a hit past the XML range is dropped (WeaponSystem.traceBullet)
+        range: def ? Math.min(def.params.range > 0 ? def.params.range : def.range, def.range) : 0,
+        gun: !!def && h.family !== "KNIFE" && h.family !== "GRENADE" && !isMissionWeapon(h.id) && !(h.ext && def.params.ext?.type === "GrenadeLauncher") },
     };
     this.runHooks(this.lookHooks, f);
     p.addLook(0, 0); // the view's pitch limits

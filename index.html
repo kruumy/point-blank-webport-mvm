@@ -14,6 +14,7 @@
       #blocker {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         background: rgba(0,0,0,0.6); color: #fff; font-family: sans-serif; cursor: pointer;
+        z-index: 3; /* over the canvas, which the brightness setting's filter lifts among the positioned layers */
       }
       /* pause panel (markup in src/main.ts) */
       #blocker .ov-panel { text-align: center; background: rgba(16,16,16,.78); padding: 22px 34px 18px; border: 1px solid #8e8e8e; border-radius: 6px; box-shadow: 0 0 28px rgba(0,0,0,.6); max-width: min(92vw, 620px); box-sizing: border-box; }
