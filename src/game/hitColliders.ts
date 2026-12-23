@@ -12,6 +12,16 @@ export interface ActorHitTarget {
   data: Actor;
 }
 
+/** a hitbox where it is now, in the world: an oriented box (Game.hitboxes) */
+export interface HitBox {
+  zone: HitZone;
+  /** the skeleton node it hangs from; null = the capsule stand-in of an actor without a model */
+  bone: THREE.Object3D | null;
+  center: THREE.Vector3;
+  quat: THREE.Quaternion;
+  half: THREE.Vector3;
+}
+
 function toHitZone(z: ReturnType<typeof hitboxGameZone>): HitZone {
   return z === "head" ? "head" : z === "body" ? "torso" : "limb"; // arm/leg -> limb (game/types has no separate limb split)
 }
@@ -142,6 +152,29 @@ export class HitColliders {
       e.body.setNextKinematicTranslation({ x: f.x, y: f.y, z: f.z });
       e.body.setNextKinematicRotation({ x: this._q.x, y: this._q.y, z: this._q.z, w: this._q.w });
     }
+  }
+
+  /** the hitboxes of actor `id` in its current pose (empty: it has none here); a capsule is given as the box around it */
+  boxes(id: string): HitBox[] {
+    const e = this.entries.get(id);
+    if (!e) return [];
+    const box = (zone: HitZone, bone: THREE.Object3D | null): HitBox => ({ zone, bone, center: new THREE.Vector3(), quat: new THREE.Quaternion(), half: new THREE.Vector3() });
+    if (e.kind === "bones") {
+      e.actor.visualRoot?.updateWorldMatrix(true, true);
+      return e.hbs.map((hb) => {
+        const b = box(toHitZone(hitboxGameZone(hb.zone)), hb.bone);
+        boneHitboxWorld(hb, b.center, b.quat, b.half, false);
+        return b;
+      });
+    }
+    const f = e.actor.feet(this._f), yaw = e.actor.yaw();
+    return (e.actor.isCrouching() ? HITBOX_CROUCH : HITBOX_STAND).map((s) => {
+      const b = box(s.zone, null), fwd = s.forward ?? 0;
+      b.center.set(f.x - Math.sin(yaw) * fwd, f.y + (s.a + s.b) / 2, f.z - Math.cos(yaw) * fwd);
+      b.quat.setFromEuler(this._e.set(0, yaw, 0));
+      b.half.set(s.r, (s.b - s.a) / 2 + s.r, s.r);
+      return b;
+    });
   }
 
   resolve(collider: RAPIER.Collider): ActorHitTarget | null {

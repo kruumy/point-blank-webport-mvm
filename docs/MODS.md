@@ -179,6 +179,21 @@ What `mod.js` gets:
 
 Selected mods' code runs bottom to top, so a higher mod's `onGame` runs after a lower one's. `mod.js` and the modules it imports run in your browser with the page's rights. Install code mods only from people you trust. The Game object is the theater's own, with no stable API: a mod that uses it may break on any update.
 
+### Hooks of the Game
+
+The `game` that `onGame` gives has a few helpers made for mods. `mvm/mods/esp-aim` uses all of them:
+
+| Helper | What it does |
+|---|---|
+| `game.onLook(cb)` | bot matches only. `cb(frame)` runs each frame the player can shoot, after the mouse turned the view and before the camera and the weapon use it. Change `game.player.yaw` and `pitch` there. `frame` also has `dt`, `firing`, `aiming`, `turn` (the mouse's turn), `hiddenRecoil` (how far over the crosshair the next bullet goes) and `weapon` (`id`, `gun` = it shoots bullets, `family`, `fireMode`, `reloading`) |
+| `game.onFrame(cb)` | `cb(dt)` runs once a frame when everything is posed, before it is drawn |
+| `game.sees(from, to)` | `true` when neither the map nor smoke is between two points |
+| `game.hitboxes(actor)` | the hitboxes of a bot (or a demo's player) in its pose now: `{ zone, bone, center, quat, half }` |
+| `game.recoilView` | the share of the recoil that turns the player's view (1 = all, 0 = none). It may change at any time: the view always comes back by what the recoil turned it |
+| `game.radarReveal` | `true` shows every living enemy on the radar |
+
+`onLook` and `onFrame` return a function that removes the callback. One that throws is removed, with an error in the console.
+
 ## 5. A mod from another Point Blank client
 
 `pb-extract-tools` exports a whole client as a mod: `pbx extract` with `--mod <base assets>` exports the client, then keeps only what it adds or changes over the base: its JSON files cut to their new and changed values, and every other file that differs from Cross's, whole, as that client ships it (such as its version of an animation set). Put a client mod below hand-made mods, so their patches apply on top of it:

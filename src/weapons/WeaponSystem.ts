@@ -2277,6 +2277,11 @@ export class WeaponSystem {
     s.t += dt;
   }
 
+  /** the part of the vertical recoil the camera does not show (rad): how far over the camera's centre the next bullet goes */
+  get hiddenRecoil(): number {
+    return (this.recV - this.recoilPitch) * DEG;
+  }
+
   /**
    * The weapon's target ray (WeaponBase vf+0x18c): eye + camera forward turned up by the part of the vertical recoil
    * the camera does not show, R.v * (1 - CamSyncRate). The bullets and the laser dot (0x64c1f6) both use it.
@@ -2285,7 +2290,7 @@ export class WeaponSystem {
     const cam = this.ctx.camera;
     const origin = cam.getWorldPosition(new THREE.Vector3());
     const dir = cam.getWorldDirection(new THREE.Vector3());
-    const extraPitch = (this.recV - this.recoilPitch) * DEG;
+    const extraPitch = this.hiddenRecoil;
     if (Math.abs(extraPitch) > 1e-6) {
       const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0));
       if (right.lengthSq() > 1e-8) dir.applyAxisAngle(right.normalize(), extraPitch).normalize();
