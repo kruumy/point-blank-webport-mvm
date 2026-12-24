@@ -39,7 +39,7 @@ import { brightnessFactor, crosshairIndex } from "../gameplay/settings";
 import { openModsPanel } from "./modsPanel";
 import { showSettings } from "./settingsPanel";
 import { AO_SMOOTH_MAX, aoOn } from "./lookFx";
-import { LookStage, deleteLook, listLooks, listSkies, readLook, writeLook, type Look } from "./looks";
+import { CAM_RANGE, LookStage, deleteLook, listLooks, listSkies, readLook, writeLook, type Look } from "./looks";
 import { MAT_MODES } from "../render/pbLighting";
 
 export interface TheaterHost {
@@ -723,7 +723,7 @@ export class Theater {
     });
     this.actorObj.rotation.order = "YXZ";
     this.pathViz.add(this.gizmoObj, this.actorObj, this.motion, this.gizmo.getHelper());
-    this.looks = new LookStage(host.game.scene, host.renderer);
+    this.looks = new LookStage(host.game.scene, host.renderer, host.camera);
     this.objs = new SceneObjects(host.game.scene, host.game.effects);
     this.objs.onLoad = (id) => { if (id === this.actorSel || this.actorMulti.includes(id)) this.setOutline(this.actorSel); if (id === this.actorSel && this.tab === "scene") this.drawSide(); };
     this.pathViz.add(this.objs.viz);
@@ -3978,6 +3978,9 @@ export class Theater {
       const opts = (k: keyof Look, list: [string | number, string][]) => `<select data-look="${k}" style="flex:1;min-width:0">${list.map(([v, t]) => `<option value="${v}" ${v === l[k] ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
       body.innerHTML = `<div class="row"><select name="looksel" style="flex:1;min-width:0">${(this.lookNames ?? []).map((n) => `<option ${n === this.lookName ? "selected" : ""}>${esc(n)}</option>`).join("") || "<option value=\"\">No saved looks</option>"}</select>${btn("lookLoad", "Load")}${btn("lookDel", "✕")}</div>
         <div class="row"><input name="lookname" placeholder="Look name" value="${esc(this.lookName)}" style="flex:1;min-width:0">${btn("lookSave", "Save")}${btn("lookReset", "Reset all")}</div>
+        ${head("Camera clipping")}${row("Near", slider("camNear", ...CAM_RANGE.camNear, 0.01))}
+        ${row("Far", slider("camFar", ...CAM_RANGE.camFar, 10))}
+        <div class="hint">Lower Near if close objects get cut off.</div>
         ${head("World")}${row("Lit areas", color("worldLitColor") + slider("worldLit", 0, 3, 0.05))}
         ${row("Shade", color("worldShadeColor") + slider("worldShade", 0, 3, 0.05))}
         ${row("Baked light", slider("bakedLight", 0, 1, 0.05))}

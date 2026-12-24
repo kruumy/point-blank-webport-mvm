@@ -9,7 +9,8 @@ The **Controls** tab lists every shortcut. This page covers how things work.
 ## Cameras and look
 
 - **Cameras:** first person (F2), third person (F3), free (F) and dolly. K adds a dolly node, J plays the path. `[` and `]` switch player.
-- **Visuals tab:** sun, shadows, fog, sky, materials, occlusion and depth of field.
+- **Visuals tab:** camera clipping, sun, shadows, fog, sky, materials, occlusion and depth of field.
+- **Camera clipping:** lower Near when things are cut off close to the camera; Far is how far the view reaches. Both are saved with the look.
 - **Depth of field** focuses at a set distance, under the mouse, on a chosen player, or on the nearest one in the frame. Direction and Stretch turn and widen the blur, for an anamorphic look.
 
 ## Editing a scene

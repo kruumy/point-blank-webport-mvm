@@ -18,7 +18,7 @@ import { buildRealLevel } from "./realLevel";
 import { setCompressedTextureSupport } from "./render/compressedTex";
 import { FX_LAYER } from "./render/layers";
 import { renderWithViewmodel } from "./render/onTop";
-import { clearPbPointLights, configurePbRenderer, pbLighting } from "./render/pbLighting";
+import { clearPbPointLights, configurePbRenderer } from "./render/pbLighting";
 import { disposePbShadows, renderPbShadows, withMatricesDone } from "./render/pbShadow";
 import { acquireRenderer, releaseMatch } from "./render/sharedRenderer";
 import { warmScene } from "./render/warmup";
@@ -76,11 +76,6 @@ async function prepare(play: Play, ld: Loading<MatchStep>) {
   level.visualGroup.updateMatrix();
   scene.add(level.visualGroup);
   configurePbRenderer(renderer, scene); // fog of the i3World (lighting.json), after buildRealLevel loaded it
-  const camFar = pbLighting()?.camFar;
-  if (camFar) {
-    camera.far = camFar; // Stage.pef CamFar
-    camera.updateProjectionMatrix();
-  }
 
   // the match's sounds / models / textures, then every program the map and the match need, before the first frame
   const warm = await ld.optional("assets", preloadMatch(play.kind === "bots" ? play.match : { loadout: null }), null);

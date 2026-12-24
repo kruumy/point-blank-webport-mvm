@@ -24,9 +24,15 @@ export interface Look extends LookFxParams {
   matMode: number; matColor: string;
   /** [RECRIADO] 1 = the world lit by its lightmaps, 0 = by the sun and tint alone; the shadow box width (m), world casters, extra blur (texels) */
   bakedLight: number; shadowRange: number; worldShadows: number; shadowSoft: number;
+  /** the view's clip planes (m): nothing closer than camNear or farther than camFar is drawn (the sky always is) */
+  camNear: number; camFar: number;
 }
 
 type V3 = [number, number, number];
+
+/** [RECRIADO] the clip planes' ranges (m): a nearer near plane leaves the 24-bit depth too little for the distance, a farther far
+ * plane (2000 = the farthest map's) the passes' 32-bit depth maths; the two never meet */
+export const CAM_RANGE = { camNear: [0.01, 1], camFar: [10, 2000] } as const;
 
 const round = (v: number, k = 1000) => Math.round(v * k) / k;
 /** engine colours go past 1: shown as a colour and a strength */
@@ -47,7 +53,7 @@ export class LookStage {
   // the map's own sky fog (fog 1): the look's fog stands in for it until dispose
   private readonly mapSkyFog: [number, THREE.Vector3, THREE.Vector3];
 
-  constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer) {
+  constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer, private readonly camera: THREE.PerspectiveCamera) {
     this.ownSky = scene.getObjectByName("pbSky") ?? null;
     const d = U.pbLightDir.value.clone().normalize(), l = U.pbLightDiffuse.value, a = U.pbAmbient.value;
     const f = U.pbFogParams.value, fc = U.pbFogColor.value;
@@ -60,7 +66,7 @@ export class LookStage {
       sunColor, sunStrength, ambientColor, ambientStrength, worldLitColor, worldLit, worldShadeColor, worldShade,
       fogMode: U.pbFogMode.value, fogColor: hex([fc.x, fc.y, fc.z]), fogNear: f.x, fogFar: f.y, fogDensity: f.z,
       fogPlayers: 0, fogHeightOn: 0, fogHeight: 0, fogFade: 10,
-      sky: "", skyColor: "#ffffff", skyStrength: 1, background: bg, matMode: 0, matColor: "#b3b3b3", bakedLight: 1, shadowRange: SHADOW_BOX, worldShadows: 0, shadowSoft: 0, ...LOOK_FX_DEFAULT,
+      sky: "", skyColor: "#ffffff", skyStrength: 1, background: bg, matMode: 0, matColor: "#b3b3b3", bakedLight: 1, shadowRange: SHADOW_BOX, worldShadows: 0, shadowSoft: 0, camNear: camera.near, camFar: camera.far, ...LOOK_FX_DEFAULT,
     };
     this.look = { ...this.base };
     this.mapSkyFog = [U.pbSkyFogMode.value, U.pbSkyFogColor.value.clone(), U.pbSkyFogParams.value.clone()];
@@ -72,6 +78,10 @@ export class LookStage {
   set(change: Partial<Look>): void {
     const k = this.look = { ...this.look, ...change };
     k.matMode = Math.round(k.matMode) in MAT_MODES ? Math.round(k.matMode) : 0; // a file's number may be anything
+    k.camNear = THREE.MathUtils.clamp(k.camNear, ...CAM_RANGE.camNear);
+    k.camFar = THREE.MathUtils.clamp(k.camFar, ...CAM_RANGE.camFar);
+    const c = this.camera;
+    if (c.near !== k.camNear || c.far !== k.camFar) { c.near = k.camNear; c.far = k.camFar; c.updateProjectionMatrix(); }
     const az = THREE.MathUtils.degToRad(k.sunAzimuth), el = THREE.MathUtils.degToRad(k.sunElevation);
     U.pbLightDir.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
     const w = U.pbLightDiffuse.value.w; // alpha of the world / chara output, not a colour

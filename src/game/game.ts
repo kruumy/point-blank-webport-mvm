@@ -77,6 +77,7 @@ const SPAWN_CLEAR = 2;
 /** a spawn point just handed out stays blocked this long (s) */
 const SPAWN_HOLD = 4;
 import { FX_LAYER } from "../render/layers";
+import { pbLighting } from "../render/pbLighting";
 
 export interface GameDeps {
   scene: THREE.Scene;
@@ -298,11 +299,12 @@ export class Game implements BotHost {
     this.world = d.world;
     this.R = d.R;
     this.camera = d.camera;
-    // PB FPS camera projection (PB_FPS_CAMERA): vertical FOV, pef Camera.FPS Near 0.1 / Far 300. Set before the weapon
+    // PB FPS camera projection (PB_FPS_CAMERA): vertical FOV, pef Camera.FPS Near 0.1 / Far 300, the far plane then
+    // the map's Stage.pef CamFar (exe-Cross 0x683bc0 puts it on every camera, with the setter of Camera's own Far). Set before the weapon
     // system reads camera.fov as its base FOV.
     this.camera.fov = getSettings().fov;
     this.camera.near = PB_FPS_CAMERA.near;
-    this.camera.far = PB_FPS_CAMERA.far;
+    this.camera.far = pbLighting()?.camFar || PB_FPS_CAMERA.far;
     this.camera.updateProjectionMatrix();
     this.input = d.input;
     this.levelName = d.levelName;
