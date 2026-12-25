@@ -728,7 +728,25 @@ function rawTexture(t: THREE.Texture | null | undefined): THREE.Texture | null {
   return t;
 }
 
+/** D3DBLEND 1..11 */
+const D3D_BLEND = [THREE.ZeroFactor, THREE.OneFactor, THREE.SrcColorFactor, THREE.OneMinusSrcColorFactor, THREE.SrcAlphaFactor, THREE.OneMinusSrcAlphaFactor,
+  THREE.DstAlphaFactor, THREE.OneMinusDstAlphaFactor, THREE.DstColorFactor, THREE.OneMinusDstColorFactor, THREE.SrcAlphaSaturateFactor] as const;
+
+/** the exporter's extras.blend (pb-extract-tools alphaState): blending on top of the alpha test and depth write, true or its [src, dst] D3DBLEND factors */
+export function applyPbBlend(m: THREE.Material): void {
+  const b = m.userData.blend as true | [number, number] | undefined;
+  if (!b) return;
+  m.transparent = true;
+  if (b === true) return;
+  m.blending = THREE.CustomBlending;
+  m.blendSrc = D3D_BLEND[b[0] - 1];
+  m.blendDst = D3D_BLEND[b[1] - 1] as THREE.BlendingDstFactor;
+  m.blendSrcAlpha = THREE.ZeroFactor; // the frame's own alpha stays
+  m.blendDstAlpha = THREE.OneFactor;
+}
+
 function common(src: THREE.Material, m: THREE.ShaderMaterial): THREE.ShaderMaterial {
+  applyPbBlend(src);
   m.name = src.name;
   m.side = src.side;
   m.transparent = src.transparent;
@@ -736,6 +754,10 @@ function common(src: THREE.Material, m: THREE.ShaderMaterial): THREE.ShaderMater
   m.depthWrite = src.depthWrite;
   m.depthTest = src.depthTest;
   m.blending = src.blending;
+  m.blendSrc = src.blendSrc;
+  m.blendDst = src.blendDst;
+  m.blendSrcAlpha = src.blendSrcAlpha;
+  m.blendDstAlpha = src.blendDstAlpha;
   m.toneMapped = false;
   m.userData.pb = true;
   return m;

@@ -5,7 +5,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import { AssetPaths, CurrentMap, MovementConfig } from "./config";
 import { cachedOnce, cloneGltf, levelCacheScope, loadGltfShared } from "./levelCache";
 import { mergeWorldMeshes } from "./render/mapMerge";
-import { FOG_KEEP, addPbFog, createPbFallbackLights, loadPbLighting, pbUniforms, pbWorldMaterial } from "./render/pbLighting";
+import { FOG_KEEP, addPbFog, applyPbBlend, createPbFallbackLights, loadPbLighting, pbUniforms, pbWorldMaterial } from "./render/pbLighting";
 import { loadMapProps } from "./game/mapProps";
 import { clearColliderShapes, loadSurfaceTable, registerColliderShape, registerColliderTriangles } from "./weapons/effects";
 import { buildStaticColliders, type StaticShape } from "./mapCollision";
@@ -34,9 +34,12 @@ function toVector3(
 // meshes with Phong_DLX_Dir_: rgb = 2 * D * L * (1 + 0.3 * (L + D)), in DX9 gamma space.
 function applyBakedLightmaps(root: THREE.Object3D): void {
   const converted = new Map<THREE.Material, THREE.Material>();
+  const blended: { mesh: THREE.Mesh; rank: number }[] = [];
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const src = obj.material as THREE.MeshStandardMaterial;
+    if (src.userData) applyPbBlend(src);
+    if (src.transparent) blended.push({ mesh: obj, rank: /glass|window/i.test(src.name) ? 2 : src.alphaTest > 1 / 255 ? 0 : 1 });
     // the rest of the world root (wires, plain meshes) keeps three's material, under the world fog all the same
     if (!src.userData?.lightMap || !src.aoMap) { for (const m of [obj.material].flat()) { addPbFog(m); m.userData.pbWorld = true; } return; } // pbWorld: a theater look's world caster (render/pbShadow.ts)
     let dst = converted.get(src);
@@ -46,6 +49,9 @@ function applyBakedLightmaps(root: THREE.Object3D): void {
     }
     obj.material = dst;
   });
+  // three sorts blended meshes by their centre, but these span the map and write depth: a pane drawn first would hide what is behind it.
+  // Fixed order instead: cutouts, then soft decals, then glass, all before the props and players that blend over them
+  blended.sort((a, b) => a.rank - b.rank).forEach(({ mesh }, i) => { mesh.renderOrder = i - blended.length; });
 }
 
 /** collision.glb parsed once per map: world-space arrays of every shape (read-only, shared across matches) */
@@ -104,7 +110,9 @@ export async function loadSky(url: string): Promise<THREE.Object3D | null> {
   if (!gltf) return null;
   gltf.scene.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
-    const m = new THREE.MeshBasicMaterial({ map: (o.material as THREE.MeshStandardMaterial).map, fog: false, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+    const src = o.material as THREE.MeshStandardMaterial;
+    applyPbBlend(src);
+    const m = new THREE.MeshBasicMaterial({ map: src.map, alphaTest: src.alphaTest, fog: false, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
     // how far the sky is drawn above where it stands for the height fog (src/mvm/looks.ts carries another map's sky with the camera)
     const lift = (m.userData.pbSkyLift = { value: 0 });
     // the sky root's own table fog (fog index 1), on the written colour: DX9 mixes the raw gamma values. The theater's height
@@ -117,9 +125,11 @@ export async function loadSky(url: string): Promise<THREE.Object3D | null> {
       s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform int pbSkyFogMode;\nuniform vec3 pbSkyFogColor, pbSkyFogParams, pbFogHeight;\nvarying float vSkyFogDepth, vSkyY;${FOG_KEEP}`)
         .replace("#include <fog_fragment>", "if (pbSkyFogMode != 0) gl_FragColor.rgb = mix(pbSkyFogColor, gl_FragColor.rgb, pbFogKeep(pbSkyFogMode, pbSkyFogParams, vSkyFogDepth, pbFogHeight, vSkyY));");
     };
-    (o.material as THREE.Material).dispose();
+    // a blended layer stays out of three's transparent list, which draws after the world: custom blending works without the flag
+    if (src.transparent) Object.assign(m, { blending: THREE.CustomBlending, blendSrc: src.blendSrc, blendDst: src.blendDst, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    src.dispose();
     o.material = m;
-    o.renderOrder = -1;
+    o.renderOrder = src.transparent ? -0.5 : -1;
     o.frustumCulled = false;
   });
   gltf.scene.name = "pbSky"; // the theater looks find it by name (src/mvm/looks.ts)

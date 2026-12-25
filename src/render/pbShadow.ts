@@ -27,17 +27,23 @@ const _p = new THREE.Vector3(), _clear = new THREE.Color(), _box = new THREE.Box
 const casters: THREE.Mesh[] = [], unhid: THREE.Object3D[] = [], swapped: THREE.Material[][] = [];
 const alphaDepth = new WeakMap<THREE.Material, THREE.Material>();
 
+/** the alpha a caster is cut at (<= 0: none); blended world surfaces only cast where they are mostly solid, so glass lets the light through */
+function casterCut(m: THREE.Material): number {
+  const u = (m as THREE.ShaderMaterial).uniforms, cut = ((u ? u.alphaTest?.value : m.alphaTest) as number | undefined) ?? -1;
+  return m.userData.pbWorld && m.transparent && cut > 0 ? Math.max(cut, 0.5) : cut;
+}
+
 /** a depth material keeping the caster's alpha cut (hair cards, mesh gear); null = a fading caster, which drops no shadow */
 function depthFor(m: THREE.Material): THREE.Material | null {
   if (m.transparent && m.opacity < 0.5) return null;
   if (m.userData.pbWorld && !m.depthWrite) return null; // blended world surfaces (glass) let the sun through
   const u = (m as THREE.ShaderMaterial).uniforms;
   const map = (u ? u.map?.value : (m as THREE.MeshStandardMaterial).map) as THREE.Texture | null | undefined;
-  const cut = (u ? u.alphaTest?.value : m.alphaTest) as number | undefined;
+  const cut = casterCut(m);
   const arr = u?.mapArr?.value as THREE.Texture | undefined;
-  if (!(map || arr) || !(cut! > 0)) return depthMat;
+  if (!(map || arr) || !(cut > 0)) return depthMat;
   let d = alphaDepth.get(m);
-  if (!d) alphaDepth.set(m, (d = arr ? arrayDepth(arr, cut!) : new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map, alphaTest: cut })));
+  if (!d) alphaDepth.set(m, (d = arr ? arrayDepth(arr, cut) : new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map, alphaTest: cut })));
   return d;
 }
 
@@ -233,7 +239,7 @@ function distFor(m: THREE.Material): THREE.Material | null {
   if (m.userData.pbWorld && !m.depthWrite) return null;
   let d = litMats.get(m);
   if (d) return d;
-  const u = (m as THREE.ShaderMaterial).uniforms ?? {}, cut = (u.alphaTest?.value ?? -1) as number, arr = cut > 0 ? (u.mapArr?.value as THREE.Texture | undefined) : undefined;
+  const u = (m as THREE.ShaderMaterial).uniforms ?? {}, cut = casterCut(m), arr = cut > 0 ? (u.mapArr?.value as THREE.Texture | undefined) : undefined;
   const map = cut > 0 && !arr ? (u.map?.value as THREE.Texture | null | undefined) : undefined;
   d = new THREE.ShaderMaterial({ vertexShader: DIST_VS, fragmentShader: DIST_FS, side: THREE.DoubleSide, defines: arr ? { PB_ARRAY: "" } : map ? { PB_MAP: "" } : {},
     uniforms: { litRef, alphaTest: { value: cut }, ...(arr ? { mapArr: { value: arr } } : map ? { map: { value: map } } : {}) } });
